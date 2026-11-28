@@ -10,7 +10,8 @@ import type {
   FileResource,
   FolderResource,
   ResourceEntry,
-  ProviderCapabilities
+  ProviderCapabilities,
+  ReadFileExpectation
 } from '@sozos/contracts'
 import { parseCloudTimestamp } from '@sozos/cloud'
 import {
@@ -315,12 +316,18 @@ export class NextcloudProvider implements CloudProvider {
       },
       body: PROPERTIES
     })
-    if (response.status !== 207)
+    if (response.status !== 207) {
+      await response.body?.cancel().catch(() => {})
       throw new Error(`Nextcloud WebDAV inspection failed (${response.status})`)
+    }
     return parseDav(await boundedXml(response), this.#root)
   }
-  async #single(path: string, folder = false): Promise<DavEntry> {
-    const rows = await this.#propfind(path, 0, undefined, folder)
+  async #single(
+    path: string,
+    folder = false,
+    signal?: AbortSignal
+  ): Promise<DavEntry> {
+    const rows = await this.#propfind(path, 0, signal, folder)
     if (rows.length !== 1 || rows[0]!.path !== path)
       throw new Error('Nextcloud item identity or root could not be verified')
     return rows[0]!
@@ -470,21 +477,20 @@ export class NextcloudProvider implements CloudProvider {
   async readFile(
     fileId: string,
     range?: { start: number; end: number },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expected?: ReadFileExpectation
   ): Promise<ReadableStream<Uint8Array>> {
     this.#connected()
     const { path, fileId: expectedId } = idPath(fileId)
-    if (!this.#versions.has(fileId))
-      await this.getMetadata(
-        fileId,
-        path.slice(1, path.lastIndexOf('/')),
-        'root'
-      )
-    const current = await this.#single(path)
+    // The revision comes from review, never from a fresh look: read here, a file
+    // replaced since would be recorded and then compared with itself.
+    const reviewed = expected?.revision ?? this.#versions.get(fileId)
+    const current = await this.#single(path, false, signal)
     if (
       current.folder ||
       current.fileId !== expectedId ||
-      current.etag !== this.#versions.get(fileId)
+      reviewed === undefined ||
+      current.etag !== reviewed
     )
       throw new Error(
         'Nextcloud source file changed. Review it again before importing.'
@@ -497,9 +503,7 @@ export class NextcloudProvider implements CloudProvider {
         range.end < range.start)
     )
       throw new Error('Invalid Nextcloud byte range')
-    const headers: Record<string, string> = {
-      'If-Match': this.#versions.get(fileId)!
-    }
+    const headers: Record<string, string> = { 'If-Match': reviewed }
     if (range) headers.Range = `bytes=${range.start}-${range.end}`
     const response = await this.#request(this.#url(path), {
       method: 'GET',
@@ -516,8 +520,10 @@ export class NextcloudProvider implements CloudProvider {
         'Nextcloud did not confirm the requested partial file read'
       )
     }
-    if (!range && response.status !== 200)
+    if (!range && response.status !== 200) {
+      await response.body?.cancel().catch(() => {})
       throw new Error(`Nextcloud download failed (${response.status})`)
+    }
     if (
       range &&
       response.headers.get('Content-Range') !==
@@ -525,8 +531,10 @@ export class NextcloudProvider implements CloudProvider {
       !new RegExp(`^bytes ${range.start}-${range.end}/[0-9]+$`).test(
         response.headers.get('Content-Range') ?? ''
       )
-    )
+    ) {
+      await response.body?.cancel().catch(() => {})
       throw new Error('Nextcloud returned an unverified partial file read')
+    }
     if (!response.body) throw new Error('Nextcloud did not return file bytes')
     return response.body
   }

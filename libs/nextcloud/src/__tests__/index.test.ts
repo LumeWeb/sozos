@@ -335,7 +335,9 @@ describe('Nextcloud browser WebDAV source', () => {
     )
     const rangeSource = await ready(rangeFetch)
     await expect(
-      rangeSource.readFile('123:/photo.jpg', { start: 0, end: 1 })
+      rangeSource.readFile('123:/photo.jpg', { start: 0, end: 1 }, undefined, {
+        revision: '"revision-1"'
+      })
     ).rejects.toThrow('partial')
   })
 })
@@ -343,4 +345,102 @@ describe('Nextcloud browser WebDAV source', () => {
 it('exposes a configurable source plugin without embedding a server URL or password', () => {
   expect(nextcloudPlugin.name).toBe('nextcloud')
   expect(() => nextcloudPlugin.create({})).toThrow('server URL')
+})
+
+it('refuses a file whose revision differs from the one review recorded', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'GET') throw new Error('Must not download')
+    if (requestUrl(input).endsWith('photo.jpg'))
+      return listing(
+        entry(`${root}photo.jpg`, '123', { etag: '&quot;r2&quot;' })
+      )
+    return listing(rootRow())
+  })
+  const source = await ready(fetch)
+  await expect(
+    source.readFile('123:/photo.jpg', undefined, undefined, {
+      revision: '"r1"'
+    })
+  ).rejects.toThrow('changed')
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'GET')).toBe(
+    false
+  )
+})
+
+it('stops inspecting when the caller cancels, without waiting for the server', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'GET') throw new Error('Must not download')
+    const url = requestUrl(input)
+    if (!url.endsWith('photo.jpg')) return listing(rootRow())
+    const signal = init?.signal
+    return new Promise<Response>((_, reject) => {
+      if (signal?.aborted) reject(signal.reason)
+      else signal?.addEventListener('abort', () => reject(signal.reason))
+    })
+  })
+  const source = await ready(fetch)
+  const controller = new AbortController()
+  const outcome = source
+    .readFile('123:/photo.jpg', undefined, controller.signal, { revision: 'r' })
+    .then(
+      () => 'downloaded',
+      (error: Error) => error.message
+    )
+  controller.abort()
+  expect(await outcome).not.toBe('downloaded')
+}, 1000)
+
+it('closes the body of a response it refuses', async () => {
+  const cancelled = vi.fn()
+  const body = () =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(4))
+      },
+      cancel: cancelled
+    })
+  const refusals: Array<[string, (init?: RequestInit) => Response]> = [
+    [
+      'download',
+      (init) =>
+        init?.method === 'GET'
+          ? new Response(body(), { status: 500 })
+          : listing(entry(`${root}photo.jpg`, '123'))
+    ],
+    [
+      'partial',
+      (init) =>
+        init?.method === 'GET'
+          ? new Response(body(), {
+              status: 206,
+              headers: { 'Content-Range': 'bytes 0-1/4' }
+            })
+          : listing(entry(`${root}photo.jpg`, '123'))
+    ],
+    ['inspection', () => new Response(body(), { status: 500 })]
+  ]
+  // One refusal per case, each with its own source, and serial: the three share
+  // the recorder whose count is read per case, so they cannot overlap.
+  for (const [reason, refuse] of refusals) {
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).endsWith('photo.jpg')
+        ? refuse(init)
+        : listing(rootRow())
+    )
+    // oxlint-disable-next-line no-await-in-loop -- one case at a time
+    const source = await ready(fetch)
+    const read = source
+      .readFile('123:/photo.jpg', undefined, undefined, {
+        revision: '"revision-1"'
+      })
+      .then(
+        () => 'downloaded',
+        () => 'refused'
+      )
+    // oxlint-disable-next-line no-await-in-loop -- the same case, read out
+    const outcome = await read
+    expect(outcome, reason).toBe('refused')
+    expect(cancelled.mock.calls.length, reason).toBeGreaterThan(0)
+    cancelled.mockClear()
+  }
 })
