@@ -264,9 +264,12 @@ export async function removeStoredCheckpoint(
   storage: Storage,
   id: string
 ): Promise<void> {
-  await storage.removeItem(headerKey(id))
-  await storage.removeItem(planKey(id))
+  // The header goes last, so a removal that throws part way leaves a record that
+  // still loads and can be removed again. Deleting it first would strand item
+  // records that nothing names.
   const prefix = itemPrefix(id)
   for (const key of await storage.getKeys())
     if (key.startsWith(prefix)) await storage.removeItem(key)
+  await storage.removeItem(planKey(id))
+  await storage.removeItem(headerKey(id))
 }

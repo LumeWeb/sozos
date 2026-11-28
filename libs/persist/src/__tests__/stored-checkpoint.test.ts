@@ -282,3 +282,32 @@ it('refuses to write an item its own reader would reject', async () => {
   })
   expect(await readStoredCheckpoint(target, 'job')).not.toBeNull()
 })
+
+it('removes item records before the header, so a failed removal can be retried', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  reviewed.items[0]!.state = ItemState.Completed
+  reviewed.items[0]!.outcome = { kind: 'committed' }
+  reviewed.items[0]!.objectId = 'object'
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Completed,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0]
+  })
+  const refusesItems = new Proxy(target, {
+    get(object, key, receiver) {
+      if (key === 'removeItem')
+        return async (itemKey: string) => {
+          if (itemKey.startsWith(itemPrefix('job'))) throw new Error('quota')
+          return object.removeItem(itemKey)
+        }
+      return Reflect.get(object, key, receiver)
+    }
+  })
+  await expect(removeStoredCheckpoint(refusesItems, 'job')).rejects.toThrow(
+    'quota'
+  )
+  expect(await target.getItem(headerKey('job'))).not.toBeNull()
+  expect(await readStoredCheckpoint(target, 'job')).not.toBeNull()
+})
