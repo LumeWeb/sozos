@@ -319,3 +319,77 @@ it('measures a converted file when the source can measure it', async () => {
   const metadata = await inspectSelectedFile(measured as never, converted, 1000)
   expect(metadata.size).toBe(99)
 })
+
+it('cancels a stream that answers only after the inspection was aborted', async () => {
+  let cancelled = false
+  const late = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: () =>
+      new Promise<ReadableStream<Uint8Array>>((resolve) => {
+        setTimeout(
+          () =>
+            resolve(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(new Uint8Array(8))
+                },
+                cancel() {
+                  cancelled = true
+                }
+              })
+            ),
+          10
+        )
+      })
+  }
+  const controller = new AbortController()
+  const pending = inspectSelectedFile(
+    late as never,
+    file,
+    1,
+    controller.signal
+  ).catch(() => 'aborted')
+  controller.abort()
+  expect(await pending).toBe('aborted')
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(cancelled).toBe(true)
+})
+
+it('refuses a measured length that is not a positive integer', async () => {
+  const converted: FileResource = {
+    ...file,
+    mimeType: 'application/pdf',
+    converted: { from: 'application/vnd.google-apps.document', label: 'PDF' }
+  }
+  const messages = await Promise.all(
+    [0, Number.NaN, 1.5].map(async (measured) => {
+      const source = {
+        capabilities: { supportsRangeRequests: false },
+        readFile: vi.fn(),
+        measureFile: vi.fn(async () => measured)
+      }
+      return inspectSelectedFile(source as never, converted, 1000).catch(
+        (error: Error) => error.message
+      )
+    })
+  )
+  for (const message of messages) expect(message).toContain('positive integer')
+})
+
+it('bounds a conversion that never finishes measuring', async () => {
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn(),
+    measureFile: () => new Promise<number>(() => {})
+  }
+  const converted: FileResource = {
+    ...file,
+    mimeType: 'application/pdf',
+    converted: { from: 'application/vnd.google-apps.document', label: 'PDF' }
+  }
+  const controller = new AbortController()
+  controller.abort()
+  await expect(
+    inspectSelectedFile(source as never, converted, 1000, controller.signal)
+  ).rejects.toThrow()
+})

@@ -47,13 +47,30 @@ export interface InspectableSource {
   measureFile?(id: string, signal?: AbortSignal): Promise<number>
 }
 
+/** The inspection budget, joined to whatever signal the caller passed. */
+function inspectionSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(INSPECTION_TIMEOUT_MS)
+  return signal ? AbortSignal.any([timeout, signal]) : timeout
+}
+
+/** Rejects when the signal aborts, whatever the work is still doing. */
+function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      const stop = () => reject(signal.reason ?? new Error('Aborted'))
+      if (signal.aborted) stop()
+      else signal.addEventListener('abort', stop, { once: true })
+    })
+  ])
+}
+
 async function sample(
   source: InspectableSource,
   id: string,
   signal?: AbortSignal
 ): Promise<Uint8Array> {
-  const timeout = AbortSignal.timeout(INSPECTION_TIMEOUT_MS)
-  const combined = signal ? AbortSignal.any([timeout, signal]) : timeout
+  const combined = inspectionSignal(signal)
   const pending = source.readFile(
     id,
     source.capabilities.supportsRangeRequests
@@ -63,14 +80,13 @@ async function sample(
   )
   // The signal bounds the call as well as the stream: a provider that ignores it
   // would otherwise keep review waiting for a read that never settles.
-  const stream = await Promise.race([
-    pending,
-    new Promise<never>((_, reject) => {
-      const stop = () => reject(combined.reason ?? new Error('Aborted'))
-      if (combined.aborted) stop()
-      else combined.addEventListener('abort', stop, { once: true })
-    })
-  ])
+  pending.then(
+    (stream) => {
+      if (combined.aborted) void stream.cancel(combined.reason).catch(() => {})
+    },
+    () => {}
+  )
+  const stream = await bounded(pending, combined)
   // Native fetch bodies are byte streams. Request exactly the remaining sample
   // so a large provider chunk cannot force an otherwise valid review to fail.
   // Keep the chunk cap for sources that do not support BYOB readers.
@@ -157,10 +173,14 @@ export async function inspectSelectedFile(
     if (!file.mimeType)
       throw new Error('Converted source did not report the format it produces')
     // The plan carries the length a destination will check, so a source that can
-    // measure the conversion supplies it; the reported size is only a bound.
+    // measure the conversion supplies it; the reported size is only a bound. The
+    // measurement runs under the same budget as a sample.
+    const combined = inspectionSignal(signal)
     const measured = source.measureFile
-      ? await source.measureFile(file.id, signal)
+      ? await bounded(source.measureFile(file.id, combined), combined)
       : file.size
+    if (!Number.isSafeInteger(measured) || measured <= 0)
+      throw new Error('Measured conversion length is not a positive integer')
     return {
       name: file.name,
       type: file.mimeType,
