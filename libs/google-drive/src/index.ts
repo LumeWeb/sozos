@@ -214,7 +214,7 @@ export class GoogleDriveProvider implements CloudProvider {
           // in place. The name is not printed; a result that cannot be imported does
           // not appear.
           if (
-            !/not a file or was filtered|Unsupported or ambiguous source path component/.test(
+            !/not a file or was filtered|Unsupported or ambiguous source path component|in the trash/.test(
               messageOf(cause, '')
             )
           )
@@ -598,10 +598,12 @@ export class GoogleDriveProvider implements CloudProvider {
     // session that is current now.
     if (!response.ok) throw new Error('Google Drive root could not be verified')
     const root = await response.json<DriveFileResource>()
-    const current = this.#session?.accessToken
-    if (!root.id || root.mimeType !== FOLDER_MIME || !current)
+    if (!root.id || root.mimeType !== FOLDER_MIME)
       throw new Error('Google Drive root could not be verified')
-    this.#homeRoot = { token: current, id: root.id }
+    // Cached only when the session did not change under the request: an answer that
+    // arrived after a renewal belongs to a token this call was not issued with.
+    const current = this.#session?.accessToken
+    if (current === token) this.#homeRoot = { token, id: root.id }
     return root.id
   }
 

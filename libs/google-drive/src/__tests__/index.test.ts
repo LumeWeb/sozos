@@ -1254,12 +1254,12 @@ describe('Google Drive edge cases from review', () => {
   })
 
   it('reads the My Drive root after a renewal instead of comparing tokens', async () => {
-    const provider = makeProvider()
+    const holder: { provider?: GoogleDriveProvider } = {}
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(new Request(input).url)
       if (url.pathname === '/drive/v3/files/root') {
-        // A renewal lands between the request and the answer.
-        provider.restoreSession({
+        // A renewal lands between the request and the answer, on this instance.
+        holder.provider?.restoreSession({
           accessToken: 'renewed-token',
           expiresAt: Date.now() + 3600_000,
           scopes: ['https://www.googleapis.com/auth/drive.readonly']
@@ -1279,15 +1279,57 @@ describe('Google Drive edge cases from review', () => {
         }
       ])
     })
-    const renewed = new GoogleDriveProvider({ clientId: 'c', fetch: fetchMock })
-    renewed.restoreSession({
-      accessToken: 'test-token',
-      expiresAt: Date.now() + 3600_000,
-      scopes: ['https://www.googleapis.com/auth/drive.readonly']
-    })
-    const entries = await collectItems(renewed.listFolder('root'))
+    holder.provider = makeProvider(fetchMock)
+    const entries = await collectItems(holder.provider.listFolder('root'))
     expect(entries.map((entry) => entry.path)).toEqual(['/README.md'])
-    expect(provider.name).toBe('google-drive')
+  })
+
+  it('skips a trashed search hit instead of ending the search', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(new Request(input).url)
+      if (url.pathname === '/drive/v3/files/root')
+        return jsonResponse({
+          id: 'actual-root',
+          mimeType: 'application/vnd.google-apps.folder'
+        })
+      if (url.pathname === '/drive/v3/files/clips')
+        return jsonResponse(folder('clips', 'Clips', 'actual-root'))
+      if (url.pathname === '/drive/v3/files/gone')
+        return jsonResponse({
+          id: 'gone',
+          name: 'gone.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips'],
+          trashed: true
+        })
+      if (url.pathname === '/drive/v3/files/kept')
+        return jsonResponse({
+          id: 'kept',
+          name: 'kept.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips']
+        })
+      return driveFileResponse([
+        {
+          id: 'gone',
+          name: 'gone.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips']
+        },
+        {
+          id: 'kept',
+          name: 'kept.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips']
+        }
+      ])
+    })
+    const found = await collectItems(makeProvider(fetchMock).searchFiles('txt'))
+    expect(found.map((entry) => entry.path)).toEqual(['/Clips/kept.txt'])
   })
 
   it('refuses a file that is in the trash', async () => {
