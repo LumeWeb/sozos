@@ -20,6 +20,7 @@ import {
 } from '@sozos/contracts'
 import {
   CHECKPOINT_VERSION,
+  consistentRun,
   parseTransferCheckpoint,
   parseTransferPlan
 } from './checkpoint.js'
@@ -121,7 +122,8 @@ export function parseItemRecord(input: unknown): Record<string, unknown> {
       ) ||
         !['committed', 'unknown', 'known-not-committed'].includes(
           String((input.outcome as Record<string, unknown>).kind)
-        )))
+        ))) ||
+    !consistentRun(input)
   )
     throw new Error('Invalid transfer item record')
   return structuredClone(input)

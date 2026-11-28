@@ -1,5 +1,10 @@
 import { afterEach, expect, it } from 'vitest'
-import { ExecutionStatus, ItemState, type TransferPlan } from '@sozos/contracts'
+import {
+  ExecutionStatus,
+  ItemState,
+  SelectionKind,
+  type TransferPlan
+} from '@sozos/contracts'
 import type { Storage, StorageValue } from 'unstorage'
 import { plan } from './fixtures'
 import { createTransferStorage } from '../storage'
@@ -250,4 +255,30 @@ it('strips the per-run marks from the reviewed plan it stores', () => {
     retryCount: 0,
     selection: item.selection
   })
+})
+
+it('refuses to write an item its own reader would reject', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  // The plan record is validated as a whole, so a later save is the one that can
+  // reach an inconsistent item.
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true
+  })
+  reviewed.items[0]!.state = ItemState.Failed
+  reviewed.items[0]!.retryCount = 1
+  await expect(
+    writeStoredCheckpoint(target, {
+      status: ExecutionStatus.Running,
+      plan: reviewed,
+      dirty: [0]
+    })
+  ).rejects.toThrow()
+  // The refused save left the earlier header in place, and the record still loads.
+  expect(await target.getItem(headerKey('job'))).toMatchObject({
+    status: ExecutionStatus.Running
+  })
+  expect(await readStoredCheckpoint(target, 'job')).not.toBeNull()
 })

@@ -132,6 +132,16 @@ function validItemCore(item: Record<string, unknown>): boolean {
     )
   )
     return false
+  return consistentRun(item)
+}
+
+/**
+ * Which combinations of run values are valid, whatever the item selects.
+ *
+ * The writer checks the record it produces and the reader checks the whole item;
+ * both read these rules from here, so a save cannot store what a load refuses.
+ */
+export function consistentRun(item: Record<string, unknown>): boolean {
   const kind = record(item.outcome) ? item.outcome.kind : undefined
   if (
     item.state === State.Pending &&
