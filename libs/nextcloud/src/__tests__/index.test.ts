@@ -490,3 +490,18 @@ it('reports a file that became a folder as a changed source, not a blocked reque
     })
   ).rejects.toThrow('changed')
 })
+
+it('describes a nested file from its id alone', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = requestUrl(input)
+    if (url.endsWith('photo.jpg'))
+      return listing(entry(`${root}photos/photo.jpg`, '123'))
+    if (url.includes('/photos/'))
+      return listing(entry(`${root}photos/`, '9', { folder: true }))
+    return listing(rootRow())
+  })
+  const source = await ready(fetch)
+  const metadata = await source.getMetadata('123:/photos/photo.jpg')
+  expect(metadata.path).toBe('/photos/photo.jpg')
+  expect(metadata.parentId).toBe('9:/photos')
+})

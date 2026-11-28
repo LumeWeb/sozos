@@ -454,9 +454,12 @@ export class NextcloudProvider implements CloudProvider {
     if (selectedRootId !== undefined && selectedRootId !== 'root')
       throw new Error('Nextcloud selected root is unsupported')
     const expected = idPath(fileId)
+    // A caller holding only an id cannot supply the directory, and the id carries the
+    // whole path, so the comparison applies only when one was given.
     if (
+      relativeDirectory !== '' &&
       relativeDirectory !==
-      expected.path.slice(1, expected.path.lastIndexOf('/'))
+        expected.path.slice(1, expected.path.lastIndexOf('/'))
     )
       throw new Error('Nextcloud file path changed')
     const row = await this.#single(expected.path)
