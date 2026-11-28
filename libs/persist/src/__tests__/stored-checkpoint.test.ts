@@ -1,0 +1,253 @@
+import { afterEach, expect, it } from 'vitest'
+import { ExecutionStatus, ItemState, type TransferPlan } from '@sozos/contracts'
+import type { Storage, StorageValue } from 'unstorage'
+import { plan } from './fixtures'
+import { createTransferStorage } from '../storage'
+import {
+  headerKey,
+  itemPrefix,
+  planKey,
+  readStoredCheckpoint,
+  removeStoredCheckpoint,
+  storedPlan,
+  writeStoredCheckpoint
+} from '../stored-checkpoint'
+
+const stores: Storage[] = []
+afterEach(async () => {
+  await Promise.all(stores.splice(0).map((s) => s.dispose()))
+})
+
+async function storage() {
+  const created = await createTransferStorage('test')
+  stores.push(created)
+  return created
+}
+
+/** The order a storage saw writes in, so the commit point can be asserted. */
+function recording(target: Storage) {
+  const writes: string[] = []
+  const seen = new Proxy(target, {
+    get(object, key, receiver) {
+      if (key === 'setItem')
+        return async (itemKey: string, value: unknown) => {
+          writes.push(itemKey)
+          return object.setItem(itemKey, value as StorageValue)
+        }
+      return Reflect.get(object, key, receiver)
+    }
+  })
+  return { writes, storage: seen }
+}
+
+it('stores one plan record, one record per changed item, and a header', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  const { writes, storage: recorder } = recording(target)
+  await writeStoredCheckpoint(recorder, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0],
+    savedAt: 7
+  })
+  // Plan and item land before the header: the header is the commit point, so it
+  // may lag its items but never lead them.
+  expect(writes.map((key) => key.replace('transfer', 'T'))).toEqual([
+    'T-plan:job',
+    'T-item:job:00000000',
+    'T:job'
+  ])
+  expect(await target.getKeys()).toEqual(
+    expect.arrayContaining([
+      headerKey('job'),
+      planKey('job'),
+      `${itemPrefix('job')}00000000`
+    ])
+  )
+})
+
+it('composes the records back into the checkpoint the caller reads', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0],
+    savedAt: 7
+  })
+  const loaded = await readStoredCheckpoint(target, 'job')
+  expect(loaded?.status).toBe('running')
+  expect(loaded?.savedAt).toBe(7)
+  expect(loaded?.plan.items[0]?.state).toBe(ItemState.Pending)
+  expect(loaded?.progress.pendingCount).toBe(1)
+})
+
+it('writes only what a run changed, and leaves the reviewed plan alone', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0]
+  })
+  const afterFirst = structuredClone(await target.getItem(planKey('job')))
+
+  reviewed.items[0]!.state = ItemState.Completed
+  reviewed.items[0]!.outcome = { kind: 'committed' }
+  reviewed.items[0]!.objectId = 'object'
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Completed,
+    plan: reviewed,
+    dirty: [0]
+  })
+
+  expect(await target.getItem(planKey('job'))).toEqual(afterFirst)
+  const loaded = await readStoredCheckpoint(target, 'job')
+  expect(loaded?.plan.items[0]).toMatchObject({
+    state: ItemState.Completed,
+    objectId: 'object',
+    outcome: { kind: 'committed' }
+  })
+  expect(loaded?.progress.completedCount).toBe(1)
+  expect(loaded?.progress.bytesTransferred).toBe(5)
+})
+
+it('treats a missing item record as not started rather than as a lost outcome', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Ready,
+    plan: reviewed,
+    writePlan: true
+  })
+  const loaded = await readStoredCheckpoint(target, 'job')
+  expect(loaded?.plan.items[0]?.state).toBe(ItemState.Pending)
+  expect(loaded?.plan.items[0]?.outcome).toBeUndefined()
+})
+
+it('returns null only when nothing at all is stored for the job', async () => {
+  const target = await storage()
+  expect(await readStoredCheckpoint(target, 'job')).toBeNull()
+})
+
+it('refuses a record written by another build instead of guessing at it', async () => {
+  const target = await storage()
+  await target.setItem(headerKey('job'), {
+    version: 1,
+    jobId: 'job',
+    status: ExecutionStatus.Running,
+    savedAt: 1
+  })
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
+    'different version'
+  )
+  // Refusing a record never edits it.
+  expect(await target.getItem(headerKey('job'))).toMatchObject({ version: 1 })
+})
+
+it('refuses a whole record stored where a header belongs, instead of converting it', async () => {
+  // An earlier layout kept the plan inside the header. Reading it as a header
+  // would mean inventing the layout this build writes; refusing costs a re-review.
+  const target = await storage()
+  await target.setItem(headerKey('job'), {
+    version: 0,
+    jobId: 'job',
+    status: ExecutionStatus.Running,
+    savedAt: 1,
+    plan: plan()
+  })
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow('header')
+})
+
+it('refuses a header whose file list is missing instead of inventing work', async () => {
+  const target = await storage()
+  await target.setItem(headerKey('job'), {
+    version: 0,
+    jobId: 'job',
+    status: ExecutionStatus.Running,
+    savedAt: 1
+  })
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
+    'missing its file list'
+  )
+})
+
+it('refuses a stored status the items cannot support, without rewriting it', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Completed,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0]
+  })
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
+    'Invalid saved import'
+  )
+  expect(await target.getItem(headerKey('job'))).toMatchObject({
+    status: ExecutionStatus.Completed
+  })
+})
+
+it('refuses a corrupt item record rather than merging it into the plan', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0]
+  })
+  await target.setItem(`${itemPrefix('job')}00000001`, { state: 'in_progress' })
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
+    'Invalid transfer item record'
+  )
+})
+
+it('removes every record for one job and leaves other jobs alone', async () => {
+  const target = await storage()
+  const first = plan()
+  const second = { ...plan(), id: 'other' }
+  for (const reviewed of [first, second])
+    // oxlint-disable-next-line no-await-in-loop
+    await writeStoredCheckpoint(target, {
+      status: ExecutionStatus.Running,
+      plan: reviewed,
+      writePlan: true,
+      dirty: [0]
+    })
+  await removeStoredCheckpoint(target, first.id)
+  expect(await target.getKeys()).toEqual(
+    expect.arrayContaining([
+      headerKey('other'),
+      planKey('other'),
+      `${itemPrefix('other')}00000000`
+    ])
+  )
+  expect(
+    (await target.getKeys()).some(
+      (key) => key.includes('job') && !key.includes('other')
+    )
+  ).toBe(false)
+  expect(await readStoredCheckpoint(target, 'other')).not.toBeNull()
+})
+
+it('strips the per-run marks from the reviewed plan it stores', () => {
+  const reviewed = plan()
+  const item = reviewed.items[0]!
+  item.state = ItemState.Failed
+  item.retryCount = 3
+  item.error = 'boom'
+  item.attemptId = 'attempt'
+  item.objectId = 'object'
+  const stored: TransferPlan = storedPlan(reviewed)
+  expect(stored.items[0]).toEqual({
+    id: 'item',
+    state: ItemState.Pending,
+    retryCount: 0,
+    selection: item.selection
+  })
+})
