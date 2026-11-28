@@ -181,6 +181,8 @@ export async function inspectSelectedFile(
     const measured = source.measureFile
       ? await bounded(source.measureFile(file.id, combined), combined)
       : file.size
+    // A converted file needs a length the destination can check, so a source that
+    // cannot measure one and reports none is refused rather than planned at zero.
     if (!Number.isSafeInteger(measured) || measured <= 0)
       throw new Error('Measured conversion length is not a positive integer')
     return {

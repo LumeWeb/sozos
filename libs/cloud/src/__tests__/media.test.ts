@@ -409,3 +409,30 @@ it('plans a converted file whose export has not been measured yet', async () => 
   const metadata = await inspectSelectedFile(source as never, converted, 1000)
   expect(metadata.size).toBe(12)
 })
+
+it('refuses a converted file whose length nobody can supply', async () => {
+  const converted: FileResource = {
+    ...file,
+    size: 0 as FileResource['size'],
+    mimeType: 'text/markdown',
+    converted: { from: 'dropbox-document', label: 'Dropbox Paper doc' }
+  }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn()
+  }
+  await expect(
+    inspectSelectedFile(source as never, converted, 1000)
+  ).rejects.toThrow('positive integer')
+})
+
+it('still refuses a stored file with no bytes', async () => {
+  const empty: FileResource = { ...file, size: 0 as FileResource['size'] }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn()
+  }
+  await expect(
+    inspectSelectedFile(source as never, empty, 1000)
+  ).rejects.toThrow('Empty or invalid')
+})
