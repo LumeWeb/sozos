@@ -480,6 +480,10 @@ export class OneDriveProvider implements CloudProvider {
           continue
         }
         const child = this.#mapDriveItem(item, relativeDirectory)
+        if (folderId === 'root') {
+          if (!child.parentId)
+            throw new Error('OneDrive root listing has an unexpected parent')
+        }
         if (folderId === 'root' && child.parentId !== 'root') {
           // oxlint-disable-next-line no-await-in-loop
           const rootId = await this.#homeRootId()
@@ -742,7 +746,9 @@ export class OneDriveProvider implements CloudProvider {
   #mapDriveItem(item: DriveItem, relativeDirectory = ''): ResourceEntry {
     if (item.remoteItem !== undefined)
       throw new Error('Unsupported OneDrive remote namespace item')
-    const parentId = item.parentReference?.id ?? 'root'
+    // A child with no parent evidence is not a child of the root: the root listing
+    // refuses it rather than placing it where it was never reported to be.
+    const parentId = item.parentReference?.id ?? ''
     const path = reviewedChildPath(relativeDirectory, item.name)
 
     if (isFolder(item)) {

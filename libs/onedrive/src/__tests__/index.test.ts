@@ -893,11 +893,23 @@ for (const remoteFirst of [true, false])
       id: 'shortcut',
       name: 'Coffre-fort personnel',
       folder: {},
-      remoteItem: { id: 'elsewhere' }
+      remoteItem: { id: 'elsewhere' },
+      parentReference: { id: 'root' }
     }
     const local = [
-      { id: 'file', name: 'Local.txt', file: {}, size: 1 },
-      { id: 'folder', name: 'Local folder', folder: {} }
+      {
+        id: 'file',
+        name: 'Local.txt',
+        file: {},
+        size: 1,
+        parentReference: { id: 'root' }
+      },
+      {
+        id: 'folder',
+        name: 'Local folder',
+        folder: {},
+        parentReference: { id: 'root' }
+      }
     ]
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const provider = new OneDriveProvider({
@@ -1028,4 +1040,15 @@ it('does not turn an ordinary local path-integrity failure into an unsupported-e
   } finally {
     warning.mockRestore()
   }
+})
+
+it('refuses a root listing entry with no parent evidence', async () => {
+  const fetch = vi.fn(async () =>
+    jsonResponse({ value: [{ id: 'stray', name: 'Stray.txt', file: {} }] })
+  )
+  const provider = new OneDriveProvider({ clientId: 'test', fetch })
+  provider.restoreSession(createTestSession())
+  await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
+    'unexpected parent'
+  )
 })
