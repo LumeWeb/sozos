@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+test-results
+playwright-report
+blob-report
+storybook-static
+.vitest
+.turbo
+pnpm-lock.yaml
