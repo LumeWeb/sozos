@@ -6,7 +6,8 @@ import type {
   FileResource,
   FolderResource,
   ResourceEntry,
-  ProviderCapabilities
+  ProviderCapabilities,
+  ReadFileExpectation
 } from '@sozos/contracts'
 import type {
   CloudProvider,
@@ -197,6 +198,9 @@ function conversionFor(
 ): DropboxConversion | undefined {
   const format = entry.export_info?.export_as
   if (!format) return undefined
+  // A server-supplied format is a string from the wire, so it can name a prototype
+  // member. Only the table's own entries are conversions.
+  if (!Object.hasOwn(DROPBOX_EXPORTS, format)) return undefined
   const exported = DROPBOX_EXPORTS[format]
   if (!exported) return undefined
   return {
@@ -551,7 +555,9 @@ export class DropboxProvider implements CloudProvider {
       },
       signal
     )) as {
-      matches?: { metadata?: { metadata?: { id?: string } } }[]
+      matches?: {
+        metadata?: { metadata?: { id?: string; '.tag'?: string } }
+      }[]
       has_more?: boolean
       cursor?: string
     }
@@ -561,12 +567,28 @@ export class DropboxProvider implements CloudProvider {
         throw new Error('Invalid Dropbox search results')
       for (const match of response.matches) {
         if (signal?.aborted) return
+        // Search answers with folders too, and a folder is not something to copy.
+        if (match.metadata?.metadata?.['.tag'] !== 'file') continue
         const id = match.metadata?.metadata?.id
         if (!id || ids.has(id))
           throw new Error('Duplicate or invalid Dropbox search result')
         ids.add(id)
-        // oxlint-disable-next-line no-await-in-loop
-        const resolved = await this.getMetadata(id, '', ROOT, signal)
+        let resolved: FileResource
+        try {
+          // oxlint-disable-next-line no-await-in-loop
+          resolved = await this.getMetadata(id, '', ROOT, signal)
+        } catch (cause) {
+          // Search answers with folders and with entries that are not files. One of
+          // those is not a reason to end the walk: a caller asked what matches, and
+          // a match that cannot be copied is left out.
+          if (
+            !/not a file|unsupported or|Unsupported|ambiguous|outside|not downloadable/.test(
+              cause instanceof Error ? cause.message : ''
+            )
+          )
+            throw cause
+          continue
+        }
         if (resolved.id !== id)
           throw new Error('Dropbox search identity changed')
         if (signal?.aborted) return
@@ -608,6 +630,7 @@ export class DropboxProvider implements CloudProvider {
     // The cursors are kept because a server that repeats one would otherwise be
     // a loop with no end and no output: the same guard the search walk has.
     const seenCursors = new Set<string>()
+    const converted: ResourceEntry[] = []
     for (;;) {
       for (const raw of data.entries) {
         const entry = metadata(raw)
@@ -633,17 +656,15 @@ export class DropboxProvider implements CloudProvider {
           parentId,
           this.#converted.size(entry.id)
         )
-        // A converted document takes the name its export replaces. A stored
-        // file already at that name is the one the person can see, so it keeps it.
-        if (isConverted(item) && paths.has(item.path)) {
-          onUnsupported?.(
-            `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the exported document would replace it.`
-          )
-          continue
-        }
-        if (isConverted(item) && entry['.tag'] === 'file') {
-          const conversion = conversionFor(entry)
+        // A converted document takes the name its export replaces, and a stored file
+        // carrying that name can arrive on any page, so converted entries are named
+        // after the walk rather than where the page put them.
+        if (isConverted(item)) {
+          const conversion =
+            entry['.tag'] === 'file' ? conversionFor(entry) : undefined
           if (conversion) this.#documents.set(entry.id, conversion)
+          converted.push(item)
+          continue
         }
         yield checkListingChild(item, parentId, ids, paths)
       }
@@ -657,6 +678,18 @@ export class DropboxProvider implements CloudProvider {
       data = (await this.#rpc('files/list_folder/continue', {
         cursor: data.cursor
       })) as DropboxListFolderResponse
+    }
+
+    // A stored file claims the name it has in Dropbox; the export that would land
+    // on it is reported instead of replacing it.
+    for (const item of converted) {
+      if (paths.has(item.path)) {
+        onUnsupported?.(
+          `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the exported document would replace it.`
+        )
+        continue
+      }
+      yield checkListingChild(item, parentId, ids, paths)
     }
   }
   async describe(root: string): Promise<EndpointBinding> {
@@ -791,12 +824,20 @@ export class DropboxProvider implements CloudProvider {
   async readFile(
     fileId: string,
     range?: { start: number; end: number },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expected?: ReadFileExpectation
   ): Promise<ReadableStream<Uint8Array>> {
     const measured = this.#converted.bytes(fileId)
     if (measured) return bytesStream(measured, range)
     // Recheck HOME membership before opening bytes, including direct adapter use.
     const known = await this.getMetadata(fileId, '', ROOT, signal)
+    if (
+      expected?.revision !== undefined &&
+      known.revision !== expected.revision
+    )
+      throw new Error(
+        'Dropbox source file changed. Review it again before importing.'
+      )
     if (known.converted) return this.#exportDocument(fileId, signal)
     const arg = JSON.stringify({ path: fileId }).replace(
       /[^ -~]/g,

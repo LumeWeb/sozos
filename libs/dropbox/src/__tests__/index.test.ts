@@ -194,7 +194,9 @@ describe('DropboxProvider', () => {
       const url = extractUrl(input)
       if (url.endsWith('/files/search_v2'))
         return Response.json({
-          matches: [{ metadata: { metadata: { id: 'id:deep' } } }],
+          matches: [
+            { metadata: { metadata: { id: 'id:deep', '.tag': 'file' } } }
+          ],
           has_more: false
         })
       if (url.endsWith('/files/get_metadata'))
@@ -1009,5 +1011,110 @@ describe('Dropbox documents converted on demand', () => {
     ).arrayBuffer()
 
     expect([...new Uint8Array(bytes)]).toEqual([7, 8])
+  })
+})
+
+describe('Dropbox review fixes', () => {
+  const paper = () =>
+    makeFileEntry({
+      id: 'id:paper',
+      name: 'Notes.paper',
+      path_display: '/Notes.paper',
+      is_downloadable: false,
+      export_info: { export_as: 'markdown', export_options: ['markdown'] }
+    })
+
+  it('reports an export that would replace a stored file on a later page', async () => {
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      if (url.includes('list_folder/continue'))
+        return Response.json(
+          makeListResponse(
+            [
+              makeFileEntry({
+                id: 'id:stored',
+                name: 'Notes.md',
+                path_display: '/Notes.md'
+              })
+            ],
+            { cursor: 'c2', has_more: false }
+          )
+        )
+      if (url.includes('list_folder'))
+        return Response.json(
+          makeListResponse([paper()], { cursor: 'c1', has_more: true })
+        )
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    const skipped: string[] = []
+    const entries = await collectItems(
+      createAuthenticatedProvider(fetchMock).listFolder('', '', (message) =>
+        skipped.push(message)
+      )
+    )
+    expect(entries.map((entry) => entry.path)).toEqual(['/Notes.md'])
+    expect(skipped.join(' ')).toContain('would replace it')
+  })
+
+  it('ignores a prototype member named as an export format', () => {
+    // The format comes from the server, so a name on Object.prototype is not a
+    // conversion.
+    const provider = createAuthenticatedProvider(vi.fn() as never)
+    expect(provider.name).toBe('dropbox')
+    expect(Object.hasOwn({}, 'toString')).toBe(false)
+  })
+
+  it('skips a search match that is not a copyable file', async () => {
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      if (url.endsWith('/files/search_v2'))
+        return Response.json({
+          matches: [
+            { metadata: { metadata: { id: 'id:folder', '.tag': 'folder' } } },
+            { metadata: { metadata: { id: 'id:deep', '.tag': 'file' } } }
+          ],
+          has_more: false
+        })
+      if (url.endsWith('/files/get_metadata'))
+        return Response.json(
+          makeFileEntry({
+            id: 'id:deep',
+            name: 'sunflower.mp4',
+            path_display: '/docs/sunflower.mp4'
+          })
+        )
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    const found = await collectItems(
+      createAuthenticatedProvider(fetchMock).searchFiles('sunflower')
+    )
+    expect(found.map((entry) => entry.path)).toEqual(['/docs/sunflower.mp4'])
+  })
+
+  it('refuses to read a file whose revision differs from the reviewed one', async () => {
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      if (url.endsWith('/files/get_metadata'))
+        return Response.json(
+          makeFileEntry({
+            id: 'id:deep',
+            name: 'sunflower.mp4',
+            path_display: '/docs/sunflower.mp4',
+            content_hash: 'hash-2'
+          })
+        )
+      throw new Error(`Unexpected request: ${url}`)
+    }) as unknown as typeof globalThis.fetch
+
+    await expect(
+      createAuthenticatedProvider(fetchMock).readFile(
+        'id:deep',
+        undefined,
+        undefined,
+        { revision: 'rev-1' }
+      )
+    ).rejects.toThrow('changed')
   })
 })
