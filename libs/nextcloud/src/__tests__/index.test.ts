@@ -70,7 +70,10 @@ describe('Nextcloud browser WebDAV source', () => {
       async (input: RequestInfo | URL, init?: RequestInit) => {
         expect(requestUrl(input)).toBe(`https://cloud.example.test${root}`)
         expect(init?.method).toBe('PROPFIND')
-        expect(init?.redirect).toBe('error')
+        // An inspection follows a redirect: a path that became a folder answers with one.
+        expect(init?.redirect).toBe(
+          init?.method === 'PROPFIND' ? 'follow' : 'error'
+        )
         expect(init?.credentials).toBe('omit')
         expect(new Headers(init?.headers).get('Authorization')).toBe(
           'Basic YWxpY2U6YXBwLXNlY3JldA=='
@@ -308,6 +311,7 @@ describe('Nextcloud browser WebDAV source', () => {
             `https://cloud.example.test${root}photo.jpg`
           )
           expect(new Headers(init.headers).get('If-Match')).toBe('"revision-1"')
+          // The download refuses redirects; only the inspection follows one.
           expect(init.redirect).toBe('error')
           return new Response(Uint8Array.from([1, 2, 3, 4]))
         }
@@ -468,4 +472,21 @@ it('reads a sample when review never recorded a revision', async () => {
   expect([...new Uint8Array(await new Response(sample).arrayBuffer())]).toEqual(
     [1, 2]
   )
+})
+
+it('reports a file that became a folder as a changed source, not a blocked request', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    if (!url.endsWith('photo.jpg')) return listing(rootRow())
+    // The path is now a collection, so the server answers with a redirect.
+    if (init?.method === 'PROPFIND' && init.redirect === 'follow')
+      return listing(entry(`${root}photo.jpg/`, '123', { folder: true }))
+    throw new TypeError('Failed to fetch')
+  })
+  const source = await ready(fetch)
+  await expect(
+    source.readFile('123:/photo.jpg', undefined, undefined, {
+      revision: '"revision-1"'
+    })
+  ).rejects.toThrow('changed')
 })

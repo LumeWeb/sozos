@@ -280,13 +280,20 @@ export class NextcloudProvider implements CloudProvider {
     return new URL(folder ? url : url.slice(0, -1))
   }
 
-  async #request(url: URL, init: RequestInit): Promise<Response> {
+  async #request(
+    url: URL,
+    init: RequestInit,
+    // An inspection asks about one path, and a path that became a folder answers with
+    // a redirect to its collection. Following it lets the caller see the folder and
+    // report a changed source, instead of a reachability error naming server setup.
+    redirect: 'error' | 'follow' = 'error'
+  ): Promise<Response> {
     try {
       const headers = new Headers(init.headers)
       headers.set('Authorization', this.#authorization)
       const response = await this.#fetch(url.href, {
         ...init,
-        redirect: 'error',
+        redirect,
         credentials: 'omit',
         cache: 'no-store',
         headers
@@ -307,15 +314,19 @@ export class NextcloudProvider implements CloudProvider {
     signal?: AbortSignal,
     folder = depth === 1
   ): Promise<DavEntry[]> {
-    const response = await this.#request(this.#url(path, folder), {
-      method: 'PROPFIND',
-      ...(signal ? { signal } : {}),
-      headers: {
-        Depth: String(depth),
-        'Content-Type': 'application/xml; charset=utf-8'
+    const response = await this.#request(
+      this.#url(path, folder),
+      {
+        method: 'PROPFIND',
+        ...(signal ? { signal } : {}),
+        headers: {
+          Depth: String(depth),
+          'Content-Type': 'application/xml; charset=utf-8'
+        },
+        body: PROPERTIES
       },
-      body: PROPERTIES
-    })
+      'follow'
+    )
     if (response.status !== 207) {
       await response.body?.cancel().catch(() => {})
       throw new Error(`Nextcloud WebDAV inspection failed (${response.status})`)
