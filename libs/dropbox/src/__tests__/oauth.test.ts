@@ -59,7 +59,8 @@ it('exchanges the owned popup code through the configured fetch without using gl
   const outcome = provider.authenticate().catch((error) => error)
   await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
   const authorize = new URL((open.mock.calls[0] as unknown as [string])[0])
-  expect(authorize.searchParams.get('token_access_type')).toBe('offline')
+  // The exchange discards a refresh token, so the flow does not ask for one.
+  expect(authorize.searchParams.get('token_access_type')).toBeNull()
   const event = new MessageEvent('message', {
     origin,
     data: {

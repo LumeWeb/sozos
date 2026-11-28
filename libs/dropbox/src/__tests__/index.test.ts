@@ -970,6 +970,55 @@ describe('Dropbox documents converted on demand', () => {
     })
   })
 
+  it('verifies the account before measuring a document it was given', async () => {
+    const urls: string[] = []
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      urls.push(url)
+      if (url.includes('/users/get_current_account'))
+        return Response.json({
+          disabled: false,
+          account_id: 'dbid:test',
+          root_info: {
+            '.tag': 'team',
+            home_namespace_id: 'home',
+            root_namespace_id: 'team'
+          }
+        })
+      if (url.includes('/files/get_metadata'))
+        return Response.json(paperEntry())
+      if (url.includes('/files/export'))
+        return new Response(Uint8Array.of(1, 2, 3, 4), { status: 200 })
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    const provider = new DropboxProvider({
+      clientId: 'test-client-id',
+      redirectUri: 'http://localhost:3000/callback',
+      fetch: fetchMock
+    })
+    provider.restoreSession(
+      createTestSession({
+        accessToken: 'test-access-token',
+        refreshToken: 'test-refresh-token',
+        expiresAt: Date.now() + 14400_000,
+        scopes: [
+          'account_info.read',
+          'files.metadata.read',
+          'files.content.read'
+        ]
+      })
+    )
+
+    expect(await provider.measureFile('id:paper')).toBe(4)
+    // A session handed in by the application carries no verified token, so measuring
+    // checks the account before it exports anything.
+    expect(
+      urls.filter((url) => url.includes('/users/get_current_account'))
+    ).toHaveLength(1)
+    expect(urls.filter((url) => url.includes('/files/export'))).toHaveLength(1)
+  })
+
   it('measures an exported document once and reuses it to read', async () => {
     const exports: string[] = []
     const fetchMock = vi.fn(async (input: FetchInput) => {
@@ -1084,6 +1133,50 @@ describe('Dropbox review fixes', () => {
           has_more: false
         })
       if (url.endsWith('/files/get_metadata'))
+        return Response.json(
+          makeFileEntry({
+            id: 'id:deep',
+            name: 'sunflower.mp4',
+            path_display: '/docs/sunflower.mp4'
+          })
+        )
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    const found = await collectItems(
+      createAuthenticatedProvider(fetchMock).searchFiles('sunflower')
+    )
+    expect(found.map((entry) => entry.path)).toEqual(['/docs/sunflower.mp4'])
+  })
+
+  it('answers a repeated search hit once', async () => {
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      if (url.includes('files/search_v2'))
+        return Response.json({
+          matches: [
+            {
+              metadata: {
+                metadata: makeFileEntry({
+                  id: 'id:deep',
+                  name: 'sunflower.mp4',
+                  path_display: '/docs/sunflower.mp4'
+                })
+              }
+            },
+            {
+              metadata: {
+                metadata: makeFileEntry({
+                  id: 'id:deep',
+                  name: 'sunflower.mp4',
+                  path_display: '/docs/sunflower.mp4'
+                })
+              }
+            }
+          ],
+          has_more: false
+        })
+      if (url.includes('/files/get_metadata'))
         return Response.json(
           makeFileEntry({
             id: 'id:deep',

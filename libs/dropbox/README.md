@@ -22,9 +22,11 @@ another account keeps its own label. `restoreSession` does not clear the pin;
 reconnecting means a new provider.
 
 **A login never keeps a long-lived grant.** `authenticate` exchanges the code with
-PKCE and `token_access_type=offline`, then drops the refresh token it gets back: the
-tab holds an access token, and `refreshAuth` renews it. A refresh token at rest in a
-browser is a lasting credential in a place that other code can read.
+PKCE and drops the refresh token it gets back, so a session it creates holds only an
+access token and cannot be renewed: when that token expires the caller reconnects.
+`refreshAuth` renews a session that was given one, which is a session the embedding
+application restored. A refresh token at rest in a browser is a lasting credential in
+a place that other code can read.
 
 **Exports replace documents.** `is_downloadable === false` means the bytes come from
 `/files/export` in the format `export_info.export_as` names. The export replaces

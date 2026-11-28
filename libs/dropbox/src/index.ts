@@ -364,9 +364,6 @@ export class DropboxProvider implements CloudProvider {
       response_type: 'code',
       client_id: this.#clientId,
       redirect_uri: this.#redirectUri,
-      // Offline: the refresh token is what lets a reload keep the drive
-      // connected for the tab without another consent screen.
-      token_access_type: 'offline',
       scope: READ_SCOPES.join(' '),
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
@@ -577,8 +574,10 @@ export class DropboxProvider implements CloudProvider {
           match.metadata?.metadata?.['.tag'] ?? match.metadata?.['.tag']
         if (tag !== undefined && tag !== 'file') continue
         const id = match.metadata?.metadata?.id
-        if (!id || ids.has(id))
-          throw new Error('Duplicate or invalid Dropbox search result')
+        if (!id) throw new Error('Invalid Dropbox search result')
+        // Dropbox can answer the same file twice across pages; the second answer is
+        // the file the caller already has.
+        if (ids.has(id)) continue
         ids.add(id)
         let resolved: FileResource
         try {
@@ -770,6 +769,7 @@ export class DropboxProvider implements CloudProvider {
    * not produced, and Dropbox only reports the placeholder's size in listings.
    */
   async measureFile(fileId: string, signal?: AbortSignal): Promise<ByteSize> {
+    await this.#account(true, signal)
     const measured = this.#converted.size(fileId)
     if (measured) return measured as ByteSize
     const conversion =
