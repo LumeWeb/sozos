@@ -1238,3 +1238,37 @@ it('runs the PKCE exchange through the provider', async () => {
   // The tab holds an access token; a refresh token at rest is a lasting credential.
   expect(session.refreshToken).toBeUndefined()
 })
+
+it('keeps searching when a match cannot be described as a file', async () => {
+  let reads = 0
+  const fetchMock = vi.fn(async (input: FetchInput) => {
+    const url = extractUrl(input)
+    if (url.endsWith('/files/search_v2'))
+      return Response.json({
+        matches: [
+          { metadata: { metadata: { id: 'id:odd', '.tag': 'file' } } },
+          { metadata: { metadata: { id: 'id:deep', '.tag': 'file' } } }
+        ],
+        has_more: false
+      })
+    if (url.endsWith('/files/get_metadata')) {
+      reads += 1
+      // The first match describes itself as a folder, which is not a file to copy.
+      return Response.json(
+        reads === 1
+          ? { '.tag': 'folder', id: 'id:odd', name: 'odd' }
+          : makeFileEntry({
+              id: 'id:deep',
+              name: 'sunflower.mp4',
+              path_display: '/docs/sunflower.mp4'
+            })
+      )
+    }
+    return new Response(null, { status: 404 })
+  }) as unknown as typeof globalThis.fetch
+
+  const found = await collectItems(
+    createAuthenticatedProvider(fetchMock).searchFiles('sunflower')
+  )
+  expect(found.map((entry) => entry.path)).toEqual(['/docs/sunflower.mp4'])
+})
