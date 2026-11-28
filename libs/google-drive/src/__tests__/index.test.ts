@@ -1348,3 +1348,63 @@ describe('Google Drive edge cases from review', () => {
     )
   })
 })
+
+it('refuses a listing that Drive could not complete', async () => {
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          incompleteSearch: true,
+          files: [
+            {
+              id: 'readme',
+              name: 'README.md',
+              mimeType: 'text/markdown',
+              size: '4',
+              parents: ['root']
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+  )
+  await expect(
+    collectItems(makeProvider(fetchMock as never).listFolder('folder-1'))
+  ).rejects.toThrow('incomplete')
+  const [request] = fetchMock.mock.calls[0] as unknown as [Request]
+  expect(new URL(request.url).searchParams.get('fields')).toContain(
+    'incompleteSearch'
+  )
+})
+
+it('reports a converted-name collision as an error when nobody is listening', async () => {
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(new Request(input).url)
+    const pageToken = url.searchParams.get('pageToken')
+    if (!pageToken)
+      return driveFileResponse(
+        [
+          {
+            id: 'doc1',
+            name: 'Notes',
+            mimeType: 'application/vnd.google-apps.document',
+            parents: ['root']
+          }
+        ],
+        'page-2'
+      )
+    return driveFileResponse([
+      {
+        id: 'stored',
+        name: 'Notes.docx',
+        mimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size: '9',
+        parents: ['root']
+      }
+    ])
+  })
+  await expect(
+    collectItems(makeProvider(fetchMock).listFolder('root'))
+  ).rejects.toThrow('would replace it')
+})

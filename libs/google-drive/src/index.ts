@@ -258,7 +258,7 @@ export class GoogleDriveProvider implements CloudProvider {
       const params = new URLSearchParams({
         q: `'${folderId}' in parents and trashed=false${folderId === 'root' ? " and 'me' in owners" : ''}`,
         fields:
-          'files(id,name,mimeType,size,modifiedTime,md5Checksum,version,parents,trashed),nextPageToken',
+          'files(id,name,mimeType,size,modifiedTime,md5Checksum,version,parents,trashed),nextPageToken,incompleteSearch',
         pageSize: '100',
         supportsAllDrives: 'true'
       })
@@ -342,9 +342,11 @@ export class GoogleDriveProvider implements CloudProvider {
     // would land on it is reported instead of replacing it.
     for (const item of converted) {
       if (paths.has(item.path)) {
-        report(
-          `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the converted document would replace it.`
-        )
+        // A caller with no listener gets the collision as an error: a listing that
+        // silently drops a document is a listing that lies about the folder.
+        const message = `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the converted document would replace it.`
+        if (!onUnsupported) throw new Error(message)
+        report(message)
         continue
       }
       yield checkListingChild(item, folderId, ids, paths)
