@@ -86,10 +86,17 @@ export function createAuthenticatedClient(
           headers,
           redirect: request.redirect,
           credentials: request.credentials,
-          // The retry keeps the caller's signal, so a cancelled request stops.
-          signal: request.signal,
+          // The retry keeps the caller's signal and adds the client's timeout,
+          // which this path would otherwise skip.
+          signal: AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(timeout)
+          ]),
           ...(body === undefined ? {} : { body: body as BodyInit })
         })
+        // One attempt, not a new ky pipeline: re-entering the hooks from inside a
+        // hook would renew again on the same refusal. The signal carries the
+        // client's timeout, so a renewal that stalls ends instead of hanging.
         return (fetchFn ?? globalThis.fetch)(retried)
       }
     ]

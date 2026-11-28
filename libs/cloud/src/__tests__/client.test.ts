@@ -144,3 +144,21 @@ it("carries the caller's cancellation into the one renewed retry", async () => {
   // carry a fresh one, and it would outlive the cancellation by one round trip.
   expect(seen[1]!.signal.aborted).toBe(true)
 })
+
+it('bounds a renewed attempt by the client timeout', async () => {
+  let calls = 0
+  const client = createAuthenticatedClient({
+    timeout: 50,
+    getAccessToken: () => 'old',
+    onUnauthorized: async () => 'new',
+    fetch: async (input) => {
+      calls += 1
+      if (calls === 1) return new Response(null, { status: 401 })
+      const signal = (input as Request).signal
+      return new Promise<Response>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+      })
+    }
+  })
+  await expect(client.get('https://example.invalid/file')).rejects.toThrow()
+})
