@@ -246,6 +246,9 @@ export class GoogleDriveProvider implements CloudProvider {
   ): AsyncIterable<ResourceEntry> {
     const ids = new Set<string>()
     const paths = new Set<string>()
+    // Converted documents claim names after the walk, so a second converted document
+    // with the same name must not read the first one as a stored file.
+    const storedPaths = new Set<string>()
     const converted: ResourceEntry[] = []
     const report = (message: string) => onUnsupported?.(message)
     let pageToken: string | undefined
@@ -329,6 +332,7 @@ export class GoogleDriveProvider implements CloudProvider {
           converted.push(item)
           continue
         }
+        storedPaths.add(item.path)
         yield checkListingChild(item, folderId, ids, paths)
       }
 
@@ -341,7 +345,7 @@ export class GoogleDriveProvider implements CloudProvider {
     // A stored file claims the name it has in Drive; the converted document that
     // would land on it is reported instead of replacing it.
     for (const item of converted) {
-      if (paths.has(item.path)) {
+      if (storedPaths.has(item.path)) {
         // A caller with no listener gets the collision as an error: a listing that
         // silently drops a document is a listing that lies about the folder.
         const message = `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the converted document would replace it.`

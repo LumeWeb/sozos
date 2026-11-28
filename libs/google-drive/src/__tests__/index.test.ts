@@ -1408,3 +1408,32 @@ it('reports a converted-name collision as an error when nobody is listening', as
     collectItems(makeProvider(fetchMock).listFolder('root'))
   ).rejects.toThrow('would replace it')
 })
+
+it('names two converted documents that would land on one path', async () => {
+  const fetchMock = vi.fn(async () =>
+    driveFileResponse([
+      {
+        id: 'doc1',
+        name: 'Notes',
+        mimeType: 'application/vnd.google-apps.document',
+        parents: ['root']
+      },
+      {
+        id: 'doc2',
+        name: 'Notes',
+        mimeType: 'application/vnd.google-apps.document',
+        parents: ['root']
+      }
+    ])
+  )
+  const skipped: string[] = []
+  await expect(
+    collectItems(
+      makeProvider(fetchMock).listFolder('root', '', (message) =>
+        skipped.push(message)
+      )
+    )
+  ).rejects.toThrow()
+  // The second is a duplicate of the first, not a stored file the export would replace.
+  expect(skipped.join(' ')).not.toContain('already has a file')
+})
