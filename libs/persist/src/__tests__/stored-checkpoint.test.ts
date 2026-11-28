@@ -283,7 +283,7 @@ it('refuses to write an item its own reader would reject', async () => {
   expect(await readStoredCheckpoint(target, 'job')).not.toBeNull()
 })
 
-it('removes item records before the header, so a failed removal can be retried', async () => {
+it('removes the file list before the item records, so a failed removal fails loudly', async () => {
   const target = await storage()
   const reviewed = plan()
   reviewed.items[0]!.state = ItemState.Completed
@@ -308,8 +308,15 @@ it('removes item records before the header, so a failed removal can be retried',
   await expect(removeStoredCheckpoint(refusesItems, 'job')).rejects.toThrow(
     'quota'
   )
+  // A half-removed record fails loudly instead of composing its remaining items
+  // as unstarted work, and it can still be removed.
+  expect(await target.getItem(planKey('job'))).toBeNull()
   expect(await target.getItem(headerKey('job'))).not.toBeNull()
-  expect(await readStoredCheckpoint(target, 'job')).not.toBeNull()
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
+    'missing its file list'
+  )
+  await removeStoredCheckpoint(target, 'job')
+  expect(await readStoredCheckpoint(target, 'job')).toBeNull()
 })
 
 it('reads the item records concurrently', async () => {
@@ -356,4 +363,17 @@ it('reads the item records concurrently', async () => {
   })
   await readStoredCheckpoint(counting, 'job')
   expect(peak).toBeGreaterThan(1)
+})
+
+it('refuses a truncated file list with a readable error', async () => {
+  const target = await storage()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: plan(),
+    writePlan: true
+  })
+  await target.setItem(planKey('job'), { id: 'job' })
+  await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
+    /Your saved data was not changed/
+  )
 })

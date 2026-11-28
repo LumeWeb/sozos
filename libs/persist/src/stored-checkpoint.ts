@@ -216,6 +216,15 @@ export async function readStoredCheckpoint(
 
   const stored = await storage.getItem<unknown>(planKey(id))
   if (stored === null) throw unreadable('Saved import is missing its file list')
+  try {
+    parseTransferPlan(stored)
+  } catch (error) {
+    // Composing a plan that failed its own checks would dereference whatever the
+    // record happens to hold, so the failure is reported where it is found.
+    throw unreadable(
+      `Invalid saved import: ${messageOf(error, 'unreadable record')}`
+    )
+  }
   const plan = structuredClone(stored) as TransferPlan
 
   const prefix = itemPrefix(id)
@@ -271,12 +280,12 @@ export async function removeStoredCheckpoint(
   storage: Storage,
   id: string
 ): Promise<void> {
-  // The header goes last, so a removal that throws part way leaves a record that
-  // still loads and can be removed again. Deleting it first would strand item
-  // records that nothing names.
+  // The file list goes first, then the item records, and the header last. Stopping
+  // part way then leaves a record that refuses to load rather than one whose
+  // remaining items compose as unstarted work, and the removal can run again.
   const prefix = itemPrefix(id)
+  await storage.removeItem(planKey(id))
   for (const key of await storage.getKeys())
     if (key.startsWith(prefix)) await storage.removeItem(key)
-  await storage.removeItem(planKey(id))
   await storage.removeItem(headerKey(id))
 }
