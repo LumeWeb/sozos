@@ -10,6 +10,7 @@ import type {
   FileResource,
   FolderResource,
   ProviderCapabilities,
+  ReadFileExpectation,
   ResourceEntry
 } from '@sozos/contracts'
 import {
@@ -110,14 +111,21 @@ export class KoofrProvider implements CloudProvider {
     this.#fetch = config.fetch ?? globalThis.fetch.bind(globalThis)
   }
 
-  async #request(path: string, signal?: AbortSignal): Promise<Response> {
+  async #request(
+    path: string,
+    signal?: AbortSignal,
+    redirect: 'error' | 'follow' = 'error'
+  ): Promise<Response> {
     const headers = { Authorization: this.#authorization }
     try {
       const response = await this.#fetch(`${BASE}${path}`, {
         method: 'GET',
         headers,
         credentials: 'omit',
-        redirect: 'error',
+        // The content endpoint answers with a redirect to the storage host, so that
+        // request follows it. The platform drops the credential on a cross-origin
+        // hop, and API calls keep refusing redirects rather than being bounced.
+        redirect,
         cache: 'no-store',
         ...(signal ? { signal } : {})
       })
@@ -257,18 +265,25 @@ export class KoofrProvider implements CloudProvider {
   async getMetadata(
     fileId: string,
     relativeDirectory = '',
-    selectedRootId?: string
+    selectedRootId?: string,
+    signal?: AbortSignal
   ): Promise<FileResource> {
     const mountId = this.#connected()
     if (selectedRootId !== undefined && selectedRootId !== 'root')
       throw new Error('Koofr selected root is unsupported')
     const path = itemPath(fileId, mountId)
     const parentPath = path.slice(0, path.lastIndexOf('/')) || '/'
-    if (relativeDirectory !== (parentPath === '/' ? '' : parentPath.slice(1)))
+    // A caller with only an id cannot supply the directory, and the id already
+    // carries the full path, so the comparison only applies when one is given.
+    if (
+      relativeDirectory &&
+      relativeDirectory !== (parentPath === '/' ? '' : parentPath.slice(1))
+    )
       throw new Error('Koofr file path changed')
     const query = new URLSearchParams({ path })
     const info = (await this.#json(
-      `/api/v2.1/mounts/${mountId}/files/info?${query}`
+      `/api/v2.1/mounts/${mountId}/files/info?${query}`,
+      signal
     )) as KoofrFile
     return {
       ...fileMetadata(info, path),
@@ -279,16 +294,25 @@ export class KoofrProvider implements CloudProvider {
   async readFile(
     fileId: string,
     range?: { start: number; end: number },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expected?: ReadFileExpectation
   ): Promise<ReadableStream<Uint8Array>> {
     const mountId = this.#connected()
     if (range) throw new Error('Koofr partial reads are not supported')
     const path = itemPath(fileId, mountId)
-    await this.getMetadata(fileId, path.slice(1, path.lastIndexOf('/')), 'root')
+    const metadata = await this.getMetadata(fileId, '', 'root', signal)
+    if (
+      expected?.revision !== undefined &&
+      metadata.revision !== expected.revision
+    )
+      throw new Error(
+        'Koofr source file changed. Review it again before importing.'
+      )
     const query = new URLSearchParams({ path })
     const response = await this.#request(
       `/content/api/v2.1/mounts/${mountId}/files/get?${query}`,
-      signal
+      signal,
+      'follow'
     )
     if (!response.body) throw new Error('Koofr did not return file bytes')
     return response.body

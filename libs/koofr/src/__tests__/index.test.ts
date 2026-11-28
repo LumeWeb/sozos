@@ -40,7 +40,10 @@ function responses(input: RequestInfo | URL, init?: RequestInit): Response {
   expect(url.origin).toBe(base)
   expect(init?.method).toBe('GET')
   expect(init?.credentials).toBe('omit')
-  expect(init?.redirect).toBe('error')
+  // Only the content endpoint is a redirect to storage; everything else refuses one.
+  expect(init?.redirect).toBe(
+    url.pathname.endsWith('/files/get') ? 'follow' : 'error'
+  )
   expect(new Headers(init?.headers).get('Authorization')).toBe(
     'Basic YWxpY2VAZXhhbXBsZS50ZXN0OmFwcC1wYXNz'
   )
@@ -221,4 +224,39 @@ describe('Koofr browser source', () => {
       await expect(collect(source.listFolder('root'))).rejects.toThrow()
     }
   })
+})
+
+it('describes a nested file from its id alone', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    responses(input, init)
+  )
+  const source = provider(fetch)
+  await source.authenticate()
+  const metadata = await source.getMetadata('primary-123:/photos/photo.jpg')
+  expect(metadata.path).toBe('/photos/photo.jpg')
+  expect(metadata.parentId).toBe('primary-123:/photos')
+})
+
+it('refuses a file whose revision differs from the one review recorded', async () => {
+  let reads = 0
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (urlOf(input).includes('/files/get')) reads += 1
+    return responses(input, init)
+  })
+  const source = provider(fetch)
+  await source.authenticate()
+  const metadata = await source.getMetadata(
+    'primary-123:/photo.jpg',
+    '',
+    'root'
+  )
+  await expect(
+    source.readFile(metadata.id, undefined, undefined, { revision: 'stale' })
+  ).rejects.toThrow('changed')
+  expect(reads).toBe(0)
+  await expect(
+    source.readFile(metadata.id, undefined, undefined, {
+      revision: metadata.revision
+    })
+  ).resolves.toBeInstanceOf(ReadableStream)
 })
