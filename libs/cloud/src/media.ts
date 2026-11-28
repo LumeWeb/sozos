@@ -2,7 +2,8 @@ import { fileTypeFromBuffer } from 'file-type'
 import type {
   FileResource,
   PlannedFileMetadata,
-  ProviderCapabilities
+  ProviderCapabilities,
+  ReadFileExpectation
 } from '@sozos/contracts'
 
 const SAMPLE_BYTES = 8192
@@ -39,8 +40,11 @@ export interface InspectableSource {
   readFile(
     id: string,
     range?: { start: number; end: number },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expected?: ReadFileExpectation
   ): Promise<ReadableStream<Uint8Array>>
+  /** Exact length of a source whose bytes are produced on demand. */
+  measureFile?(id: string, signal?: AbortSignal): Promise<number>
 }
 
 async function sample(
@@ -50,13 +54,23 @@ async function sample(
 ): Promise<Uint8Array> {
   const timeout = AbortSignal.timeout(INSPECTION_TIMEOUT_MS)
   const combined = signal ? AbortSignal.any([timeout, signal]) : timeout
-  const stream = await source.readFile(
+  const pending = source.readFile(
     id,
     source.capabilities.supportsRangeRequests
       ? { start: 0, end: SAMPLE_BYTES - 1 }
       : undefined,
     combined
   )
+  // The signal bounds the call as well as the stream: a provider that ignores it
+  // would otherwise keep review waiting for a read that never settles.
+  const stream = await Promise.race([
+    pending,
+    new Promise<never>((_, reject) => {
+      const stop = () => reject(combined.reason ?? new Error('Aborted'))
+      if (combined.aborted) stop()
+      else combined.addEventListener('abort', stop, { once: true })
+    })
+  ])
   // Native fetch bodies are byte streams. Request exactly the remaining sample
   // so a large provider chunk cannot force an otherwise valid review to fail.
   // Keep the chunk cap for sources that do not support BYOB readers.
@@ -142,10 +156,15 @@ export async function inspectSelectedFile(
   if (file.converted) {
     if (!file.mimeType)
       throw new Error('Converted source did not report the format it produces')
+    // The plan carries the length a destination will check, so a source that can
+    // measure the conversion supplies it; the reported size is only a bound.
+    const measured = source.measureFile
+      ? await source.measureFile(file.id, signal)
+      : file.size
     return {
       name: file.name,
       type: file.mimeType,
-      size: file.size,
+      size: measured as FileResource['size'],
       directory,
       createdAt: time,
       updatedAt: time,

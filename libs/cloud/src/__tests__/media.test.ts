@@ -291,3 +291,31 @@ describe('portable source media inspection', () => {
       expect(parseCloudTimestamp(date)).toBeNull()
   })
 })
+
+it('stops waiting for a source that never answers the read', async () => {
+  const stalled = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: () => new Promise<ReadableStream<Uint8Array>>(() => {})
+  }
+  const controller = new AbortController()
+  controller.abort()
+  await expect(
+    inspectSelectedFile(stalled as never, file, 1, controller.signal)
+  ).rejects.toThrow()
+})
+
+it('measures a converted file when the source can measure it', async () => {
+  const measured = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn(),
+    measureFile: vi.fn(async () => 99)
+  }
+  const converted: FileResource = {
+    ...file,
+    size: 24 as FileResource['size'],
+    mimeType: 'application/pdf',
+    converted: { from: 'application/vnd.google-apps.document', label: 'PDF' }
+  }
+  const metadata = await inspectSelectedFile(measured as never, converted, 1000)
+  expect(metadata.size).toBe(99)
+})
