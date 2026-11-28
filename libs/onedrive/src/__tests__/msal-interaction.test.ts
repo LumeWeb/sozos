@@ -123,6 +123,26 @@ it('keeps advertising an account another connection still holds', () => {
   expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
 })
 
+it('removes the account record, which carries no client id', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  // MSAL's record of the account itself: keyed by the home id, no client id in it.
+  sessionStorage.setItem('msal.home-login.windows.net-tenant', '{"idToken":{}}')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(
+    sessionStorage.getItem('msal.home-login.windows.net-tenant')
+  ).toBeNull()
+})
+
+it('removes the tokens even when the advertisement cannot be read', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', 'not json')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
 it('clears the account advertisement with the last account it lists', () => {
   vi.stubGlobal('sessionStorage', memoryStorage())
   sessionStorage.setItem('msal.account.keys', '["home"]')

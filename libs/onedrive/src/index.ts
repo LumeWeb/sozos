@@ -135,40 +135,49 @@ export function forgetMsalCache(
 ): void {
   try {
     if (!store) return
-    const doomed: string[] = []
+    const keys: string[] = []
     for (let index = 0; index < store.length; index++) {
       const key = store.key(index)
-      if (!key) continue
-      // MSAL keys carry the client id, so a disconnect clears this app's entries and
-      // leaves another connection's alone. The account advertisement carries no client
-      // id, and it is what makes a restore believe an account is cached, so it goes
-      // with the tokens it advertises.
-      const owned =
-        clientId === undefined ||
-        key === MSAL_KEY_PREFIX ||
-        key.includes(clientId)
-      if (
-        owned &&
-        (key === MSAL_KEY_PREFIX || key.startsWith(`${MSAL_KEY_PREFIX}.`))
-      )
-        doomed.push(key)
+      if (key) keys.push(key)
     }
-    // The advertisement lists every account the tab has, including one another
-    // connection still holds. An entry goes only when the entries it points at go with
-    // it; MSAL keys an account's cache by that account's home id.
-    const advertised = store.getItem(MSAL_ACCOUNT_KEYS)
-    if (clientId !== undefined && advertised) {
-      const listed = JSON.parse(advertised) as unknown
+    // MSAL keys carry the client id, so a disconnect clears this app's entries and
+    // leaves another connection's alone.
+    const owned = (key: string) =>
+      key === MSAL_KEY_PREFIX ||
+      (key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
+        (clientId === undefined || key.includes(clientId)))
+    const doomed = new Set(keys.filter(owned))
+    const dropAdvertisement = (): void => {
+      const advertised = store.getItem(MSAL_ACCOUNT_KEYS)
+      if (clientId === undefined) {
+        doomed.add(MSAL_ACCOUNT_KEYS)
+        return
+      }
+      if (!advertised) return
+      const listed: unknown = JSON.parse(advertised)
       if (!Array.isArray(listed))
         throw new Error('MSAL account advertisement is not a list')
-      const kept = listed.filter(
-        (id) =>
-          typeof id !== 'string' || !doomed.some((key) => key.includes(id))
-      )
-      if (kept.length === 0) doomed.push(MSAL_ACCOUNT_KEYS)
+      // The advertisement lists every account the tab has, including one another
+      // connection still holds. An entry goes with the entries it points at; MSAL keys
+      // an account's cache by that account's home id.
+      const removed = (id: string) =>
+        [...doomed].some((key) => key.includes(id))
+      const kept = listed.filter((id) => typeof id !== 'string' || !removed(id))
+      for (const id of listed)
+        if (typeof id === 'string' && removed(id))
+          // The account's own record carries no client id, so nothing else reaches it.
+          for (const key of keys)
+            if (key.startsWith(`${MSAL_KEY_PREFIX}.`) && key.includes(id))
+              doomed.add(key)
+      if (kept.length === 0) doomed.add(MSAL_ACCOUNT_KEYS)
       else store.setItem(MSAL_ACCOUNT_KEYS, JSON.stringify(kept))
-    } else if (clientId === undefined) {
-      doomed.push(MSAL_ACCOUNT_KEYS)
+    }
+    // The removal comes first: a cache that cannot be rewritten is still a cache that
+    // must not outlive the disconnect.
+    try {
+      dropAdvertisement()
+    } catch {
+      doomed.add(MSAL_ACCOUNT_KEYS)
     }
     for (const key of doomed) store.removeItem(key)
   } catch {
