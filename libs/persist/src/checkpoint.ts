@@ -289,7 +289,7 @@ function byteShape(value: unknown): value is ByteTransferPlan {
             output.createdAt !== file.modifiedTime ||
             output.updatedAt !== file.modifiedTime)) ||
         (output.timeBasis === 'import-time' &&
-          (file.modifiedTime !== null ||
+          ((file.modifiedTime !== null && file.modifiedTime > 0) ||
             output.createdAt !== output.updatedAt)) ||
         typeof output.createdAt !== 'number' ||
         !Number.isFinite(output.createdAt) ||

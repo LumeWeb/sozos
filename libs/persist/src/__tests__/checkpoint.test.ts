@@ -314,3 +314,34 @@ describe('a reference copy', () => {
     )
   })
 })
+
+it('accepts import-time metadata from a source that reported no usable date', () => {
+  const base = plan()
+  const item = base.items[0]!
+  const parsed = parseTransferPlan({
+    ...base,
+    items: [
+      {
+        ...item,
+        selection: {
+          ...item.selection,
+          file: { ...item.selection.file, modifiedTime: 0 },
+          output: {
+            name: 'a',
+            type: 'text/plain',
+            size: 5,
+            directory: '/Folder',
+            createdAt: 9,
+            updatedAt: 9,
+            typeBasis: 'reported',
+            timeBasis: 'import-time'
+          }
+        }
+      }
+    ]
+  } as unknown as ReturnType<typeof plan>)
+  const selection = parsed.items[0]!.selection
+  expect(selection.kind === 'file' ? selection.output?.timeBasis : null).toBe(
+    'import-time'
+  )
+})
