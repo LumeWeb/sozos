@@ -2,6 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { DropboxProvider, dropboxPlugin } from '..'
 import type { AuthSession, FileResource } from '@sozos/contracts'
 import { createTestSession, collectItems } from '@sozos/cloud/testing'
+import type * as Cloud from '@sozos/cloud'
+
+// The popup is the browser edge: everything behind it is what these tests cover.
+vi.mock('@sozos/cloud', async (original) => ({
+  ...(await original<typeof Cloud>()),
+  openOAuthPopup: vi.fn(async () => 'auth-code')
+}))
 
 type FetchInput = string | URL | Request
 
@@ -217,7 +224,7 @@ describe('DropboxProvider', () => {
   })
 
   describe('authenticate (OAuth PKCE flow)', () => {
-    it('exchanges authorization code for token via PKCE', async () => {
+    it('sends the code, its verifier and the client to the token endpoint', async () => {
       const tokenResponse = makeTokenResponse()
       const fetchMock = vi.fn(async (input: FetchInput, init?: RequestInit) => {
         const url = extractUrl(input)
@@ -1201,4 +1208,33 @@ it('renews once when two callers are refused at the same time', async () => {
   // one's replacement.
   await Promise.all([provider.refreshAuth(), provider.refreshAuth()])
   expect(tokenRequests).toBe(1)
+})
+
+it('runs the PKCE exchange through the provider', async () => {
+  const requests: URLSearchParams[] = []
+  const fetchMock = vi.fn(async (input: FetchInput, init?: RequestInit) => {
+    if (extractUrl(input).endsWith('/oauth2/token')) {
+      requests.push(new URLSearchParams(String(init?.body)))
+      return Response.json(makeTokenResponse())
+    }
+    return new Response(null, { status: 404 })
+  }) as unknown as typeof globalThis.fetch
+
+  const provider = new DropboxProvider({
+    clientId: 'test-client-id',
+    redirectUri: 'http://localhost:3000/callback',
+    fetch: fetchMock
+  })
+  const session = await provider.authenticate()
+
+  expect(requests).toHaveLength(1)
+  const body = requests[0]!
+  expect(body.get('grant_type')).toBe('authorization_code')
+  expect(body.get('code')).toBe('auth-code')
+  expect(body.get('code_verifier')).toBeTruthy()
+  expect(body.get('client_id')).toBe('test-client-id')
+  expect(body.get('redirect_uri')).toBe('http://localhost:3000/callback')
+  expect(session.accessToken).toBe('test-access-token')
+  // The tab holds an access token; a refresh token at rest is a lasting credential.
+  expect(session.refreshToken).toBeUndefined()
 })
