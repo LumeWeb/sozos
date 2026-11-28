@@ -192,3 +192,33 @@ it('renews a restored session from the cached account, without a popup', async (
   })
   expect(msal.loginPopup).not.toHaveBeenCalled()
 })
+
+it('adopts no cached account for a restored session that names none', async () => {
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'refreshed',
+          expires_in: 3600,
+          scope: 'Files.Read User.Read'
+        })
+      )
+  )
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html',
+    fetch
+  })
+  msal.getAllAccounts.mockReturnValue([
+    account,
+    { ...account, homeAccountId: 'other-home', username: 'other@example.com' }
+  ])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    refreshToken: 'tab-refresh',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  expect((await provider.refreshAuth()).accessToken).toBe('refreshed')
+  expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
+})

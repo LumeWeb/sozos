@@ -111,13 +111,22 @@ it('clears only the entries that belong to one client', () => {
   expect(sessionStorage.getItem('msal.this-client.account.keys')).toBeNull()
 })
 
-it('clears the account advertisement, which carries no client id', () => {
+it('keeps advertising an account another connection still holds', () => {
   vi.stubGlobal('sessionStorage', memoryStorage())
-  // MSAL's own key for the cached accounts; without it the tokens are gone but the
-  // restore still believes an account is there.
   sessionStorage.setItem('msal.account.keys', '["home","work"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.work', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  // The advertisement is what makes the other connection's session renewable, so it
+  // stays as long as the entries it points at do.
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('["work"]')
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
+it('clears the account advertisement with the last account it lists', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
   sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
   forgetMsalCache(sessionStorage, 'this-client')
   expect(sessionStorage.getItem('msal.account.keys')).toBeNull()
-  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
 })

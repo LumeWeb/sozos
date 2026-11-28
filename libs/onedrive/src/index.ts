@@ -146,13 +146,29 @@ export function forgetMsalCache(
       const owned =
         clientId === undefined ||
         key === MSAL_KEY_PREFIX ||
-        key === MSAL_ACCOUNT_KEYS ||
         key.includes(clientId)
       if (
         owned &&
         (key === MSAL_KEY_PREFIX || key.startsWith(`${MSAL_KEY_PREFIX}.`))
       )
         doomed.push(key)
+    }
+    // The advertisement lists every account the tab has, including one another
+    // connection still holds. An entry goes only when the entries it points at go with
+    // it; MSAL keys an account's cache by that account's home id.
+    const advertised = store.getItem(MSAL_ACCOUNT_KEYS)
+    if (clientId !== undefined && advertised) {
+      const listed = JSON.parse(advertised) as unknown
+      if (!Array.isArray(listed))
+        throw new Error('MSAL account advertisement is not a list')
+      const kept = listed.filter(
+        (id) =>
+          typeof id !== 'string' || !doomed.some((key) => key.includes(id))
+      )
+      if (kept.length === 0) doomed.push(MSAL_ACCOUNT_KEYS)
+      else store.setItem(MSAL_ACCOUNT_KEYS, JSON.stringify(kept))
+    } else if (clientId === undefined) {
+      doomed.push(MSAL_ACCOUNT_KEYS)
     }
     for (const key of doomed) store.removeItem(key)
   } catch {
@@ -308,6 +324,14 @@ export class OneDriveProvider implements CloudProvider {
     return this.#msal
   }
 
+  /**
+   * The MSAL identity this session belongs to, learned from the answer that made it.
+   *
+   * A restored session carries no identity, so a cached account cannot be matched
+   * against it; the session's own refresh path is used instead of adopting one.
+   */
+  #sessionAccountId: string | null = null
+
   #sessionFrom(result: AuthenticationResult): AuthSession {
     const expiry = result.expiresOn?.getTime()
     if (
@@ -320,6 +344,7 @@ export class OneDriveProvider implements CloudProvider {
       throw new Error(
         'OneDrive couldn’t confirm your read-only connection. Reconnect OneDrive.'
       )
+    this.#sessionAccountId = result.account.homeAccountId
     return {
       accessToken: result.accessToken,
       expiresAt: expiry!,
@@ -679,10 +704,17 @@ export class OneDriveProvider implements CloudProvider {
     try {
       const client = await this.#browserClient()
       const accounts = client.getAllAccounts()
-      // One cached account is the one this session belongs to. Two are two people,
-      // and picking either would renew this session as the wrong one.
       if (epoch !== this.#sessionEpoch) return
-      if (accounts.length === 1) this.#msalAccount = accounts[0]!
+      // A tab can hold two accounts under one client id, and a restored session names
+      // neither, so nothing is adopted then. A session that does name one takes only
+      // that account; a single cached account is the tab's own reload.
+      const known = this.#sessionAccountId
+      if (known) {
+        const own = accounts.find((entry) => entry.homeAccountId === known)
+        if (own) this.#msalAccount = own
+      } else if (accounts.length === 1) {
+        this.#msalAccount = accounts[0]!
+      }
     } catch {
       // No usable cache: the session's own token is the only one available.
     }
@@ -690,9 +722,6 @@ export class OneDriveProvider implements CloudProvider {
 
   async refreshAuth(): Promise<AuthSession> {
     await this.#accountRestore
-    // A tab can hold two accounts under one client id, and the restore refuses to
-    // guess between them. Renewing asks each in turn, and the one that answers becomes
-    // the account this session renews as.
     if (!this.#msalAccount) await this.#restoreCachedAccount()
     if (this.#msalAccount) {
       const account = this.#msalAccount
