@@ -140,8 +140,9 @@ export function forgetMsalCache(
       const key = store.key(index)
       if (key) keys.push(key)
     }
-    // MSAL keys carry the client id, so a disconnect clears this app's entries and
-    // leaves another connection's alone.
+    // MSAL keys carry the client id, so a disconnect clears this app's tokens and
+    // leaves another connection's alone. The index and an account's own record carry
+    // no client id and are handled below.
     const owned = (key: string) =>
       key === MSAL_KEY_PREFIX ||
       (key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
@@ -158,16 +159,31 @@ export function forgetMsalCache(
       if (!Array.isArray(listed))
         throw new Error('MSAL account advertisement is not a list')
       // The advertisement lists every account the tab has, including one another
-      // connection still holds. An entry goes with the entries it points at; MSAL keys
-      // an account's cache by that account's home id.
+      // connection still holds. An entry goes only when nothing keyed by it survives:
+      // two connections can hold one Microsoft account, and the account's own record,
+      // keyed without a client id, is shared between them.
+      // A connection's own key starts with its client id; an account's record starts
+      // with the account id, so it never counts as a reason to keep the entry.
+      const survives = (id: string) =>
+        keys.some(
+          (key) =>
+            !doomed.has(key) &&
+            key !== MSAL_ACCOUNT_KEYS &&
+            key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
+            !key.startsWith(`${MSAL_KEY_PREFIX}.${id}`) &&
+            key.includes(id)
+        )
       const removed = (id: string) =>
-        [...doomed].some((key) => key.includes(id))
+        !survives(id) && [...doomed].some((key) => key.includes(id))
       const kept = listed.filter((id) => typeof id !== 'string' || !removed(id))
       for (const id of listed)
         if (typeof id === 'string' && removed(id))
-          // The account's own record carries no client id, so nothing else reaches it.
           for (const key of keys)
-            if (key.startsWith(`${MSAL_KEY_PREFIX}.`) && key.includes(id))
+            if (
+              !doomed.has(key) &&
+              key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
+              key.includes(id)
+            )
               doomed.add(key)
       if (kept.length === 0) doomed.add(MSAL_ACCOUNT_KEYS)
       else store.setItem(MSAL_ACCOUNT_KEYS, JSON.stringify(kept))

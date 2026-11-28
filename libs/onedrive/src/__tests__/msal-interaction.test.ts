@@ -135,6 +135,24 @@ it('removes the account record, which carries no client id', () => {
   ).toBeNull()
 })
 
+it('keeps a record two connections share for one account', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.home-login.windows.net-tenant', '{"idToken":{}}')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.home', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  // The account is still connected elsewhere, so its record and its advertisement stay.
+  expect(
+    sessionStorage.getItem('msal.home-login.windows.net-tenant')
+  ).not.toBeNull()
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('["home"]')
+  expect(sessionStorage.getItem('msal.other-client.accesstoken.home')).toBe(
+    'token'
+  )
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
 it('removes the tokens even when the advertisement cannot be read', () => {
   vi.stubGlobal('sessionStorage', memoryStorage())
   sessionStorage.setItem('msal.account.keys', 'not json')
