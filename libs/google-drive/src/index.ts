@@ -173,6 +173,7 @@ export class GoogleDriveProvider implements CloudProvider {
   ): AsyncIterable<FileResource> {
     if (!query.trim()) return
     const seen = new Set<string>()
+    const paths = new Set<string>()
     const pages = new Set<string>()
     let pageToken: string | undefined
     const escaped = query.trim().replace(/\\/g, '\\\\').replace(/'/g, "\\'")
@@ -222,6 +223,12 @@ export class GoogleDriveProvider implements CloudProvider {
         }
         if (resolved.id !== file.id)
           throw new Error('Drive search identity changed')
+        // Two files Drive allows with one name in one folder resolve to one
+        // destination path, and a plan would write both there. The listing refuses
+        // that, and a search result must not decide it differently.
+        if (paths.has(resolved.path))
+          throw new Error('Duplicate Drive search result path')
+        paths.add(resolved.path)
         if (signal?.aborted) return
         yield resolved
       }
@@ -239,6 +246,8 @@ export class GoogleDriveProvider implements CloudProvider {
   ): AsyncIterable<ResourceEntry> {
     const ids = new Set<string>()
     const paths = new Set<string>()
+    const converted: ResourceEntry[] = []
+    const report = (message: string) => onUnsupported?.(message)
     let pageToken: string | undefined
     // The tokens this walk has followed. A server that repeats one would
     // otherwise be an endless listing: the same guard the search walk has.
@@ -294,7 +303,6 @@ export class GoogleDriveProvider implements CloudProvider {
           )
         }
       }
-      const report = (message: string) => onUnsupported?.(message)
       // A document Drive will not export is worth naming once: without it a folder of
       // forms looks empty.
       for (const { raw } of entries.filter((entry) => !entry.item))
@@ -304,18 +312,8 @@ export class GoogleDriveProvider implements CloudProvider {
       // A converted document takes the name Google adds a suffix to. A stored
       // file already at that name is the one visible in Drive, so it claims the
       // name and the conversion is reported.
-      const ordered = [
-        ...entries.filter((entry) => entry.item && !isConverted(entry.item)),
-        ...entries.filter((entry) => entry.item && isConverted(entry.item))
-      ]
-      for (const { raw, item } of ordered) {
+      for (const { raw, item } of entries) {
         if (!item) continue
-        if (isConverted(item) && paths.has(item.path)) {
-          report(
-            `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the converted document would replace it.`
-          )
-          continue
-        }
         if (folderId === 'root' && item.parentId !== 'root') {
           // oxlint-disable-next-line no-await-in-loop
           const rootId = await this.#myDriveRootId()
@@ -325,6 +323,12 @@ export class GoogleDriveProvider implements CloudProvider {
             )
           item.parentId = 'root'
         }
+        // A converted document is named after the whole walk: Google adds the
+        // suffix, and a stored file carrying that name can arrive on any page.
+        if (isConverted(item)) {
+          converted.push(item)
+          continue
+        }
         yield checkListingChild(item, folderId, ids, paths)
       }
 
@@ -333,6 +337,18 @@ export class GoogleDriveProvider implements CloudProvider {
         throw new Error('Drive list cursor did not advance')
       if (pageToken) pages.add(pageToken)
     } while (pageToken)
+
+    // A stored file claims the name it has in Drive; the converted document that
+    // would land on it is reported instead of replacing it.
+    for (const item of converted) {
+      if (paths.has(item.path)) {
+        report(
+          `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the converted document would replace it.`
+        )
+        continue
+      }
+      yield checkListingChild(item, folderId, ids, paths)
+    }
   }
 
   async describe(root: string): Promise<EndpointBinding> {
@@ -384,7 +400,8 @@ export class GoogleDriveProvider implements CloudProvider {
     const measured = this.#converted.bytes(fileId)
     if (measured) return bytesStream(measured, range)
     const conversion = this.#documents.get(fileId)
-    if (conversion) return this.#exportDocument(fileId, conversion, signal)
+    if (conversion)
+      return this.#exportDocument(fileId, conversion, signal, range)
 
     const headers: Record<string, string> = {}
     if (range) {
@@ -401,7 +418,7 @@ export class GoogleDriveProvider implements CloudProvider {
       // Google says this is a document. The request that failed is the probe:
       // convert it now, so the caller asks once.
       if (response.status === 403 && body.includes('fileNotDownloadable'))
-        return this.#exportById(fileId, signal)
+        return this.#exportById(fileId, signal, range)
       throw new Error(`Drive download failed: ${response.status} ${body}`)
     }
 
@@ -438,7 +455,8 @@ export class GoogleDriveProvider implements CloudProvider {
   async #exportDocument(
     fileId: string,
     conversion: WorkspaceConversion,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    range?: { start: number; end: number }
   ): Promise<ReadableStream<Uint8Array>> {
     const response = await this.#client.get(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(conversion.mimeType)}&alt=media`,
@@ -455,17 +473,21 @@ export class GoogleDriveProvider implements CloudProvider {
       )
     }
     if (!response.body) throw new Error('Drive export: no response body')
-    return response.body as ReadableStream<Uint8Array>
+    // Google exports whole documents, so a range is cut here. The buffer is bounded
+    // by the 10 MB export limit above.
+    if (!range) return response.body as ReadableStream<Uint8Array>
+    return bytesStream(new Uint8Array(await response.arrayBuffer()), range)
   }
 
   async #exportById(
     fileId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    range?: { start: number; end: number }
   ): Promise<ReadableStream<Uint8Array>> {
     const conversion = await this.#documentType(fileId, signal)
     if (!conversion)
       throw new Error('Drive download failed: not a downloadable file')
-    return this.#exportDocument(fileId, conversion, signal)
+    return this.#exportDocument(fileId, conversion, signal, range)
   }
 
   /** Asks Drive what kind of file this is; remembers document types for the session. */
@@ -513,6 +535,12 @@ export class GoogleDriveProvider implements CloudProvider {
     }
 
     const resource = (await response.json()) as DriveFileResource
+    // A file in the trash is outside the listing the review read, so reading it would
+    // plan a copy of something the person no longer sees.
+    if (resource.trashed)
+      throw new Error(
+        'Google Drive file is in the trash. Review it again before importing.'
+      )
     if (selectedRootId !== undefined && resource.parents?.length !== 1)
       throw new Error(
         'Google Drive source parent evidence is ambiguous or missing'
@@ -565,18 +593,15 @@ export class GoogleDriveProvider implements CloudProvider {
     const response = await this.#client.get(
       `${DRIVE_API}/files/root?fields=id,mimeType&supportsAllDrives=true`
     )
-    // A renewal can land between the request and the answer; a root id read with
-    // one token says nothing about the account the next call will use.
-    if (!response.ok || token !== this.#session?.accessToken)
-      throw new Error('Google Drive root could not be verified')
+    // A renewal can land between the request and the answer, which is the client
+    // reissuing this call with the token it renewed; the answer belongs to the
+    // session that is current now.
+    if (!response.ok) throw new Error('Google Drive root could not be verified')
     const root = await response.json<DriveFileResource>()
-    if (
-      !root.id ||
-      root.mimeType !== FOLDER_MIME ||
-      token !== this.#session?.accessToken
-    )
+    const current = this.#session?.accessToken
+    if (!root.id || root.mimeType !== FOLDER_MIME || !current)
       throw new Error('Google Drive root could not be verified')
-    this.#homeRoot = { token, id: root.id }
+    this.#homeRoot = { token: current, id: root.id }
     return root.id
   }
 

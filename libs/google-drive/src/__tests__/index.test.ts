@@ -1145,3 +1145,164 @@ it('derives refreshed hierarchy from current folder IDs to selected root, not sa
     '/current/a'
   )
 })
+
+describe('Google Drive edge cases from review', () => {
+  const folder = (id: string, name: string, parent: string) => ({
+    id,
+    name,
+    mimeType: 'application/vnd.google-apps.folder',
+    parents: [parent]
+  })
+
+  it('cuts a range out of a document export', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(new Request(input).url)
+      if (url.pathname.endsWith('/export'))
+        return new Response(Uint8Array.from([10, 20, 30, 40, 50]))
+      // A Workspace document has no bytes of its own, which is what sends the read
+      // to the export path.
+      if (url.searchParams.get('alt') === 'media')
+        return new Response('fileNotDownloadable', { status: 403 })
+      return jsonResponse({
+        id: 'doc1',
+        name: 'Notes',
+        mimeType: 'application/vnd.google-apps.document'
+      })
+    })
+    const bytes = await streamBytes(
+      await makeProvider(fetchMock).readFile('doc1', { start: 1, end: 3 })
+    )
+    expect([...bytes]).toEqual([20, 30, 40])
+  })
+
+  it('reports a converted document that would replace a stored file on a later page', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(new Request(input).url)
+      const pageToken = url.searchParams.get('pageToken')
+      if (!pageToken)
+        return driveFileResponse(
+          [
+            {
+              id: 'doc1',
+              name: 'Notes',
+              mimeType: 'application/vnd.google-apps.document',
+              parents: ['root']
+            }
+          ],
+          'page-2'
+        )
+      return driveFileResponse([
+        {
+          id: 'stored',
+          name: 'Notes.docx',
+          mimeType:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          size: '9',
+          parents: ['root']
+        }
+      ])
+    })
+    const skipped: string[] = []
+    const entries = await collectItems(
+      makeProvider(fetchMock).listFolder('root', '', (message) =>
+        skipped.push(message)
+      )
+    )
+    expect(entries.map((entry) => entry.path)).toEqual(['/Notes.docx'])
+    expect(skipped).toHaveLength(1)
+    expect(skipped[0]).toContain('already has a file with that name')
+  })
+
+  it('refuses two search results that would land on one destination path', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(new Request(input).url)
+      if (url.pathname === '/drive/v3/files/root')
+        return jsonResponse({
+          id: 'actual-root',
+          mimeType: 'application/vnd.google-apps.folder'
+        })
+      if (url.pathname === '/drive/v3/files/clips')
+        return jsonResponse(folder('clips', 'Clips', 'actual-root'))
+      if (url.pathname.includes('/drive/v3/files/'))
+        return jsonResponse({
+          id: url.pathname.split('/').pop(),
+          name: 'dup.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips']
+        })
+      return driveFileResponse([
+        {
+          id: 'one',
+          name: 'dup.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips']
+        },
+        {
+          id: 'two',
+          name: 'dup.txt',
+          mimeType: 'text/plain',
+          size: '4',
+          parents: ['clips']
+        }
+      ])
+    })
+    await expect(
+      collectItems(makeProvider(fetchMock).searchFiles('dup'))
+    ).rejects.toThrow('Duplicate Drive search result path')
+  })
+
+  it('reads the My Drive root after a renewal instead of comparing tokens', async () => {
+    const provider = makeProvider()
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(new Request(input).url)
+      if (url.pathname === '/drive/v3/files/root') {
+        // A renewal lands between the request and the answer.
+        provider.restoreSession({
+          accessToken: 'renewed-token',
+          expiresAt: Date.now() + 3600_000,
+          scopes: ['https://www.googleapis.com/auth/drive.readonly']
+        })
+        return jsonResponse({
+          id: 'actual-root',
+          mimeType: 'application/vnd.google-apps.folder'
+        })
+      }
+      return driveFileResponse([
+        {
+          id: 'readme',
+          name: 'README.md',
+          mimeType: 'text/markdown',
+          size: '4',
+          parents: ['actual-root']
+        }
+      ])
+    })
+    const renewed = new GoogleDriveProvider({ clientId: 'c', fetch: fetchMock })
+    renewed.restoreSession({
+      accessToken: 'test-token',
+      expiresAt: Date.now() + 3600_000,
+      scopes: ['https://www.googleapis.com/auth/drive.readonly']
+    })
+    const entries = await collectItems(renewed.listFolder('root'))
+    expect(entries.map((entry) => entry.path)).toEqual(['/README.md'])
+    expect(provider.name).toBe('google-drive')
+  })
+
+  it('refuses a file that is in the trash', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        id: 'doc1',
+        name: 'Notes',
+        mimeType: 'text/plain',
+        size: '4',
+        parents: ['root'],
+        trashed: true
+      })
+    )
+    await expect(makeProvider(fetchMock).getMetadata('doc1')).rejects.toThrow(
+      'trash'
+    )
+  })
+})
