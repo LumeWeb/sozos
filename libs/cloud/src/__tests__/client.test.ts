@@ -158,6 +158,7 @@ it('ends a renewal that never answers', async () => {
       calls += 1
       if (calls === 1) return new Response(null, { status: 401 })
       const signal = (input as Request).signal
+      if (signal.aborted) return Promise.reject(signal.reason)
       return new Promise<Response>((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason))
       })
