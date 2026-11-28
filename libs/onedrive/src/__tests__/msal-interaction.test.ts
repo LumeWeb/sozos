@@ -99,3 +99,14 @@ it('leaves unrelated tab storage alone when there is no MSAL cache', () => {
   forgetMsalCache(sessionStorage)
   expect(sessionStorage.getItem('sozos.image-previews')).toBe('on')
 })
+
+it('clears only the entries that belong to one client', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.other-client.account.keys', '["someone"]')
+  sessionStorage.setItem('msal.this-client.account.keys', '["home"]')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(sessionStorage.getItem('msal.other-client.account.keys')).toBe(
+    '["someone"]'
+  )
+  expect(sessionStorage.getItem('msal.this-client.account.keys')).toBeNull()
+})

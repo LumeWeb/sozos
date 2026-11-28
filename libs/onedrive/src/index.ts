@@ -128,15 +128,25 @@ export function forgetMsalInteraction(
  * cache survived, the next "Connect" would restore the account without asking.
  */
 export function forgetMsalCache(
-  store: Storage | undefined = safeSessionStorage()
+  store: Storage | undefined = safeSessionStorage(),
+  clientId?: string
 ): void {
   try {
     if (!store) return
     const doomed: string[] = []
     for (let index = 0; index < store.length; index++) {
       const key = store.key(index)
+      // MSAL keys carry the client id, so a disconnect clears this app's entries
+      // and leaves another OneDrive connection's cached account alone.
+      if (!key) continue
+      // MSAL keys carry the client id, so a disconnect clears this app's entries
+      // and leaves another OneDrive connection's cached account alone.
+      const owned =
+        clientId === undefined ||
+        key === MSAL_KEY_PREFIX ||
+        key.includes(clientId)
       if (
-        key &&
+        owned &&
         (key === MSAL_KEY_PREFIX || key.startsWith(`${MSAL_KEY_PREFIX}.`))
       )
         doomed.push(key)
@@ -205,6 +215,8 @@ export class OneDriveProvider implements CloudProvider {
   #accountRestore: Promise<void> | null = null
   #homeRoot: { token: string; id: string } | null = null
   #signIn: Promise<AuthSession> | null = null
+  /** Bumped whenever the session is replaced or cleared. */
+  #sessionEpoch = 0
 
   constructor(config: OneDriveConfig) {
     this.#clientId = config.clientId
@@ -230,13 +242,15 @@ export class OneDriveProvider implements CloudProvider {
 
   /** Disconnect: the session, the home root and MSAL's cache are all cleared. */
   disconnect(): void {
+    this.#sessionEpoch += 1
     this.#msalAccount = null
     this.#homeRoot = null
     this.#session = null
-    forgetMsalCache()
+    forgetMsalCache(safeSessionStorage(), this.#clientId)
   }
 
   restoreSession(session: AuthSession): void {
+    this.#sessionEpoch += 1
     this.#msalAccount = null
     this.#session = session
     this.#homeRoot = null
@@ -647,10 +661,14 @@ export class OneDriveProvider implements CloudProvider {
   }
 
   async #restoreCachedAccount(): Promise<void> {
+    const epoch = this.#sessionEpoch
     try {
       const client = await this.#browserClient()
-      const [account] = client.getAllAccounts()
-      if (account) this.#msalAccount = account
+      const accounts = client.getAllAccounts()
+      // One cached account is the one this session belongs to. Two are two people,
+      // and picking either would renew this session as the wrong one.
+      if (epoch !== this.#sessionEpoch) return
+      if (accounts.length === 1) this.#msalAccount = accounts[0]!
     } catch {
       // No usable cache: the session's own token is the only one available.
     }
