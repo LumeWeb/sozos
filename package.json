@@ -7,12 +7,15 @@
   "scripts": {
     "fmt": "prettier --write .",
     "fmt:check": "prettier --check .",
-    "check-types": "turbo run check-types"
+    "lint": "oxlint && turbo run lint",
+    "check-types": "turbo run check-types",
+    "test": "vitest run"
   },
   "devDependencies": {
     "oxlint": "catalog:",
     "prettier": "catalog:",
     "turbo": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
