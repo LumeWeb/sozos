@@ -486,11 +486,13 @@ export class NextcloudProvider implements CloudProvider {
     // replaced since would be recorded and then compared with itself.
     const reviewed = expected?.revision ?? this.#versions.get(fileId)
     const current = await this.#single(path, false, signal)
+    // A read with no revision to check is a sample taken before review records one.
+    // It is answered with the source as it is, and nothing is recorded, so the
+    // conditional below cannot pass on a comparison with itself.
     if (
       current.folder ||
       current.fileId !== expectedId ||
-      reviewed === undefined ||
-      current.etag !== reviewed
+      (reviewed !== undefined && current.etag !== reviewed)
     )
       throw new Error(
         'Nextcloud source file changed. Review it again before importing.'
@@ -503,7 +505,9 @@ export class NextcloudProvider implements CloudProvider {
         range.end < range.start)
     )
       throw new Error('Invalid Nextcloud byte range')
-    const headers: Record<string, string> = { 'If-Match': reviewed }
+    const headers: Record<string, string> = {
+      'If-Match': reviewed ?? current.etag
+    }
     if (range) headers.Range = `bytes=${range.start}-${range.end}`
     const response = await this.#request(this.#url(path), {
       method: 'GET',

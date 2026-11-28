@@ -444,3 +444,23 @@ it('closes the body of a response it refuses', async () => {
     cancelled.mockClear()
   }
 })
+
+it('reads a sample when review never recorded a revision', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'GET') {
+      expect(new Headers(init.headers).get('If-Match')).toBe('"revision-1"')
+      return new Response(Uint8Array.of(1, 2), {
+        status: 206,
+        headers: { 'Content-Range': 'bytes 0-1/4' }
+      })
+    }
+    if (requestUrl(input).endsWith('photo.jpg'))
+      return listing(entry(`${root}photo.jpg`, '123'))
+    return listing(rootRow())
+  })
+  const source = await ready(fetch)
+  const sample = await source.readFile('123:/photo.jpg', { start: 0, end: 1 })
+  expect([...new Uint8Array(await new Response(sample).arrayBuffer())]).toEqual(
+    [1, 2]
+  )
+})
