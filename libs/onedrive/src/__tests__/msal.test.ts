@@ -1,0 +1,194 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { OneDriveProvider } from '..'
+
+const msal = vi.hoisted(() => ({
+  create: vi.fn(),
+  loginPopup: vi.fn(),
+  acquireTokenSilent: vi.fn(),
+  getAllAccounts: vi.fn()
+}))
+vi.mock('@azure/msal-browser', () => ({
+  PublicClientApplication: class {
+    constructor(config: unknown) {
+      msal.create(config)
+    }
+    initialize() {
+      return Promise.resolve()
+    }
+    loginPopup(request: unknown) {
+      return msal.loginPopup(request)
+    }
+    acquireTokenSilent(request: unknown) {
+      return msal.acquireTokenSilent(request)
+    }
+    getAllAccounts() {
+      return msal.getAllAccounts()
+    }
+  }
+}))
+const account = { homeAccountId: 'personal-account' }
+const result = (token: string, id = 'personal-account') => ({
+  accessToken: token,
+  account: { homeAccountId: id },
+  expiresOn: new Date(Date.now() + 3600_000),
+  scopes: ['Files.Read', 'User.Read']
+})
+
+beforeEach(() => {
+  msal.getAllAccounts.mockReturnValue([])
+  msal.loginPopup.mockResolvedValue(result('first'))
+  msal.acquireTokenSilent.mockResolvedValue(result('renewed'))
+})
+afterEach(() => vi.clearAllMocks())
+
+it('initializes the Microsoft popup client before requesting a fresh sign-in gesture', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  await provider.preparePopupAuth()
+  expect(msal.create).toHaveBeenCalledOnce()
+  expect(provider.preparePopupAuth()).toBeUndefined()
+  await provider.authenticate()
+  expect(msal.loginPopup).toHaveBeenCalledOnce()
+  expect(msal.create).toHaveBeenCalledOnce()
+})
+
+it('authenticates through the browser-only Microsoft bridge without exposing a refresh token', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  const session = await provider.authenticate()
+  expect(msal.create).toHaveBeenCalledWith({
+    auth: {
+      clientId: 'public-app-id',
+      authority: 'https://login.microsoftonline.com/common',
+      redirectUri: 'https://sozos.example/redirect.html'
+    },
+    cache: { cacheLocation: 'sessionStorage' }
+  })
+  expect(msal.loginPopup).toHaveBeenCalledWith({
+    scopes: ['Files.Read', 'User.Read'],
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  expect(session).toMatchObject({
+    accessToken: 'first',
+    scopes: ['Files.Read', 'User.Read']
+  })
+  expect(session.refreshToken).toBeUndefined()
+})
+
+it('renews only the same Microsoft account through the browser client', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  await provider.authenticate()
+  expect((await provider.refreshAuth()).accessToken).toBe('renewed')
+  expect(msal.acquireTokenSilent).toHaveBeenCalledWith({
+    account: expect.objectContaining(account),
+    scopes: ['Files.Read', 'User.Read']
+  })
+  msal.acquireTokenSilent.mockResolvedValueOnce(
+    result('foreign', 'another-account')
+  )
+  await expect(provider.refreshAuth()).rejects.toThrow(/account.*changed/i)
+  expect(msal.loginPopup).toHaveBeenCalledTimes(1)
+})
+
+it('requires an explicit reconnect if Microsoft cannot renew silently', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  await provider.authenticate()
+  msal.acquireTokenSilent.mockRejectedValueOnce(
+    new Error('interaction_required')
+  )
+  await expect(provider.refreshAuth()).rejects.toThrow(/reconnect OneDrive/i)
+  expect(msal.loginPopup).toHaveBeenCalledTimes(1)
+})
+
+it('shares one sign-in instead of opening a second popup', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  const [first, second] = await Promise.all([
+    provider.authenticate(),
+    provider.authenticate()
+  ])
+  expect(msal.loginPopup).toHaveBeenCalledOnce()
+  expect(first).toBe(second)
+})
+
+it('rebuilds the client and asks once more when MSAL reports a stale interaction', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  msal.loginPopup.mockRejectedValueOnce({
+    errorCode: 'interaction_in_progress',
+    message: 'Interaction is currently in progress'
+  })
+  const session = await provider.authenticate()
+  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
+  // A fresh client is the reset: the status lived in the cache it was built with.
+  expect(msal.create).toHaveBeenCalledTimes(2)
+  expect(session.accessToken).toBe('first')
+  expect((await provider.refreshAuth()).accessToken).toBe('renewed')
+})
+
+it('retries a stale interaction exactly once, then says what to do', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  msal.loginPopup.mockRejectedValue({
+    errorCode: 'interaction_in_progress',
+    message: 'Interaction is currently in progress'
+  })
+  await expect(provider.authenticate()).rejects.toThrow(
+    /close any Microsoft sign-in window/i
+  )
+  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
+  // The failed attempt frees the slot: a later press tries again.
+  msal.loginPopup.mockResolvedValueOnce(result('after-reset'))
+  expect((await provider.authenticate()).accessToken).toBe('after-reset')
+})
+
+it('translates a closed sign-in window into something a person can act on', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  msal.loginPopup.mockRejectedValueOnce({
+    errorCode: 'popup_window_error',
+    message: 'Popup window was closed'
+  })
+  await expect(provider.authenticate()).rejects.toThrow(
+    /closed before it finished/i
+  )
+  expect(msal.loginPopup).toHaveBeenCalledOnce()
+})
+
+it('renews a restored session from the cached account, without a popup', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  // A reload: the tab still has MSAL's account cache and the stored session.
+  msal.getAllAccounts.mockReturnValue([account])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  expect((await provider.refreshAuth()).accessToken).toBe('renewed')
+  expect(msal.acquireTokenSilent).toHaveBeenCalledWith({
+    account: expect.objectContaining(account),
+    scopes: ['Files.Read', 'User.Read']
+  })
+  expect(msal.loginPopup).not.toHaveBeenCalled()
+})

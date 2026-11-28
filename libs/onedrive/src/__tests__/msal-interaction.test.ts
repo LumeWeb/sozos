@@ -1,0 +1,87 @@
+/**
+ * MSAL stores its "an interaction is in progress" flag in the tab, so rebuilding
+ * the client cannot reset it. These tests pin the key MSAL reads and the effect of
+ * clearing it.
+ */
+import { readFileSync } from 'node:fs'
+import { beforeEach, expect, it, vi } from 'vitest'
+import {
+  MSAL_INTERACTION_KEY,
+  forgetMsalCache,
+  forgetMsalInteraction
+} from '..'
+
+beforeEach(() => {
+  sessionStorage.clear()
+  vi.stubGlobal('sessionStorage', sessionStorage)
+})
+
+it('names the key MSAL reads, under MSAL’s own prefix', () => {
+  // Read MSAL's own constant out of the installed package:
+  // `${PREFIX}.${TemporaryCacheKeys.INTERACTION_STATUS_KEY}`.
+  const source = readFileSync(
+    new URL(
+      '../../node_modules/@azure/msal-browser/dist/cache/CacheKeys.mjs',
+      import.meta.url
+    ),
+    'utf8'
+  )
+  expect(source).toContain('const PREFIX = "msal"')
+  const constants = readFileSync(
+    new URL(
+      '../../node_modules/@azure/msal-browser/dist/utils/BrowserConstants.mjs',
+      import.meta.url
+    ),
+    'utf8'
+  )
+  expect(constants).toContain('INTERACTION_STATUS_KEY: "interaction.status"')
+  expect(MSAL_INTERACTION_KEY).toBe('msal.interaction.status')
+})
+
+it('removes only the stale flag, never the cached account', () => {
+  sessionStorage.setItem(
+    MSAL_INTERACTION_KEY,
+    JSON.stringify({ clientId: 'c', type: 'popup' })
+  )
+  sessionStorage.setItem('msal.account.keys', '["home-account"]')
+  sessionStorage.setItem('msal.c.token.keys', '{"idToken":["home-account"]}')
+  forgetMsalInteraction(sessionStorage)
+  expect(sessionStorage.getItem(MSAL_INTERACTION_KEY)).toBeNull()
+  // What makes a reload silent must survive: only the interaction flag is stale.
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('["home-account"]')
+  expect(sessionStorage.getItem('msal.c.token.keys')).toBe(
+    '{"idToken":["home-account"]}'
+  )
+})
+
+it('survives storage that refuses access', () => {
+  const blocked = {
+    removeItem() {
+      throw new Error('blocked')
+    }
+  } as unknown as Storage
+  expect(() => forgetMsalInteraction(blocked)).not.toThrow()
+  expect(() => forgetMsalInteraction(undefined)).not.toThrow()
+})
+
+it('forgets the cached account on disconnect, so the next connect asks again', () => {
+  sessionStorage.setItem(MSAL_INTERACTION_KEY, '{}')
+  sessionStorage.setItem('msal.account.keys', '["home-account"]')
+  sessionStorage.setItem('msal.c.token.keys', '{"idToken":["home-account"]}')
+  sessionStorage.setItem(
+    'sozos.drive-session.onedrive',
+    '{"accessToken":"kept-elsewhere"}'
+  )
+  forgetMsalCache(sessionStorage)
+  expect(sessionStorage.length).toBe(1)
+  // Disconnect is the person saying "not this account": every MSAL key goes.
+  expect(sessionStorage.getItem('sozos.drive-session.onedrive')).toBe(
+    '{"accessToken":"kept-elsewhere"}'
+  )
+})
+
+it('leaves unrelated tab storage alone when there is no MSAL cache', () => {
+  sessionStorage.setItem('sozos.image-previews', 'on')
+  forgetMsalCache(sessionStorage)
+  expect(sessionStorage.getItem('sozos.image-previews')).toBe('on')
+})

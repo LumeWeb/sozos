@@ -1,0 +1,811 @@
+import {
+  PublicClientApplication,
+  type AccountInfo,
+  type AuthenticationResult
+} from '@azure/msal-browser'
+import { validBinding } from '@sozos/contracts'
+import {
+  reviewedChildPath,
+  checkListingChild,
+  currentAncestorPath
+} from '@sozos/contracts'
+import type {
+  AuthSession,
+  ByteSize,
+  EndpointBinding,
+  FileResource,
+  FolderResource,
+  ResourceEntry,
+  ProviderCapabilities,
+  ReadFileExpectation
+} from '@sozos/contracts'
+import {
+  createAuthenticatedClient,
+  missingVariable,
+  parseCloudTimestamp,
+  SignInKind,
+  type KyInstance,
+  type CloudProvider,
+  type CloudProviderPlugin
+} from '@sozos/cloud'
+
+const GRAPH_BASE = 'https://graph.microsoft.com/v1.0'
+const MS_AUTHORITY = 'https://login.microsoftonline.com/common'
+
+interface OneDriveConfig {
+  clientId: string
+  redirectUri?: string
+  fetch?: typeof globalThis.fetch
+}
+
+interface DriveItem {
+  remoteItem?: unknown
+  id: string
+  name: string
+  parentReference?: { id?: string; path?: string; driveId?: string }
+  file?: { mimeType?: string; hashes?: Record<string, string> }
+  /** A OneNote notebook is a package: it has neither a file nor a folder facet. */
+  package?: { type?: string }
+  folder?: { childCount?: number }
+  eTag?: string
+  size?: number
+  lastModifiedDateTime?: string
+  '@microsoft.graph.downloadUrl'?: string
+  '@odata.nextLink'?: string
+}
+
+interface DriveItemResponse {
+  value: DriveItem[]
+  '@odata.nextLink'?: string
+}
+
+interface TokenResponse {
+  access_token: string
+  refresh_token?: string
+  expires_in: number
+  scope?: string
+  token_type?: string
+}
+
+function isFolder(
+  item: DriveItem
+): item is DriveItem & { folder: NonNullable<DriveItem['folder']> } {
+  return item.folder !== undefined
+}
+
+/**
+ * A package is a collection Graph will not hand over as bytes.
+ *
+ * OneNote is the only package type today, and Microsoft's answer for it is the
+ * OneNote API (pages as HTML), with no faithful export, so this source reports
+ * the package.
+ */
+function isUnreadablePackage(item: DriveItem): boolean {
+  return item.package !== undefined && !isFolder(item)
+}
+
+/**
+ * MSAL's code for "a popup is already open". When no live attempt exists, the popup
+ * it refers to is gone and the flag is stale.
+ */
+function isInteractionInProgress(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false
+  const { errorCode, message } = cause as {
+    errorCode?: unknown
+    message?: unknown
+  }
+  if (errorCode === 'interaction_in_progress') return true
+  return typeof message === 'string' && /interaction_in_progress/i.test(message)
+}
+
+/**
+ * MSAL records "an interaction is in progress" in the tab's storage, not in the
+ * client object: a fresh client reads the same flag back and refuses to open a
+ * popup. The popup that flag refers to is gone, because no live attempt exists, so
+ * the reset is to remove the flag before trying again.
+ *
+ * Only the interaction flag is removed. Accounts and tokens in the same storage
+ * are what makes a reload silent, and none of them cause the refusal.
+ */
+export const MSAL_INTERACTION_KEY = 'msal.interaction.status'
+/** Prefix of MSAL's keys, which hold the account cache and not the app's session. */
+const MSAL_KEY_PREFIX = 'msal'
+
+export function forgetMsalInteraction(
+  store: Storage | undefined = safeSessionStorage()
+): void {
+  try {
+    store?.removeItem(MSAL_INTERACTION_KEY)
+  } catch {
+    // Blocked storage: there is nothing to clear, and the retry reports the truth.
+  }
+}
+
+/**
+ * Remove MSAL's cached accounts, tokens and flags.
+ *
+ * Used by Disconnect: the app's session store is cleared separately, and if this
+ * cache survived, the next "Connect" would restore the account without asking.
+ */
+export function forgetMsalCache(
+  store: Storage | undefined = safeSessionStorage()
+): void {
+  try {
+    if (!store) return
+    const doomed: string[] = []
+    for (let index = 0; index < store.length; index++) {
+      const key = store.key(index)
+      if (
+        key &&
+        (key === MSAL_KEY_PREFIX || key.startsWith(`${MSAL_KEY_PREFIX}.`))
+      )
+        doomed.push(key)
+    }
+    for (const key of doomed) store.removeItem(key)
+  } catch {
+    // Blocked storage: nothing was kept, so nothing lingers.
+  }
+}
+
+function safeSessionStorage(): Storage | undefined {
+  try {
+    return globalThis.sessionStorage ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+const STALE_INTERACTION = new Error(
+  'Microsoft is still finishing an earlier sign-in. Close any Microsoft sign-in window that is open, then connect again.'
+)
+
+/**
+ * Keeps what the person can act on and drops the library's vocabulary.
+ *
+ * Only MSAL's own errors carry `errorCode`; anything else here was thrown by
+ * this provider and already says something worth showing, so it passes through.
+ */
+function signInFailure(cause: unknown): Error {
+  const { errorCode, message } = (cause ?? {}) as {
+    errorCode?: string
+    message?: string
+  }
+  const text = typeof message === 'string' ? message : ''
+  if (errorCode === undefined)
+    return cause instanceof Error ? cause : new Error(text)
+  if (/popup_window_error|user_cancel/i.test(`${errorCode} ${text}`))
+    return new Error(
+      'The Microsoft sign-in window closed before it finished. Try connecting again.'
+    )
+  if (/network|endpoint|fetch/i.test(`${errorCode} ${text}`))
+    return new Error(
+      'Microsoft’s sign-in service could not be reached. Check your connection and try again.'
+    )
+  return new Error(
+    'OneDrive couldn’t complete the sign-in. Try connecting again.'
+  )
+}
+
+export class OneDriveProvider implements CloudProvider {
+  readonly name = 'onedrive'
+  readonly capabilities: ProviderCapabilities = {
+    // A download URL answers Range, so review reads a sample.
+    supportsRangeRequests: true
+  }
+
+  #clientId: string
+  #redirectUri: string
+  #session: AuthSession | null = null
+  #client: KyInstance
+  #fetchFn: typeof globalThis.fetch
+  #msal: Promise<PublicClientApplication> | null = null
+  #msalReady = false
+  #msalAccount: AccountInfo | null = null
+  /** In flight while a restored session looks for its cached MSAL account. */
+  #accountRestore: Promise<void> | null = null
+  #homeRoot: { token: string; id: string } | null = null
+  #signIn: Promise<AuthSession> | null = null
+
+  constructor(config: OneDriveConfig) {
+    this.#clientId = config.clientId
+    this.#fetchFn = config.fetch ?? globalThis.fetch.bind(globalThis)
+    const origin =
+      typeof globalThis !== 'undefined' && 'location' in globalThis
+        ? ((globalThis as unknown as { location?: { origin?: string } })
+            .location?.origin ?? '')
+        : ''
+    this.#redirectUri = config.redirectUri ?? `${origin}/redirect.html`
+    this.#client = createAuthenticatedClient({
+      ...(config.fetch ? { fetch: config.fetch } : {}),
+      getAccessToken: () => this.#session?.accessToken,
+      onUnauthorized: async () => {
+        const session = await this.refreshAuth()
+        return session.accessToken
+      }
+    })
+  }
+
+  /** MSAL's cached account renews an expired access token without a popup. */
+  readonly renewsFromCache = true
+
+  /** Disconnect: the session, the home root and MSAL's cache are all cleared. */
+  disconnect(): void {
+    this.#msalAccount = null
+    this.#homeRoot = null
+    this.#session = null
+    forgetMsalCache()
+  }
+
+  restoreSession(session: AuthSession): void {
+    this.#msalAccount = null
+    this.#session = session
+    this.#homeRoot = null
+    // MSAL's cached account is what makes a reload silent; without it the
+    // refreshed access token would need a popup the person never asked for.
+    this.#accountRestore = this.#restoreCachedAccount()
+  }
+
+  async #homeRootId(): Promise<string> {
+    const token = this.#session?.accessToken
+    if (!token) throw new Error('OneDrive root could not be verified')
+    if (this.#homeRoot?.token === token) return this.#homeRoot.id
+    const response = await this.#client.get(
+      `${GRAPH_BASE}/me/drive/root?$select=id,folder,parentReference,remoteItem`
+    )
+    if (!response.ok) throw new Error('OneDrive root could not be verified')
+    const root = await response.json<DriveItem>()
+    if (
+      !root.id ||
+      !root.folder ||
+      root.remoteItem !== undefined ||
+      !root.parentReference?.driveId
+    )
+      throw new Error('OneDrive root could not be verified')
+    this.#homeRoot = { token, id: root.id }
+    return root.id
+  }
+
+  async #browserClient(): Promise<PublicClientApplication> {
+    if (!this.#msal) {
+      const client = new PublicClientApplication({
+        auth: {
+          clientId: this.#clientId,
+          authority: MS_AUTHORITY,
+          redirectUri: this.#redirectUri
+        },
+        // MSAL's own cache, held for the tab: a reload then renews from the
+        // cached account, and no popup opens.
+        cache: { cacheLocation: 'sessionStorage' }
+      })
+      this.#msal = client
+        .initialize()
+        .then(() => {
+          this.#msalReady = true
+          return client
+        })
+        .catch((cause: unknown) => {
+          this.#msal = null
+          throw cause
+        })
+    }
+    return this.#msal
+  }
+
+  #sessionFrom(result: AuthenticationResult): AuthSession {
+    const expiry = result.expiresOn?.getTime()
+    if (
+      !result.accessToken ||
+      !result.account?.homeAccountId ||
+      !Number.isFinite(expiry) ||
+      !result.scopes.includes('Files.Read') ||
+      !result.scopes.includes('User.Read')
+    )
+      throw new Error(
+        'OneDrive couldn’t confirm your read-only connection. Reconnect OneDrive.'
+      )
+    return {
+      accessToken: result.accessToken,
+      expiresAt: expiry!,
+      scopes: result.scopes
+    }
+  }
+
+  preparePopupAuth(): void | Promise<void> {
+    if (this.#msalReady) return
+    return this.#browserClient().then(() => {})
+  }
+
+  /**
+   * Signs in once, even when asked twice.
+   *
+   * Two presses of Connect, or a press racing a `preparePopupAuth()`, would
+   * otherwise open two popups, and the second is the one MSAL reports as
+   * `interaction_in_progress`. Sharing the promise makes a double press harmless.
+   */
+  authenticate(): Promise<AuthSession> {
+    this.#signIn ??= this.#signInOnce().finally(() => {
+      this.#signIn = null
+    })
+    return this.#signIn
+  }
+
+  async #signInOnce(): Promise<AuthSession> {
+    try {
+      return await this.#requestSignIn()
+    } catch (cause) {
+      // Reaching here with `interaction_in_progress` means no live attempt exists:
+      // a live one would have been returned above. The flag is therefore a leftover
+      // from a popup this page lost track of (a closed window, a reload mid-redirect),
+      // and MSAL refuses every future attempt until it is cleared.
+      if (!isInteractionInProgress(cause)) throw signInFailure(cause)
+      await this.#forgetInteraction()
+      try {
+        return await this.#requestSignIn()
+      } catch (retried) {
+        throw isInteractionInProgress(retried)
+          ? STALE_INTERACTION
+          : signInFailure(retried)
+      }
+    }
+  }
+
+  async #requestSignIn(): Promise<AuthSession> {
+    const client = await this.#browserClient()
+    const result = await client.loginPopup({
+      scopes: ['Files.Read', 'User.Read'],
+      redirectUri: this.#redirectUri
+    })
+    const session = this.#sessionFrom(result)
+    this.#msalAccount = result.account
+    this.#session = session
+    return session
+  }
+
+  /** Drops the client and the stale interaction flag it would read back. */
+  async #forgetInteraction(): Promise<void> {
+    this.#msal = null
+    this.#msalReady = false
+    forgetMsalInteraction()
+    await this.#browserClient()
+  }
+
+  async *searchFiles(
+    query: string,
+    signal?: AbortSignal
+  ): AsyncIterable<FileResource> {
+    if (!query.trim()) return
+    if (!this.#session)
+      throw new Error('Not authenticated — call authenticate() first')
+    const escaped = query.trim().replace(/'/g, "''")
+    let url: string | null =
+      `${GRAPH_BASE}/me/drive/root/search(q='${encodeURIComponent(escaped)}')`
+    const pages = new Set<string>()
+    const ids = new Set<string>()
+    while (url) {
+      if (signal?.aborted) return
+      if (!url.startsWith(`${GRAPH_BASE}/me/drive/root/search(`))
+        throw new Error('OneDrive search returned an untrusted page URL')
+      if (pages.has(url))
+        throw new Error('OneDrive search cursor did not advance')
+      pages.add(url)
+      // One page at a time: the next request carries the cursor this page returned.
+      // oxlint-disable-next-line no-await-in-loop
+      const response = await this.#client.get(url, {
+        ...(signal ? { signal } : {})
+      })
+      if (!response.ok)
+        throw new Error(`OneDrive search failed: ${response.status}`)
+      // oxlint-disable-next-line no-await-in-loop
+      const data = (await response.json()) as DriveItemResponse
+      if (!Array.isArray(data.value))
+        throw new Error('Invalid OneDrive search results')
+      for (const item of data.value) {
+        if (signal?.aborted) return
+        if (item.remoteItem !== undefined) continue
+        if (!item.id || ids.has(item.id))
+          throw new Error('Duplicate or invalid OneDrive search result')
+        ids.add(item.id)
+        if (item.folder || isUnreadablePackage(item)) continue
+        // oxlint-disable-next-line no-await-in-loop
+        const resolved = await this.getMetadata(item.id, '', 'root')
+        if (resolved.id !== item.id)
+          throw new Error('OneDrive search identity changed')
+        if (signal?.aborted) return
+        yield resolved
+      }
+      url = data['@odata.nextLink'] ?? null
+    }
+  }
+
+  async *listFolder(
+    folderId: string,
+    relativeDirectory = '',
+    onUnsupported?: (message: string) => void
+  ): AsyncIterable<ResourceEntry> {
+    const ids = new Set<string>()
+    const paths = new Set<string>()
+    if (!this.#session) {
+      throw new Error('Not authenticated — call authenticate() first')
+    }
+
+    let url: string | null = `${GRAPH_BASE}/me/drive/items/${folderId}/children`
+    // A page link is an address this client will send its bearer token to, so it
+    // is only followed inside Graph. The search walk says the same thing; a
+    // listing that skipped it would hand the session to whatever answered.
+    const pages = new Set<string>()
+
+    while (url) {
+      if (!url.startsWith(`${GRAPH_BASE}/me/drive/`))
+        throw new Error('OneDrive listing returned an untrusted page URL')
+      // A repeated link is a listing that never ends: same guard, same reason.
+      if (pages.has(url))
+        throw new Error('OneDrive listing cursor did not advance')
+      pages.add(url)
+      // oxlint-disable-next-line no-await-in-loop
+      const response = await this.#client.get(url)
+      // oxlint-disable-next-line no-await-in-loop
+      if (!response.ok) {
+        // oxlint-disable-next-line no-await-in-loop
+        const detail = await response.text()
+        throw new Error(
+          `OneDrive listFolder failed: ${response.status} ${detail}`
+        )
+      }
+
+      // oxlint-disable-next-line no-await-in-loop
+      const data = (await response.json()) as DriveItemResponse
+
+      for (const item of data.value) {
+        // Remote references (including Personal Vault) are outside this drive's
+        // supported selection scope. Do not treat them as incomplete local listings.
+        if (item.remoteItem !== undefined) continue
+        if (isUnreadablePackage(item)) {
+          onUnsupported?.(
+            `${JSON.stringify(item.name)} was skipped: a OneNote notebook cannot be downloaded from OneDrive, and Microsoft Graph offers no export for it.`
+          )
+          continue
+        }
+        const child = this.#mapDriveItem(item, relativeDirectory)
+        if (folderId === 'root' && child.parentId !== 'root') {
+          // oxlint-disable-next-line no-await-in-loop
+          const rootId = await this.#homeRootId()
+          if (child.parentId !== rootId || child.id === rootId)
+            throw new Error('OneDrive root listing has an unexpected parent')
+          child.parentId = 'root'
+        }
+        yield checkListingChild(child, folderId, ids, paths)
+      }
+
+      url = data['@odata.nextLink'] ?? null
+    }
+  }
+
+  async describe(root: string): Promise<EndpointBinding> {
+    const get = async (path: string) => {
+      const response = await this.#client.get(`${GRAPH_BASE}${path}`)
+      if (!response.ok)
+        throw new Error(
+          'OneDrive couldn’t confirm which account is connected. Reconnect with read-only file access.'
+        )
+      return response.json<DriveItem>()
+    }
+    const principal = await get('/me?$select=id')
+    // GET /me/drive can auto-provision a drive. This observes an existing root
+    // item, using its explicit driveId (never owner/email labels).
+    const home = await get(
+      '/me/drive/root?$select=id,folder,parentReference,remoteItem'
+    )
+    const driveId = home.parentReference?.driveId
+    const selected =
+      root === 'root' || root === home.id
+        ? home
+        : await get(
+            `/me/drive/items/${encodeURIComponent(root)}?$select=id,folder,parentReference,remoteItem`
+          )
+    if (
+      !principal.id ||
+      !home.id ||
+      !home.folder ||
+      home.remoteItem !== undefined ||
+      !driveId ||
+      !selected.id ||
+      !selected.folder ||
+      selected.remoteItem !== undefined ||
+      selected.parentReference?.driveId !== driveId
+    )
+      throw new Error(
+        'OneDrive principal, drive or selected folder evidence is missing or mismatched'
+      )
+    const binding = {
+      adapter: this.name,
+      deployment: GRAPH_BASE,
+      principal: principal.id,
+      namespace: driveId,
+      root: selected.id
+    }
+    if (!validBinding(binding))
+      throw new Error('OneDrive authenticated binding is malformed')
+    return binding
+  }
+
+  async readFile(
+    fileId: string,
+    range?: { start: number; end: number },
+    signal?: AbortSignal,
+    expected?: ReadFileExpectation
+  ): Promise<ReadableStream<Uint8Array>> {
+    if (!this.#session) {
+      throw new Error('Not authenticated — call authenticate() first')
+    }
+
+    const metaResponse = await this.#client.get(
+      `${GRAPH_BASE}/me/drive/items/${fileId}`,
+      { ...(signal ? { signal } : {}) }
+    )
+    if (!metaResponse.ok) {
+      throw new Error(
+        `OneDrive getMetadata failed: ${metaResponse.status} ${await metaResponse.text()}`
+      )
+    }
+
+    const meta = (await metaResponse.json()) as DriveItem
+    // This read already asks Graph what the item is, so it can also ask whether
+    // it is still the document the review measured. A same-size edit between the
+    // check and the read would otherwise copy bytes nobody reviewed.
+    if (
+      expected?.revision !== undefined &&
+      meta.eTag !== undefined &&
+      meta.eTag !== expected.revision
+    )
+      throw new Error('Source file changed since review')
+    const downloadUrl = meta['@microsoft.graph.downloadUrl']
+    if (!downloadUrl) {
+      throw new Error(`No download URL available for item ${fileId}`)
+    }
+
+    const headers: Record<string, string> = {}
+    if (range) {
+      headers['Range'] = `bytes=${range.start}-${range.end}`
+    }
+
+    const response = await this.#fetchFn(downloadUrl, {
+      headers,
+      ...(signal ? { signal } : {})
+    })
+    if (!response.ok) {
+      throw new Error(
+        `OneDrive download failed: ${response.status} ${await response.text()}`
+      )
+    }
+
+    const body = response.body
+    if (!body) {
+      throw new Error('No response body for download')
+    }
+
+    return body as ReadableStream<Uint8Array>
+  }
+
+  async getMetadata(
+    fileId: string,
+    relativeDirectory = '',
+    selectedRootId?: string
+  ): Promise<FileResource> {
+    if (!this.#session) {
+      throw new Error('Not authenticated — call authenticate() first')
+    }
+
+    const response = await this.#client.get(
+      `${GRAPH_BASE}/me/drive/items/${fileId}`
+    )
+    if (!response.ok) {
+      throw new Error(
+        `OneDrive getMetadata failed: ${response.status} ${await response.text()}`
+      )
+    }
+
+    const item = (await response.json()) as DriveItem
+
+    if (isFolder(item)) {
+      throw new Error(`Item ${fileId} is a folder, not a file`)
+    }
+    if (isUnreadablePackage(item))
+      throw new Error(
+        'OneNote notebooks cannot be downloaded from OneDrive and have no export'
+      )
+
+    const file = this.#mapDriveItem(item, relativeDirectory) as FileResource
+    if (selectedRootId !== undefined) {
+      const homeId =
+        selectedRootId === 'root' && file.parentId !== 'root'
+          ? await this.#homeRootId()
+          : null
+      const normalizeParent = (id: string) =>
+        homeId && id === homeId ? 'root' : id
+      file.parentId = normalizeParent(file.parentId)
+      file.path = await currentAncestorPath(
+        file,
+        selectedRootId,
+        async (id) => {
+          const answer = await this.#client.get(
+            `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(id)}?$select=id,name,folder,parentReference,remoteItem`
+          )
+          if (!answer.ok)
+            throw new Error('OneDrive ancestry could not be verified')
+          const folder = await answer.json<DriveItem>()
+          if (!folder.folder || folder.remoteItem !== undefined)
+            throw new Error('OneDrive ancestry is not a supported folder')
+          return {
+            id: folder.id,
+            name: folder.name,
+            parentId: normalizeParent(folder.parentReference?.id ?? '')
+          }
+        }
+      )
+    }
+    return file
+  }
+
+  async #restoreCachedAccount(): Promise<void> {
+    try {
+      const client = await this.#browserClient()
+      const [account] = client.getAllAccounts()
+      if (account) this.#msalAccount = account
+    } catch {
+      // No usable cache: the session's own token is the only one available.
+    }
+  }
+
+  async refreshAuth(): Promise<AuthSession> {
+    await this.#accountRestore
+    if (this.#msalAccount) {
+      const account = this.#msalAccount
+      let result: AuthenticationResult
+      try {
+        result = await (
+          await this.#browserClient()
+        ).acquireTokenSilent({
+          account,
+          scopes: ['Files.Read', 'User.Read']
+        })
+      } catch {
+        throw new Error(
+          'Your OneDrive access expired. Reconnect OneDrive to continue.'
+        )
+      }
+      if (
+        this.#msalAccount !== account ||
+        result.account.homeAccountId !== account.homeAccountId
+      )
+        throw new Error(
+          'Your OneDrive account changed. Reconnect OneDrive before continuing.'
+        )
+      const session = this.#sessionFrom(result)
+      this.#session = session
+      return session
+    }
+    if (!this.#session?.refreshToken) {
+      throw new Error(
+        'Your OneDrive access expired. Reconnect OneDrive to continue.'
+      )
+    }
+
+    const params = new URLSearchParams({
+      client_id: this.#clientId,
+      grant_type: 'refresh_token',
+      refresh_token: this.#session.refreshToken,
+      scope: 'Files.Read User.Read offline_access'
+    })
+
+    const response = await this.#fetchFn(`${MS_AUTHORITY}/oauth2/v2.0/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString()
+    })
+
+    if (!response.ok) {
+      throw new Error(
+        `Token refresh failed: ${response.status} ${await response.text()}`
+      )
+    }
+
+    const data = (await response.json()) as TokenResponse
+    const session: AuthSession = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token ?? this.#session.refreshToken,
+      expiresAt: Date.now() + data.expires_in * 1000,
+      scopes: data.scope?.split(' ') ?? this.#session.scopes
+    }
+
+    this.#session = session
+    return session
+  }
+
+  #mapDriveItem(item: DriveItem, relativeDirectory = ''): ResourceEntry {
+    if (item.remoteItem !== undefined)
+      throw new Error('Unsupported OneDrive remote namespace item')
+    const parentId = item.parentReference?.id ?? 'root'
+    const path = reviewedChildPath(relativeDirectory, item.name)
+
+    if (isFolder(item)) {
+      const folder: FolderResource = {
+        id: item.id,
+        name: item.name,
+        path,
+        parentId,
+        ...(item.folder.childCount === undefined
+          ? {}
+          : { childCount: item.folder.childCount })
+      }
+      return folder
+    }
+
+    const file: FileResource = {
+      id: item.id,
+      name: item.name,
+      path,
+      size: (item.size ?? 0) as ByteSize,
+      modifiedTime: parseCloudTimestamp(item.lastModifiedDateTime),
+      mimeType: item.file?.mimeType || null,
+      ...(item.file?.hashes?.sha1Hash === undefined &&
+      item.file?.hashes?.quickXorHash === undefined
+        ? {}
+        : {
+            hash: item.file?.hashes?.sha1Hash ?? item.file?.hashes?.quickXorHash
+          }),
+      checksums: [
+        ...(item.file?.hashes?.sha1Hash === undefined
+          ? []
+          : [
+              {
+                algorithm: 'sha1',
+                value: item.file.hashes.sha1Hash,
+                encoding: 'hex' as const
+              }
+            ]),
+        ...(item.file?.hashes?.quickXorHash === undefined
+          ? []
+          : [
+              {
+                algorithm: 'quickxor',
+                value: item.file.hashes.quickXorHash,
+                encoding: 'base64' as const
+              }
+            ])
+      ],
+      ...(item.eTag === undefined ? {} : { revision: item.eTag }),
+      parentId
+    }
+    return file
+  }
+}
+
+export const onedrivePlugin: CloudProviderPlugin = {
+  name: 'onedrive',
+  label: 'OneDrive',
+  signIn: () => ({ kind: SignInKind.Popup }),
+  // OneDrive returns through the popup shim, which is a page of its own.
+  configure: (host) => {
+    const clientId = host.variable('VITE_ONEDRIVE_CLIENT_ID')
+    if (!clientId)
+      return { refusal: missingVariable('VITE_ONEDRIVE_CLIENT_ID') }
+    return {
+      config: { clientId, redirectUri: `${host.origin}/redirect.html` }
+    }
+  },
+  create(config?: Record<string, unknown>): CloudProvider {
+    const clientId = config?.clientId
+    if (typeof clientId !== 'string' || !clientId) {
+      throw new Error('onedrivePlugin requires a "clientId" in config')
+    }
+    return new OneDriveProvider({
+      clientId,
+      ...(typeof config?.redirectUri === 'string'
+        ? { redirectUri: config.redirectUri }
+        : {}),
+      ...(typeof config?.fetch === 'function'
+        ? { fetch: config.fetch as typeof globalThis.fetch }
+        : {})
+    })
+  }
+}
