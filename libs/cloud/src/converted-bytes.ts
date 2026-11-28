@@ -86,6 +86,13 @@ export class ConvertedBytes {
   /** Stores the length, and the bytes while they fit. Returns the length. */
   remember(id: string, bytes: Uint8Array): number {
     this.#sizes.set(id, bytes.byteLength)
+    // A re-measure replaces the entry: keeping the old bytes in the total would
+    // count one document twice and evict the copy just stored.
+    const previous = this.#bytes.get(id)
+    if (previous) {
+      this.#bytes.delete(id)
+      this.#held -= previous.byteLength
+    }
     if (bytes.byteLength > this.#limit) return bytes.byteLength
     this.#bytes.set(id, bytes)
     this.#held += bytes.byteLength

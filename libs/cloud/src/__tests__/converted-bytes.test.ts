@@ -76,3 +76,12 @@ it('keeps the bytes it was handed rather than a copy of them', () => {
   cache.remember('doc', bytes)
   expect(cache.bytes('doc')).toBe(bytes)
 })
+
+it('re-measuring one document does not count its bytes twice', () => {
+  const cache = new ConvertedBytes(8)
+  cache.remember('doc', new Uint8Array(6))
+  cache.remember('doc', new Uint8Array(6))
+  // 12 held against an 8-byte budget would evict the entry just stored.
+  expect(cache.bytes('doc')?.byteLength).toBe(6)
+  expect(cache.size('doc')).toBe(6)
+})
