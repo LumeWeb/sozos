@@ -413,7 +413,9 @@ it('closes the body of a response it refuses', async () => {
         init?.method === 'GET'
           ? new Response(body(), {
               status: 206,
-              headers: { 'Content-Range': 'bytes 0-1/4' }
+              // The range asked for is 0-1; a header that names another one is a
+              // source that ignored it.
+              headers: { 'Content-Range': 'bytes 5-6/9' }
             })
           : listing(entry(`${root}photo.jpg`, '123'))
     ],
@@ -430,9 +432,12 @@ it('closes the body of a response it refuses', async () => {
     // oxlint-disable-next-line no-await-in-loop -- one case at a time
     const source = await ready(fetch)
     const read = source
-      .readFile('123:/photo.jpg', undefined, undefined, {
-        revision: '"revision-1"'
-      })
+      .readFile(
+        '123:/photo.jpg',
+        reason === 'partial' ? { start: 0, end: 1 } : undefined,
+        undefined,
+        { revision: '"revision-1"' }
+      )
       .then(
         () => 'downloaded',
         () => 'refused'
