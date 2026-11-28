@@ -556,7 +556,10 @@ export class DropboxProvider implements CloudProvider {
       signal
     )) as {
       matches?: {
-        metadata?: { metadata?: { id?: string; '.tag'?: string } }
+        metadata?: {
+          '.tag'?: string
+          metadata?: { id?: string; '.tag'?: string }
+        }
       }[]
       has_more?: boolean
       cursor?: string
@@ -568,7 +571,11 @@ export class DropboxProvider implements CloudProvider {
       for (const match of response.matches) {
         if (signal?.aborted) return
         // Search answers with folders too, and a folder is not something to copy.
-        if (match.metadata?.metadata?.['.tag'] !== 'file') continue
+        // The tag sits beside the id in some answers and one level up in others,
+        // so a match with no tag at all is left to the metadata check below.
+        const tag =
+          match.metadata?.metadata?.['.tag'] ?? match.metadata?.['.tag']
+        if (tag !== undefined && tag !== 'file') continue
         const id = match.metadata?.metadata?.id
         if (!id || ids.has(id))
           throw new Error('Duplicate or invalid Dropbox search result')

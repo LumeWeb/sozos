@@ -1118,3 +1118,30 @@ describe('Dropbox review fixes', () => {
     ).rejects.toThrow('changed')
   })
 })
+
+it('keeps a search match whose tag sits beside the id in some answers', async () => {
+  const fetchMock = vi.fn(async (input: FetchInput) => {
+    const url = extractUrl(input)
+    if (url.endsWith('/files/search_v2'))
+      return Response.json({
+        matches: [
+          { metadata: { '.tag': 'file', metadata: { id: 'id:deep' } } }
+        ],
+        has_more: false
+      })
+    if (url.endsWith('/files/get_metadata'))
+      return Response.json(
+        makeFileEntry({
+          id: 'id:deep',
+          name: 'sunflower.mp4',
+          path_display: '/docs/sunflower.mp4'
+        })
+      )
+    return new Response(null, { status: 404 })
+  }) as unknown as typeof globalThis.fetch
+
+  const found = await collectItems(
+    createAuthenticatedProvider(fetchMock).searchFiles('sunflower')
+  )
+  expect(found.map((entry) => entry.path)).toEqual(['/docs/sunflower.mp4'])
+})
