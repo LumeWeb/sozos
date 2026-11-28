@@ -155,7 +155,9 @@ export async function inspectSelectedFile(
 ): Promise<PlannedFileMetadata> {
   if (!Number.isSafeInteger(preparedAt) || preparedAt <= 0)
     throw new Error('Invalid import-time timestamp')
-  if (!Number.isSafeInteger(file.size) || file.size <= 0)
+  // A converted source reports the length of the export it has not produced yet, and
+  // that is zero until it is measured, so the length is checked below.
+  if (!file.converted && (!Number.isSafeInteger(file.size) || file.size <= 0))
     throw new Error('Empty or invalid source file cannot be imported')
   const time =
     file.modifiedTime &&
@@ -176,9 +178,15 @@ export async function inspectSelectedFile(
     // measure the conversion supplies it; the reported size is only a bound. The
     // measurement runs under the same budget as a sample.
     const combined = inspectionSignal(signal)
-    const measured = source.measureFile
-      ? await bounded(source.measureFile(file.id, combined), combined)
-      : file.size
+    // A converted file's reported length is a bound — Google caps an export at 10 MB
+    // — and the destination checks the plan's length against the bytes it receives, so
+    // a source that cannot measure the conversion has no length to plan with.
+    if (!source.measureFile)
+      throw new Error('Converted source cannot report its conversion length')
+    const measured = await bounded(
+      source.measureFile(file.id, combined),
+      combined
+    )
     if (!Number.isSafeInteger(measured) || measured <= 0)
       throw new Error('Measured conversion length is not a positive integer')
     return {

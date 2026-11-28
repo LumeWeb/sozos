@@ -393,3 +393,63 @@ it('bounds a conversion that never finishes measuring', async () => {
     inspectSelectedFile(source as never, converted, 1000, controller.signal)
   ).rejects.toThrow()
 })
+
+it('plans a converted file whose export has not been measured yet', async () => {
+  const converted: FileResource = {
+    ...file,
+    size: 0 as FileResource['size'],
+    mimeType: 'text/markdown',
+    converted: { from: 'dropbox-document', label: 'Dropbox Paper doc' }
+  }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn(),
+    measureFile: vi.fn(async () => 12)
+  }
+  const metadata = await inspectSelectedFile(source as never, converted, 1000)
+  expect(metadata.size).toBe(12)
+})
+
+it('refuses a converted file whose source cannot state its length', async () => {
+  const converted: FileResource = {
+    ...file,
+    size: 0 as FileResource['size'],
+    mimeType: 'text/markdown',
+    converted: { from: 'dropbox-document', label: 'Dropbox Paper doc' }
+  }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn()
+  }
+  await expect(
+    inspectSelectedFile(source as never, converted, 1000)
+  ).rejects.toThrow('cannot report its conversion length')
+})
+
+it('still refuses a stored file with no bytes', async () => {
+  const empty: FileResource = { ...file, size: 0 as FileResource['size'] }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn()
+  }
+  await expect(
+    inspectSelectedFile(source as never, empty, 1000)
+  ).rejects.toThrow('Empty or invalid')
+})
+
+it('does not plan a conversion at the bound its source reported', async () => {
+  const converted: FileResource = {
+    ...file,
+    // The source's own 10 MB bound, not the export's length.
+    size: 10_485_760 as FileResource['size'],
+    mimeType: 'text/markdown',
+    converted: { from: 'google-apps.document', label: 'Google Doc' }
+  }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn()
+  }
+  await expect(
+    inspectSelectedFile(source as never, converted, 1000)
+  ).rejects.toThrow('cannot report its conversion length')
+})
