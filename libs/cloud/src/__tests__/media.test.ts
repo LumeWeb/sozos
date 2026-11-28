@@ -393,3 +393,19 @@ it('bounds a conversion that never finishes measuring', async () => {
     inspectSelectedFile(source as never, converted, 1000, controller.signal)
   ).rejects.toThrow()
 })
+
+it('plans a converted file whose export has not been measured yet', async () => {
+  const converted: FileResource = {
+    ...file,
+    size: 0 as FileResource['size'],
+    mimeType: 'text/markdown',
+    converted: { from: 'dropbox-document', label: 'Dropbox Paper doc' }
+  }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn(),
+    measureFile: vi.fn(async () => 12)
+  }
+  const metadata = await inspectSelectedFile(source as never, converted, 1000)
+  expect(metadata.size).toBe(12)
+})

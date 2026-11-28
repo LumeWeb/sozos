@@ -155,7 +155,9 @@ export async function inspectSelectedFile(
 ): Promise<PlannedFileMetadata> {
   if (!Number.isSafeInteger(preparedAt) || preparedAt <= 0)
     throw new Error('Invalid import-time timestamp')
-  if (!Number.isSafeInteger(file.size) || file.size <= 0)
+  // A converted source reports the length of the export it has not produced yet, and
+  // that is zero until it is measured, so the length is checked below.
+  if (!file.converted && (!Number.isSafeInteger(file.size) || file.size <= 0))
     throw new Error('Empty or invalid source file cannot be imported')
   const time =
     file.modifiedTime &&
