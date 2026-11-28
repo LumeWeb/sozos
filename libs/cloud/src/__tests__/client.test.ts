@@ -146,11 +146,12 @@ it("carries the caller's cancellation into the one renewed retry", async () => {
 })
 
 it('ends a renewal that never answers', async () => {
-  // The bound comes from ky, which races the fetch this hook returns. The client
-  // adds no timer of its own.
+  // ky's timeout races the fetch ky issues and clears itself once a response
+  // arrives, so a retry issued from a hook carries no bound of its own. The
+  // client's controller is what ends it, which the reason below names.
   let calls = 0
   const client = createAuthenticatedClient({
-    timeout: 50,
+    timeout: 20,
     getAccessToken: () => 'old',
     onUnauthorized: async () => 'new',
     fetch: async (input) => {
@@ -162,8 +163,10 @@ it('ends a renewal that never answers', async () => {
       })
     }
   })
-  await expect(client.get('https://example.invalid/file')).rejects.toThrow()
-})
+  await expect(client.get('https://example.invalid/file')).rejects.toThrow(
+    'Retry timed out'
+  )
+}, 1000)
 
 it('does not truncate a renewed response body at the client timeout', async () => {
   let calls = 0
