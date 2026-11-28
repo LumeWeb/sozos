@@ -1145,3 +1145,36 @@ it('keeps a search match whose tag sits beside the id in some answers', async ()
   )
   expect(found.map((entry) => entry.path)).toEqual(['/docs/sunflower.mp4'])
 })
+
+it('does not read a prototype member as an export format', async () => {
+  // Dropbox returns the format, so a name like `toString` must not resolve to a
+  // conversion with no suffix and no MIME type.
+  const fetchMock = vi.fn(async (input: FetchInput) => {
+    const url = extractUrl(input)
+    if (url.includes('list_folder'))
+      return Response.json(
+        makeListResponse(
+          [
+            makeFileEntry({
+              id: 'id:odd',
+              name: 'Odd.paper',
+              path_display: '/Odd.paper',
+              is_downloadable: false,
+              export_info: { export_as: 'toString' }
+            })
+          ],
+          { cursor: 'c1', has_more: false }
+        )
+      )
+    return new Response(null, { status: 404 })
+  }) as unknown as typeof globalThis.fetch
+
+  const skipped: string[] = []
+  const entries = await collectItems(
+    createAuthenticatedProvider(fetchMock).listFolder('', '', (message) =>
+      skipped.push(message)
+    )
+  )
+  expect(entries).toEqual([])
+  expect(skipped.join(' ')).toContain('non-downloadable')
+})
