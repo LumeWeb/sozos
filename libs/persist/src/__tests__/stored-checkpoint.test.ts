@@ -311,3 +311,49 @@ it('removes item records before the header, so a failed removal can be retried',
   expect(await target.getItem(headerKey('job'))).not.toBeNull()
   expect(await readStoredCheckpoint(target, 'job')).not.toBeNull()
 })
+
+it('reads the item records concurrently', async () => {
+  const target = await storage()
+  const reviewed = plan({
+    itemCount: 8,
+    totalSize: 40,
+    items: Array.from({ length: 8 }, (_, index) => ({
+      ...plan().items[0]!,
+      id: `item-${index}`,
+      selection: {
+        kind: SelectionKind.File,
+        file: {
+          ...plan().items[0]!.selection.file,
+          id: `file-${index}`,
+          name: `file-${index}`,
+          path: `/Folder/file-${index}`
+        }
+      }
+    }))
+  })
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true,
+    dirty: [0, 1, 2, 3, 4, 5, 6, 7]
+  })
+  let inFlight = 0
+  let peak = 0
+  const counting = new Proxy(target, {
+    get(object, key, receiver) {
+      if (key === 'getItem')
+        return async (itemKey: string) => {
+          if (itemKey.startsWith(itemPrefix('job'))) {
+            inFlight += 1
+            peak = Math.max(peak, inFlight)
+            await Promise.resolve()
+            inFlight -= 1
+          }
+          return object.getItem(itemKey)
+        }
+      return Reflect.get(object, key, receiver)
+    }
+  })
+  await readStoredCheckpoint(counting, 'job')
+  expect(peak).toBeGreaterThan(1)
+})

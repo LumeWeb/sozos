@@ -218,17 +218,24 @@ export async function readStoredCheckpoint(
   if (stored === null) throw unreadable('Saved import is missing its file list')
   const plan = structuredClone(stored) as TransferPlan
 
-  const mutations = new Map<number, Record<string, unknown>>()
   const prefix = itemPrefix(id)
-  for (const key of await storage.getKeys()) {
-    if (!key.startsWith(prefix)) continue
-    const index = Number(key.slice(prefix.length))
-    if (!Number.isSafeInteger(index) || index < 0)
-      throw unreadable('Invalid saved import entry')
-    // oxlint-disable-next-line no-await-in-loop
-    const mutation = await storage.getItem<unknown>(key)
-    mutations.set(index, parseItemRecord(mutation))
-  }
+  const itemKeys = (await storage.getKeys()).filter((key) =>
+    key.startsWith(prefix)
+  )
+  // All in flight together: a resumable job can carry thousands of items, and one
+  // await per record turns that into one IndexedDB round trip per item.
+  const entries = await Promise.all(
+    itemKeys.map(async (key) => {
+      const index = Number(key.slice(prefix.length))
+      if (!Number.isSafeInteger(index) || index < 0)
+        throw unreadable('Invalid saved import entry')
+      return [
+        index,
+        parseItemRecord(await storage.getItem<unknown>(key))
+      ] as const
+    })
+  )
+  const mutations = new Map<number, Record<string, unknown>>(entries)
 
   const items = plan.items.map((item, index) => {
     const mutation = mutations.get(index)
