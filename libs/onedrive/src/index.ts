@@ -110,6 +110,8 @@ function isInteractionInProgress(cause: unknown): boolean {
 export const MSAL_INTERACTION_KEY = 'msal.interaction.status'
 /** Prefix of MSAL's keys, which hold the account cache and not the app's session. */
 const MSAL_KEY_PREFIX = 'msal'
+/** MSAL's list of cached accounts, which carries no client id of its own. */
+const MSAL_ACCOUNT_KEYS = 'msal.account.keys'
 
 export function forgetMsalInteraction(
   store: Storage | undefined = safeSessionStorage()
@@ -136,14 +138,15 @@ export function forgetMsalCache(
     const doomed: string[] = []
     for (let index = 0; index < store.length; index++) {
       const key = store.key(index)
-      // MSAL keys carry the client id, so a disconnect clears this app's entries
-      // and leaves another OneDrive connection's cached account alone.
       if (!key) continue
-      // MSAL keys carry the client id, so a disconnect clears this app's entries
-      // and leaves another OneDrive connection's cached account alone.
+      // MSAL keys carry the client id, so a disconnect clears this app's entries and
+      // leaves another connection's alone. The account advertisement carries no client
+      // id, and it is what makes a restore believe an account is cached, so it goes
+      // with the tokens it advertises.
       const owned =
         clientId === undefined ||
         key === MSAL_KEY_PREFIX ||
+        key === MSAL_ACCOUNT_KEYS ||
         key.includes(clientId)
       if (
         owned &&
@@ -632,6 +635,13 @@ export class OneDriveProvider implements CloudProvider {
         'OneNote notebooks cannot be downloaded from OneDrive and have no export'
       )
 
+    if (item.remoteItem !== undefined)
+      throw new Error('Unsupported OneDrive remote namespace item')
+    // An item with no parent in the answer cannot be placed. Saying so here names the
+    // file; an empty parent travels into the ancestor walk and returns as a cycle,
+    // which is a different complaint about a different thing.
+    if (!item.parentReference?.id)
+      throw new Error('OneDrive item has no parent in the response')
     const file = this.#mapDriveItem(item, relativeDirectory) as FileResource
     if (selectedRootId !== undefined) {
       const homeId =
@@ -680,6 +690,10 @@ export class OneDriveProvider implements CloudProvider {
 
   async refreshAuth(): Promise<AuthSession> {
     await this.#accountRestore
+    // A tab can hold two accounts under one client id, and the restore refuses to
+    // guess between them. Renewing asks each in turn, and the one that answers becomes
+    // the account this session renews as.
+    if (!this.#msalAccount) await this.#restoreCachedAccount()
     if (this.#msalAccount) {
       const account = this.#msalAccount
       let result: AuthenticationResult
@@ -703,6 +717,7 @@ export class OneDriveProvider implements CloudProvider {
           'Your OneDrive account changed. Reconnect OneDrive before continuing.'
         )
       const session = this.#sessionFrom(result)
+      this.#sessionEpoch += 1
       this.#session = session
       return session
     }
@@ -746,8 +761,6 @@ export class OneDriveProvider implements CloudProvider {
   #mapDriveItem(item: DriveItem, relativeDirectory = ''): ResourceEntry {
     if (item.remoteItem !== undefined)
       throw new Error('Unsupported OneDrive remote namespace item')
-    // A child with no parent evidence is not a child of the root: the root listing
-    // refuses it rather than placing it where it was never reported to be.
     const parentId = item.parentReference?.id ?? ''
     const path = reviewedChildPath(relativeDirectory, item.name)
 

@@ -110,3 +110,14 @@ it('clears only the entries that belong to one client', () => {
   )
   expect(sessionStorage.getItem('msal.this-client.account.keys')).toBeNull()
 })
+
+it('clears the account advertisement, which carries no client id', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  // MSAL's own key for the cached accounts; without it the tokens are gone but the
+  // restore still believes an account is there.
+  sessionStorage.setItem('msal.account.keys', '["home","work"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(sessionStorage.getItem('msal.account.keys')).toBeNull()
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})

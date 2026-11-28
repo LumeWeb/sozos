@@ -1052,3 +1052,16 @@ it('refuses a root listing entry with no parent evidence', async () => {
     'unexpected parent'
   )
 })
+
+it('names a file with no parent instead of reporting a cycle', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'test',
+    fetch: vi.fn(async () =>
+      jsonResponse({ id: 'orphan', name: 'Orphan.txt', file: {}, size: 4 })
+    )
+  })
+  provider.restoreSession(createTestSession())
+  await expect(provider.getMetadata('orphan', '', 'root')).rejects.toThrow(
+    'no parent in the response'
+  )
+})
