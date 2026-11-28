@@ -872,7 +872,23 @@ export class DropboxProvider implements CloudProvider {
     return response.body as ReadableStream<Uint8Array>
   }
 
-  async refreshAuth(): Promise<AuthSession> {
+  /**
+   * The renewal in flight, if any.
+   *
+   * Every caller refused at once would otherwise refresh with the same refresh token,
+   * and Dropbox rotates it: the second redemption invalidates the token the first one
+   * received, which turns a working session into a broken one.
+   */
+  #renewal: Promise<AuthSession> | null = null
+
+  refreshAuth(): Promise<AuthSession> {
+    this.#renewal ??= this.#renew().finally(() => {
+      this.#renewal = null
+    })
+    return this.#renewal
+  }
+
+  async #renew(): Promise<AuthSession> {
     const original = this.#session
     if (!original?.refreshToken) {
       throw new Error(

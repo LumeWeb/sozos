@@ -1178,3 +1178,27 @@ it('does not read a prototype member as an export format', async () => {
   expect(entries).toEqual([])
   expect(skipped.join(' ')).toContain('non-downloadable')
 })
+
+it('renews once when two callers are refused at the same time', async () => {
+  let tokenRequests = 0
+  const fetchMock = vi.fn(async (input: FetchInput) => {
+    const url = extractUrl(input)
+    if (url.endsWith('/oauth2/token')) {
+      tokenRequests += 1
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return Response.json({
+        access_token: 'renewed',
+        refresh_token: 'rotated',
+        token_type: 'bearer',
+        expires_in: 14400
+      })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }) as unknown as typeof globalThis.fetch
+
+  const provider = createAuthenticatedProvider(fetchMock)
+  // Dropbox rotates the refresh token, so a second redemption invalidates the first
+  // one's replacement.
+  await Promise.all([provider.refreshAuth(), provider.refreshAuth()])
+  expect(tokenRequests).toBe(1)
+})
