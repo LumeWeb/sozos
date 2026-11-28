@@ -174,7 +174,13 @@ export interface ConfirmedCopiesWrite {
   copies: readonly ConfirmedCopy[]
 }
 
-/** Merge new confirmations into the pair's ledger, newest win per file. */
+/**
+ * Merge new confirmations into the pair's ledger, newest win per file.
+ *
+ * One writer per account pair. The merge is a read-modify-write on one key, so a
+ * second writer that reads the same snapshot drops the first's entry. The caller
+ * that holds the job lease is what serializes it.
+ */
 export async function recordConfirmedCopies(
   storage: Storage,
   write: ConfirmedCopiesWrite
