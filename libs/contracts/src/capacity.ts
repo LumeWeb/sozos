@@ -153,10 +153,10 @@ export function bufferBudget(
     wholeAtLeast(geometry.slabBytes ?? 1, 1)
   const floor =
     geometry.floorBytes ?? Math.max(ABSOLUTE_FLOOR_BYTES, commitBytes)
-  const ceiling = Math.max(
-    geometry.ceilingBytes ?? DEFAULT_CEILING_BYTES,
-    floor
-  )
+  // The owner's ceiling wins over the floor: a ceiling below one commit is a
+  // configuration conflict, and `overBudget` is how it reads. Raising the cap here
+  // would reserve more than the owner allowed and report nothing.
+  const ceiling = geometry.ceilingBytes ?? DEFAULT_CEILING_BYTES
   return Math.min(ceiling, Math.max(floor, share))
 }
 

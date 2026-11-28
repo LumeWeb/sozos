@@ -152,6 +152,14 @@ describe('buffer budget', () => {
     }
   })
 
+  it("keeps an owner's ceiling below one commit, and says the plan cannot fit", () => {
+    const capped = { ...SIA, ceilingBytes: 200 * 1024 ** 2 }
+    expect(bufferBudget(device(128), capped)).toBe(200 * 1024 ** 2)
+    const budget = laneBudget(device(128), capped)
+    expect(budget.totalBytes).toBe(200 * 1024 ** 2)
+    expect(budget.overBudget).toBe(true)
+  })
+
   it('grows with memory and then stops at the ceiling', () => {
     const sizes = [1, 2, 4, 8, 16, 32, 64, 128]
     const budgets = sizes.map((gb) => bufferBudget(device(gb), SIA))
