@@ -145,7 +145,9 @@ it("carries the caller's cancellation into the one renewed retry", async () => {
   expect(seen[1]!.signal.aborted).toBe(true)
 })
 
-it('bounds a renewed attempt by the client timeout', async () => {
+it('ends a renewal that never answers', async () => {
+  // The bound comes from ky, which races the fetch this hook returns. The client
+  // adds no timer of its own.
   let calls = 0
   const client = createAuthenticatedClient({
     timeout: 50,
@@ -161,4 +163,35 @@ it('bounds a renewed attempt by the client timeout', async () => {
     }
   })
   await expect(client.get('https://example.invalid/file')).rejects.toThrow()
+})
+
+it('does not truncate a renewed response body at the client timeout', async () => {
+  let calls = 0
+  const client = createAuthenticatedClient({
+    timeout: 50,
+    getAccessToken: () => 'old',
+    onUnauthorized: async () => 'new',
+    fetch: async (input) => {
+      calls += 1
+      if (calls === 1) return new Response(null, { status: 401 })
+      const signal = (input as Request).signal
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            // A body that outlasts the client's timeout, as a large upload or a
+            // slow download does.
+            setTimeout(() => {
+              controller.enqueue(new TextEncoder().encode('body'))
+              controller.close()
+            }, 120)
+            signal.addEventListener('abort', () =>
+              controller.error(signal.reason)
+            )
+          }
+        })
+      )
+    }
+  })
+  const response = await client.get('https://example.invalid/file')
+  expect(await response.text()).toBe('body')
 })

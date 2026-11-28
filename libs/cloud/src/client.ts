@@ -81,23 +81,30 @@ export function createAuthenticatedClient(
         // Built from the options, because `new Request(usedRequest)` throws on a
         // request that carried a body. Sent with this client's fetch, which keeps
         // the once-per-request guard and leaves the renewed token in place.
+        const deadline = new AbortController()
+        const timer = setTimeout(
+          () => deadline.abort(new Error('Retry timed out')),
+          timeout
+        )
         const retried = new Request(request.url, {
           method: request.method,
           headers,
           redirect: request.redirect,
           credentials: request.credentials,
-          // The retry keeps the caller's signal and adds the client's timeout,
-          // which this path would otherwise skip.
-          signal: AbortSignal.any([
-            request.signal,
-            AbortSignal.timeout(timeout)
-          ]),
+          // ky's timeout covers the fetch it issues, not this attempt issued from
+          // inside a hook, so the renewal carries its own. It is armed for the
+          // wait for a response and cleared once one arrives, because a timer
+          // still running would abort the body transfer of a healthy response.
+          signal: AbortSignal.any([request.signal, deadline.signal]),
           ...(body === undefined ? {} : { body: body as BodyInit })
         })
         // One attempt, not a new ky pipeline: re-entering the hooks from inside a
-        // hook would renew again on the same refusal. The signal carries the
-        // client's timeout, so a renewal that stalls ends instead of hanging.
-        return (fetchFn ?? globalThis.fetch)(retried)
+        // hook would renew again on the same refusal.
+        try {
+          return await (fetchFn ?? globalThis.fetch)(retried)
+        } finally {
+          clearTimeout(timer)
+        }
       }
     ]
   }
