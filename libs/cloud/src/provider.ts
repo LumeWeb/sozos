@@ -1,6 +1,7 @@
 import type { PluginConfiguration, PluginHost, SignInRequest } from './sign-in'
 import type {
   AuthSession,
+  ReadFileExpectation,
   EndpointBinding,
   FileReader,
   FileResource,
@@ -58,7 +59,8 @@ export interface CloudProvider extends FileReader {
   readFile(
     fileId: string,
     range?: { start: number; end: number },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expected?: ReadFileExpectation
   ): Promise<ReadableStream<Uint8Array>>
   getMetadata(
     fileId: string,
@@ -105,6 +107,12 @@ export class CloudRegistry {
   #plugins = new Map<string, CloudProviderPlugin>()
 
   registerPlugin(name: string, plugin: CloudProviderPlugin): void {
+    // The key and the plugin's own name must agree: the sign-in reply type is
+    // built from one and the lookup from the other.
+    if (name !== plugin.name)
+      throw new Error(
+        `Plugin registered as "${name}" does not match its name "${plugin.name}"`
+      )
     if (this.#plugins.has(name))
       throw new Error(`Plugin "${name}" is already registered`)
     this.#plugins.set(name, plugin)

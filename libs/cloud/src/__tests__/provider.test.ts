@@ -64,3 +64,16 @@ it('refuses a second plugin under one key', () => {
     'already registered'
   )
 })
+
+it('refuses a plugin registered under a name it does not answer to', () => {
+  const registry = new CloudRegistry()
+  const plugin: CloudProviderPlugin = {
+    name: 'drive',
+    label: 'Drive',
+    signIn: () => ({ kind: SignInKind.Popup }),
+    create: () => provider('drive')
+  }
+  expect(() => registry.registerPlugin('other', plugin)).toThrow(
+    /does not match/
+  )
+})
