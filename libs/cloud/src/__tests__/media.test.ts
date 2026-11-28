@@ -410,7 +410,7 @@ it('plans a converted file whose export has not been measured yet', async () => 
   expect(metadata.size).toBe(12)
 })
 
-it('refuses a converted file whose length nobody can supply', async () => {
+it('refuses a converted file whose source cannot state its length', async () => {
   const converted: FileResource = {
     ...file,
     size: 0 as FileResource['size'],
@@ -423,7 +423,7 @@ it('refuses a converted file whose length nobody can supply', async () => {
   }
   await expect(
     inspectSelectedFile(source as never, converted, 1000)
-  ).rejects.toThrow('positive integer')
+  ).rejects.toThrow('cannot report its conversion length')
 })
 
 it('still refuses a stored file with no bytes', async () => {
@@ -435,4 +435,21 @@ it('still refuses a stored file with no bytes', async () => {
   await expect(
     inspectSelectedFile(source as never, empty, 1000)
   ).rejects.toThrow('Empty or invalid')
+})
+
+it('does not plan a conversion at the bound its source reported', async () => {
+  const converted: FileResource = {
+    ...file,
+    // The source's own 10 MB bound, not the export's length.
+    size: 10_485_760 as FileResource['size'],
+    mimeType: 'text/markdown',
+    converted: { from: 'google-apps.document', label: 'Google Doc' }
+  }
+  const source = {
+    capabilities: { supportsRangeRequests: false },
+    readFile: vi.fn()
+  }
+  await expect(
+    inspectSelectedFile(source as never, converted, 1000)
+  ).rejects.toThrow('cannot report its conversion length')
 })
