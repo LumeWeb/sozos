@@ -1,0 +1,146 @@
+import { expect, it, vi } from 'vitest'
+import { createAuthenticatedClient } from '../client'
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  })
+}
+
+/** Records the Authorization header of every request it answers. */
+function recorder(answer: (call: number) => Response) {
+  const seen: (string | null)[] = []
+  const fetchFn = vi.fn(async (input: Request) => {
+    seen.push(input.headers.get('Authorization'))
+    return answer(seen.length)
+  })
+  return { seen, fetchFn: fetchFn as unknown as typeof globalThis.fetch }
+}
+
+it('carries the session token on every request', async () => {
+  const { seen, fetchFn } = recorder(() => json({ ok: true }))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token'
+  })
+  await client.get('https://api.example.com/files')
+  expect(seen).toEqual(['Bearer token'])
+})
+
+it('sends no Authorization header when the session has no token', async () => {
+  const { seen, fetchFn } = recorder(() => json({ ok: true }))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => undefined
+  })
+  await client.get('https://api.example.com/files')
+  expect(seen).toEqual([null])
+})
+
+it('renews once and retries the same request with the new token', async () => {
+  const { seen, fetchFn } = recorder((call) =>
+    call === 1 ? new Response(null, { status: 401 }) : json({ ok: true })
+  )
+  const onUnauthorized = vi.fn(async () => 'fresh')
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'stale',
+    onUnauthorized
+  })
+  const response = await client.get('https://api.example.com/files')
+  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  expect(response.status).toBe(200)
+  // The retry sends the renewed token, not the stale one read again.
+  expect(seen).toEqual(['Bearer stale', 'Bearer fresh'])
+})
+
+it('treats a second refusal as the answer instead of renewing again', async () => {
+  // The loop guard. Without it a provider that always refuses would mint a
+  // token per attempt, with a sign-in window inside each one.
+  const { seen, fetchFn } = recorder(() => new Response(null, { status: 401 }))
+  const onUnauthorized = vi.fn(async () => 'fresh')
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'stale',
+    onUnauthorized
+  })
+  const response = await client.get('https://api.example.com/files')
+  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  expect(seen).toHaveLength(2)
+  // The refusal is an answer the caller reads: this client never throws on a
+  // status, including on the retry that a renewal produced.
+  expect(response.status).toBe(401)
+})
+
+it('gives simultaneous refusals one renewal to await', async () => {
+  // A token expiry refuses every request in flight at once. Each refusal waits on
+  // the renewal that is already happening: two renewals in flight make the
+  // provider's own session guard refuse
+  // the loser, so a page that read two files would fail although it renewed.
+  let release: (token: string) => void = () => {}
+  const renewal = new Promise<string>((resolve) => {
+    release = resolve
+  })
+  const onUnauthorized = vi.fn(() => renewal)
+  const { seen, fetchFn } = recorder((call) =>
+    call <= 2 ? new Response(null, { status: 401 }) : json({ ok: true })
+  )
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'stale',
+    onUnauthorized
+  })
+  const first = client.get('https://api.example.com/a')
+  const second = client.get('https://api.example.com/b')
+  await vi.waitFor(() => expect(seen).toHaveLength(2))
+  release('fresh')
+  const answers = await Promise.all([first, second])
+  expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  expect(answers.map((answer) => answer.status)).toEqual([200, 200])
+  expect(seen).toEqual([
+    'Bearer stale',
+    'Bearer stale',
+    'Bearer fresh',
+    'Bearer fresh'
+  ])
+})
+
+it('returns a refusal without renewing when no renewal is configured', async () => {
+  const { fetchFn } = recorder(() => new Response(null, { status: 401 }))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'stale'
+  })
+  expect((await client.get('https://api.example.com/files')).status).toBe(401)
+  expect(fetchFn).toHaveBeenCalledTimes(1)
+})
+
+it("carries the caller's cancellation into the one renewed retry", async () => {
+  const controller = new AbortController()
+  const seen: Request[] = []
+  const fetchFn = vi.fn(async (request: Request) => {
+    seen.push(request)
+    if (seen.length === 1) return new Response(null, { status: 401 })
+    return json({ ok: true })
+  })
+  const client = createAuthenticatedClient({
+    fetch: fetchFn as unknown as typeof globalThis.fetch,
+    getAccessToken: () => 'old',
+    onUnauthorized: async () => {
+      // The person closes the dialog while the renewal is in the air.
+      controller.abort()
+      return 'new'
+    }
+  })
+
+  // The cancellation is the outcome: the retry keeps the caller's signal.
+  await expect(
+    client.get('https://api.example.com/files', { signal: controller.signal })
+  ).rejects.toThrow()
+
+  expect(seen).toHaveLength(2)
+  // Already aborted when it was dispatched. Without the signal the retry would
+  // carry a fresh one, and it would outlive the cancellation by one round trip.
+  expect(seen[1]!.signal.aborted).toBe(true)
+})
