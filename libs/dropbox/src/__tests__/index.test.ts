@@ -1113,6 +1113,40 @@ describe('Dropbox review fixes', () => {
     expect(skipped.join(' ')).toContain('would replace it')
   })
 
+  it('reports an export that would replace a stored file differing only by case', async () => {
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      if (url.includes('list_folder/continue'))
+        return Response.json(
+          makeListResponse(
+            [
+              makeFileEntry({
+                id: 'id:stored',
+                name: 'Notes.MD',
+                path_display: '/Notes.MD'
+              })
+            ],
+            { cursor: 'c2', has_more: false }
+          )
+        )
+      if (url.includes('list_folder'))
+        return Response.json(
+          makeListResponse([paper()], { cursor: 'c1', has_more: true })
+        )
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    const skipped: string[] = []
+    const entries = await collectItems(
+      createAuthenticatedProvider(fetchMock).listFolder('', '', (message) =>
+        skipped.push(message)
+      )
+    )
+    // A destination that ignores case would have one file where this plan promised two.
+    expect(entries.map((entry) => entry.path)).toEqual(['/Notes.MD'])
+    expect(skipped.join(' ')).toContain('would replace it')
+  })
+
   it('ignores a prototype member named as an export format', () => {
     // The format comes from the server, so a name on Object.prototype is not a
     // conversion.

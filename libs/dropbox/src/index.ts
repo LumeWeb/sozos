@@ -18,7 +18,6 @@ import {
   bytesStream,
   ConvertedBytes,
   createAuthenticatedClient,
-  drainStream,
   isConverted,
   missingVariable,
   openOAuthPopup,
@@ -626,7 +625,10 @@ export class DropboxProvider implements CloudProvider {
     const parentId = folder?.id ?? ROOT
     const lower = folder?.path_lower ?? ''
     const ids = new Set<string>(),
-      paths = new Set<string>()
+      paths = new Set<string>(),
+      // A destination that ignores case — macOS and Windows both do — would let the
+      // export replace a stored file whose name differs only by case.
+      foldedPaths = new Set<string>()
     let data = (await this.#rpc('files/list_folder', {
       path: folder?.id ?? '',
       include_media_info: true,
@@ -672,6 +674,7 @@ export class DropboxProvider implements CloudProvider {
           converted.push(item)
           continue
         }
+        foldedPaths.add(lowercaseForComparison(item.name))
         yield checkListingChild(item, parentId, ids, paths)
       }
       if (!data.has_more) break
@@ -689,12 +692,13 @@ export class DropboxProvider implements CloudProvider {
     // A stored file claims the name it has in Dropbox; the export that would land
     // on it is reported instead of replacing it.
     for (const item of converted) {
-      if (paths.has(item.path)) {
+      if (foldedPaths.has(lowercaseForComparison(item.name))) {
         onUnsupported?.(
           `${JSON.stringify(item.name)} was skipped: this folder already has a file with that name, and the exported document would replace it.`
         )
         continue
       }
+      foldedPaths.add(lowercaseForComparison(item.name))
       yield checkListingChild(item, parentId, ids, paths)
     }
   }
@@ -778,8 +782,11 @@ export class DropboxProvider implements CloudProvider {
       throw new Error('Dropbox: this file is not a document to export')
     // The signal is on the export request itself, so an abandoned measurement
     // fails that stream.
-    const bytes = await drainStream(await this.#exportDocument(fileId, signal))
-    return this.#converted.remember(fileId, bytes) as ByteSize
+    const measuredLength = await this.#converted.measure(
+      fileId,
+      await this.#exportDocument(fileId, signal)
+    )
+    return measuredLength as ByteSize
   }
 
   async #exportDocument(
