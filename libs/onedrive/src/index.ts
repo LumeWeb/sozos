@@ -778,7 +778,8 @@ export class OneDriveProvider implements CloudProvider {
 
   async refreshAuth(): Promise<AuthSession> {
     await this.#accountRestore
-    if (!this.#msalAccount) await this.#restoreCachedAccount()
+    // A disconnected provider has no session for an account to belong to.
+    if (!this.#msalAccount && this.#session) await this.#restoreCachedAccount()
     if (this.#msalAccount) {
       const account = this.#msalAccount
       let result: AuthenticationResult
