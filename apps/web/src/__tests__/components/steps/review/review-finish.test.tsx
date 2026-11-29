@@ -190,10 +190,10 @@ it('offers the finish press when every file left is one nobody could confirm', a
   await mount()
   await userEvent.click(page.getByRole('button', { name: 'Finish review' }))
   const dialog = await page.getByRole('dialog', {
-    name: 'Finish without the file nobody could confirm?'
+    name: 'Finish without the file that needs checking?'
   })
   expect(dialog.element().textContent).toContain(
-    '1 file could not be confirmed as copied.'
+    '1 file needs checking, and Sozos won’t copy it again on its own.'
   )
 })
 
@@ -206,4 +206,14 @@ it('holds the finish press while a choice is still saving', async () => {
   await expect
     .element(page.getByRole('button', { name: 'Finish review' }))
     .toBeDisabled()
+})
+
+it('offers the finish press for a file a run died on', async () => {
+  // The saved plan keeps it in progress, so nothing is runnable and the start is
+  // disabled: without this press the reminder has no way out.
+  store.items = [{ state: ItemState.InProgress }]
+  await mount()
+  await expect
+    .element(page.getByRole('button', { name: 'Finish review' }))
+    .toBeEnabled()
 })

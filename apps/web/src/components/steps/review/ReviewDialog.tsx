@@ -141,13 +141,14 @@ export function ReviewDialog({
   })
   const facts = reviewFacts(migrationPlan, inventory.matches)
   // Finishing means nothing is left to copy. A preview resume has previews left
-  // even though every original is confirmed, so it is never finished. A plan whose
-  // remaining files nobody could confirm has nothing to copy either — the start is
-  // disabled for want of a runnable file — so finishing is the only way to close a
-  // review whose reminder would otherwise stay for good.
+  // even though every original is confirmed, so it is never finished. A plan with
+  // nothing runnable has nothing to start either — the start press is disabled for
+  // want of a file — so finishing is the only way to close a review whose reminder
+  // would otherwise stay for good.
   const finishable =
     mode !== ReviewMode.Previews &&
-    (facts.settled || (!facts.runnable.length && facts.blocked > 0))
+    !facts.runnable.length &&
+    (facts.settled || facts.blocked > 0)
   // Two owners, one answer. The sessions and the plan are refused by the
   // context, which knows them and says so in one sentence; the destination
   // check and the conflicts are refused here, where they are drawn. Both are

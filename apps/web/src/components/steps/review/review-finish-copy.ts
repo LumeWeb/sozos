@@ -29,13 +29,14 @@ export function finishCopy(facts: {
     const one = facts.blocked === 1
     return {
       title: one
-        ? 'Finish without the file nobody could confirm?'
-        : `Finish without the ${many(facts.blocked, 'file')} nobody could confirm?`,
+        ? 'Finish without the file that needs checking?'
+        : `Finish without the ${many(facts.blocked, 'file')} that need checking?`,
       body: [
-        // An unconfirmed write may have landed, so the sentence says what is
-        // known — nobody could confirm it — and never that it was not copied.
-        `${many(facts.blocked, 'file')} could not be confirmed as copied. Check ${one ? 'it' : 'them'} in your Sia app before another attempt.`,
-        ...landedCopy(facts),
+        // The same account the screen gives these files, in both directions: they
+        // need checking, and finishing does not copy them. A write nobody could
+        // confirm may have landed, so the sentence never says it did not.
+        `${many(facts.blocked, 'file')} ${one ? 'needs' : 'need'} checking, and Sozos won’t copy ${one ? 'it' : 'them'} again on its own. Check ${one ? 'it' : 'them'} in your Sia app before trying again.`,
+        ...landedCopy(facts, false),
         KEEPS
       ]
     }
@@ -50,7 +51,7 @@ export function finishCopy(facts: {
     }
   return {
     title: 'Mark this import finished?',
-    body: [...landedCopy(facts), KEEPS]
+    body: [...landedCopy(facts, true), KEEPS]
   }
 }
 
@@ -59,13 +60,18 @@ export function finishCopy(facts: {
  *
  * Empty for a plan where nothing landed and nothing was skipped: there the blocked
  * sentence is the whole account, and a clause about zero files would answer a
- * question the person did not ask.
+ * question the person did not ask. `finished` is false when a file still needs a
+ * check, because then something does remain.
  */
-function landedCopy(facts: { completed: number; skipped: number }): string[] {
+function landedCopy(
+  facts: { completed: number; skipped: number },
+  finished: boolean
+): string[] {
   if (facts.completed > 0) {
     const skipped = facts.skipped ? ` and ${facts.skipped} skipped` : ''
+    const remains = finished ? ' Nothing remains to copy.' : ''
     return [
-      `${many(facts.completed, 'file')} completed${skipped}. Nothing remains to copy. Your file history stays saved in this browser.`
+      `${many(facts.completed, 'file')} completed${skipped}.${remains} Your file history stays saved in this browser.`
     ]
   }
   if (facts.skipped > 0)
