@@ -857,6 +857,37 @@ it('keeps the Sia session out of browser storage entirely', async () => {
   expect(sessionStorage.getItem('sozos.drive-session.dropbox')).toBeNull()
 })
 
+it('keeps the way out of a sign-in that follows an expired one', async () => {
+  sessionStorage.setItem(
+    'sozos.drive-session.google-drive',
+    JSON.stringify({
+      accessToken: 'stale',
+      expiresAt: Date.now() - 1000,
+      scopes: []
+    })
+  )
+  googleRenew.mockRejectedValue(
+    new Error('Your Google Drive sign-in has expired.')
+  )
+  // A window that never answers: the only way out is the cancel the connecting
+  // card carries, so that card has to be the one on screen.
+  authenticate.mockImplementation(() => new Promise(() => {}))
+  await mount()
+  await vi.waitFor(() => expect(googleRenew).toHaveBeenCalled())
+  await expect
+    .element(page.getByText('Your sign-in expired. Connect again to continue.'))
+    .toBeVisible()
+  await userEvent.click(
+    page.getByRole('button', { name: 'Connect Google Drive' })
+  )
+  await userEvent.click(
+    page.getByRole('button', { name: 'Continue to Google' })
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Cancel sign-in' }))
+    .toBeVisible()
+})
+
 it('renews an expired Google token silently, and asks for a click when that fails', async () => {
   sessionStorage.setItem(
     'sozos.drive-session.google-drive',
