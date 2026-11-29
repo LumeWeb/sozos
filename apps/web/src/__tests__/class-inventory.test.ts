@@ -77,6 +77,10 @@ const looksLikeUtility = (token: string) =>
 /** Every quoted string in an expression: a template literal counts as one. */
 const QUOTED_LITERAL = /'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g
 
+/** A comparison's operand is a value the code tests, not a class it asks for. */
+const withoutComparisons = (expression: string) =>
+  expression.replace(/[!=]==\s*(['"`])[^'"`]*\1/g, '')
+
 type Source = { path: string; text: string }
 
 /** The value of every `className=`, with nested JSX walked past, not swallowed. */
@@ -174,7 +178,9 @@ function collect(sources: Source[]) {
       // className). A bare argument names a class list from the pass above, so
       // only the quoted text is read here.
       if (/^[\w$.]+\(/.test(raw.trim())) {
-        for (const literal of raw.matchAll(QUOTED_LITERAL)) {
+        for (const literal of withoutComparisons(raw).matchAll(
+          QUOTED_LITERAL
+        )) {
           add(literal[1] ?? literal[2] ?? literal[3] ?? '', file)
         }
         continue
@@ -189,9 +195,7 @@ function collect(sources: Source[]) {
           if (/-|\[|:/.test(text) && !/\s.*[A-Z]/.test(text)) add(text, file)
         }
       }
-      const value = raw
-        .replace(/[!=]==\s*(['"`])[^'"`]*\1/g, '')
-        .replace(/\$\{[^}]*\}/g, '')
+      const value = withoutComparisons(raw).replace(/\$\{[^}]*\}/g, '')
       for (const literal of value.matchAll(QUOTED_LITERAL)) {
         const text = literal[1] ?? literal[2] ?? literal[3] ?? ''
         if (!/[-[:]/.test(text)) continue
@@ -285,6 +289,17 @@ describe('class names in markup', () => {
       'relative',
       'text-nosuchtoken'
     ])
+  })
+
+  it('leaves a comparison value out of the class literals a call passes', () => {
+    const { candidates } = collect([
+      {
+        path: 'row.tsx',
+        text: "<div className={cn(width === 'max-w-wide' && 'max-w-narrow', 'gap-2')} />"
+      }
+    ])
+
+    expect([...candidates.keys()].sort()).toEqual(['gap-2', 'max-w-narrow'])
   })
 
   it('reads a negative utility and a slash-modified one as a class', () => {
