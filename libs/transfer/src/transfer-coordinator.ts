@@ -302,7 +302,8 @@ export class TransferCoordinator {
    * that live in the plan. */
   #writePlan = false
   #savedItems = new Map<number, string>()
-  #runIntent?: string
+  /** The reviewed intent of the job this coordinator is running, and its id. */
+  #runIntent?: { id: string; intent: string }
   /** Binding re-checks are periodic, not per file. */
   #lastVerifyAt = 0
   #itemsSinceVerify = 0
@@ -570,14 +571,15 @@ export class TransferCoordinator {
       throw new Error(
         'The saved import could not be found. Check your Sia app before trying again.'
       )
-    const intent = reviewedIntent(plan)
+    // Only the plan being executed is held to the intent it started with: another job
+    // may be prepared and saved while this one runs.
+    const running = this.#runIntent
     if (
       this.#active &&
-      this.#runIntent !== undefined &&
-      intent !== this.#runIntent
+      running?.id === plan.id &&
+      reviewedIntent(plan) !== running.intent
     )
       throw new Error('Saved transfer changed since review before persistence')
-    this.#runIntent = intent
     await this.#persist(plan, state)
     held.assertHeld()
     if (held.lost.aborted) throw new Error('Transfer lease lost')
@@ -585,6 +587,9 @@ export class TransferCoordinator {
   /** Adopts a loaded checkpoint and its durable item records, so a resume saves
    * only what changed. */
   async #attach(cp: TransferCheckpoint) {
+    // The plan being adopted is a new snapshot of the review: a published entry may
+    // hold an older selection, and its state alone does not say so.
+    this.#frozenItems.clear()
     this.#jobId = cp.plan.id
     this.#writePlan = false
     this.#savedItems.clear()
@@ -1184,8 +1189,8 @@ export class TransferCoordinator {
   }
   async #create(input: TransferPlan): Promise<TransferPlan> {
     // Before the review is prepared, so its first snapshot does not carry the last
-    // transfer's block.
-    this.#beginJob()
+    // transfer's block. A transfer still running owns the state this would clear.
+    if (!this.#active) this.#beginJob()
     const plan = parseTransferPlan(input)
     if (
       plan.items.some(
@@ -1676,7 +1681,7 @@ export class TransferCoordinator {
           throw new Error(
             'Saved transfer changed since review. Select Resume again.'
           )
-        this.#runIntent = key
+        this.#runIntent = { id: reviewed.id, intent: key }
         if (
           // The record holds one lifecycle value, and a completed status matches every
           // item being committed, so the status answers the question.

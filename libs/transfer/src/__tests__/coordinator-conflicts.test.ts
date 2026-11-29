@@ -228,10 +228,18 @@ it('saves multiple reviewed overwrites without touching skipped files or startin
     (await readStoredCheckpoint(f.storage, reviewed.id))?.plan.items[1]?.state
   ).toBe('skipped')
   expect(observeCurrent).toHaveBeenCalledTimes(2)
+  // A published snapshot carries the choices as they are now, not the ones frozen
+  // before the review changed.
+  const published = (index: number) => {
+    const selection = f.engine.getSnapshot()!.plan.items[index]!.selection
+    return selection.kind === 'file' ? selection.conflict : undefined
+  }
+  expect(published(0)?.action).toBe('overwrite-current')
   const cleared = await f.engine.setCollisionOverwrites(reviewed, f.target, [])
   expect(
     cleared.items.map((item) => item.selection.conflict?.action ?? item.state)
   ).toEqual(['pending', 'skipped', 'pending'])
+  expect(published(0)).toBeUndefined()
   expect(f.source.readFile).not.toHaveBeenCalled()
   expect(f.target.writeFile).not.toHaveBeenCalled()
   expect(uploadThenRemoveCurrent).not.toHaveBeenCalled()

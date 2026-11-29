@@ -141,6 +141,34 @@ it('drops the timings of a previous run instead of carrying them into the next',
   expect(first).not.toContain(keys[0])
 })
 
+it('prepares another review without taking the running transfer’s timings away', async () => {
+  const f = await fixture(2, 2)
+  const gates: (() => void)[] = []
+  Object.assign(f.target, {
+    writeFile: vi.fn(
+      async (path: string, data?: ReadableStream<Uint8Array>) => {
+        await new Response(data).arrayBuffer()
+        // Both files are inside the destination while the second review is prepared.
+        await new Promise<void>((resolve) => gates.push(resolve))
+        return { success: true as const, path, objectId: `object:${path}` }
+      }
+    )
+  })
+  const running = f.engine.executeBytes(f.plan, f.source, f.target)
+  await delay(20)
+  await f.engine.prepareBytes(f.source, f.target, f.files)
+  // One write at a time: each lane reports when it is inside the destination.
+  // oxlint-disable-next-line no-await-in-loop
+  while (gates.length < 2) await delay(5)
+  for (const release of gates) release()
+  await running
+  // A review being prepared is not a transfer starting: the files in flight keep the
+  // start time their timing is measured from.
+  expect(
+    Object.keys(f.engine.getSnapshot()!.progress.timings ?? {})
+  ).toHaveLength(2)
+})
+
 it('runs exactly the lane count it was given, without a hidden ceiling', async () => {
   // The caller derives lanes from the device and the destination's cost per
   // upload. A clamp here would silently shrink a considered number.
