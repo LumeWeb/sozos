@@ -124,7 +124,12 @@ export async function copyReference<Object extends ReferenceObject>(
     }
   } finally {
     // The pin clones the object on its own side, so the handle this side opened is
-    // released once, after the last read of it.
-    resolved?.free?.()
+    // released once, after the last read of it. A release that fails cannot change what
+    // the copy decided: a pin that may have committed stays unknown.
+    try {
+      resolved?.free?.()
+    } catch {
+      /* The answer is already decided. */
+    }
   }
 }

@@ -270,6 +270,30 @@ it('source access loss during fresh resolution is known not committed and never 
   expect(f.target.pinObject).not.toHaveBeenCalled()
   expect(f.target.uploadPacked).not.toHaveBeenCalled()
 })
+it('answers with the copy it decided even when the native release throws', async () => {
+  const f = await fixture()
+  f.source.object.mockImplementation(async () => ({
+    id: () => 'native',
+    size: () => 0,
+    metadata: () => new Uint8Array([0, 255, 19]),
+    updateMetadata: (_bytes: Uint8Array) => {},
+    free: vi.fn(() => {
+      throw new Error('native release failed')
+    })
+  }))
+  // The inspection reads values out of the handle; releasing it is not part of the answer.
+  const descriptor = await f.api.inspectReference(f.s, f.d, 'native')
+  f.target.pinObject.mockImplementation(async () => {
+    throw new Error('lost reply')
+  })
+  const result = await f.api.copyReference(f.s, f.d, f.bindings, descriptor, {
+    metadata: { kind: 'preserve' },
+    conflict: 'allow-native-upsert'
+  })
+  // The pin may have committed, and a failed cleanup cannot make that answer safer.
+  expect(result).toMatchObject({ success: false, effect: 'unknown' })
+})
+
 it('a source resolution returning another native identity cannot replace the reviewed selector', async () => {
   const f = await fixture()
   f.source.object.mockImplementation(async () => ({

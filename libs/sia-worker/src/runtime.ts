@@ -309,7 +309,12 @@ export function createWorkerApi<
                 )
               return descriptor
             } finally {
-              object.free?.()
+              // A failed release cannot replace the answer this call already has.
+              try {
+                object.free?.()
+              } catch {
+                /* The descriptor stands. */
+              }
             }
           })
         )
