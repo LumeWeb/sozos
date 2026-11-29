@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, type Connect, type Plugin } from 'vite'
 import { themeInitPlugin } from './vite-theme-init'
 
 /**
@@ -9,36 +9,28 @@ import { themeInitPlugin } from './vite-theme-init'
  * to the window that opened it, so the app allows popups of the same origin.
  * MSAL's redirect bridge is the exception: it *is* the opener's response relay,
  * and a COOP header there would sever exactly the connection it exists to make.
+ *
+ * The two halves travel together: the header on every response, and none on
+ * `/redirect.html`. They are served here by both the dev and the preview server,
+ * so the built output is checked against the same policy; whatever serves `dist`
+ * in production has to send the same pair, because a header this server adds is
+ * not in the files it wrote.
  */
-function popupCoop(): {
-  name: string
-  configureServer(server: {
-    middlewares: {
-      use(
-        handler: (
-          req: { url?: string },
-          res: { setHeader(name: string, value: string): void },
-          next: () => void
-        ) => void
-      ): void
-    }
-  }): void
-} {
+function servePopupCoop(middlewares: Connect.Server) {
+  middlewares.use((req, res, next) => {
+    if (
+      new URL(req.url ?? '/', 'http://localhost').pathname !== '/redirect.html'
+    )
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
+    next()
+  })
+}
+
+function popupCoop(): Plugin {
   return {
     name: 'sozos-popup-coop',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (
-          new URL(req.url ?? '/', 'http://localhost').pathname !==
-          '/redirect.html'
-        )
-          res.setHeader(
-            'Cross-Origin-Opener-Policy',
-            'same-origin-allow-popups'
-          )
-        next()
-      })
-    }
+    configureServer: (server) => servePopupCoop(server.middlewares),
+    configurePreviewServer: (server) => servePopupCoop(server.middlewares)
   }
 }
 
