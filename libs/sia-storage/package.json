@@ -1,0 +1,27 @@
+{
+  "name": "@sozos/sia-storage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@noble/hashes": "catalog:",
+    "@sozos/contracts": "workspace:*",
+    "buffer": "catalog:"
+  },
+  "devDependencies": {
+    "@lumeweb/sia-testing": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "zod": "catalog:",
+    "vitest": "catalog:"
+  }
+}

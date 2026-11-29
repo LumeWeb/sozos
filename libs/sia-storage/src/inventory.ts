@@ -1,0 +1,212 @@
+export type SiaInventoryCursor = { id: string; after: Date }
+export type SiaEventSummary = {
+  id: string
+  deleted: boolean
+  updatedAt: Date
+  // `| undefined` on both: a deleted event carries no object, and a native event
+  // may have no free() to call. The SDK's own summary types say the same.
+  object?: { metadata: Uint8Array; free?(): void } | undefined
+  free?(): void | undefined
+}
+export type SiaExistingVersion = {
+  objectId: string
+  metadataId: string
+  path: string
+  hash?: `sha256:${string}`
+  size: number
+  updatedAt: number
+}
+
+const text = new TextDecoder('utf-8', { fatal: true })
+
+// The Sia Storage app normalizes directory segments before placing a remote
+// object's metadata in its library. Keep this normalization in its adapter.
+function appDirectory(path: string): string {
+  return path
+    .normalize('NFC')
+    .split('/')
+    .map((segment) => {
+      let clean = ''
+      for (const ch of segment) {
+        const code = ch.codePointAt(0)!
+        if (ch === '\\' || code < 0x20 || code === 0x7f) continue
+        clean += ch
+      }
+      const trimmed = clean.trim()
+      return /^\.+$/.test(trimmed) ? '' : trimmed.slice(0, 255)
+    })
+    .filter(Boolean)
+    .join('/')
+}
+
+export function siaDisplayedPath(path: string): string {
+  const slash = path.lastIndexOf('/')
+  if (!path.startsWith('/') || slash === path.length - 1)
+    throw new Error('Invalid destination path for Sia Storage')
+  const directory = appDirectory(path.slice(0, slash))
+  return `/${directory ? `${directory}/` : ''}${path.slice(slash + 1)}`
+}
+
+function readVersion(
+  objectId: string,
+  bytes: Uint8Array
+): SiaExistingVersion | null {
+  const raw: unknown = JSON.parse(text.decode(bytes))
+  if (!raw || typeof raw !== 'object')
+    throw new Error('Unreadable Sia Storage inventory metadata')
+  const value = raw as Record<string, unknown>
+  if (value.kind === 'thumb') return null
+  if (
+    value.version !== 1 ||
+    value.kind !== 'file' ||
+    typeof value.id !== 'string' ||
+    !value.id ||
+    typeof value.name !== 'string' ||
+    !value.name ||
+    value.name.includes('/') ||
+    (value.directory !== undefined && typeof value.directory !== 'string') ||
+    typeof value.size !== 'number' ||
+    !Number.isSafeInteger(value.size) ||
+    value.size < 0 ||
+    typeof value.updatedAt !== 'number' ||
+    !Number.isFinite(value.updatedAt) ||
+    typeof value.hash !== 'string' ||
+    (value.trashedAt !== null &&
+      value.trashedAt !== undefined &&
+      (typeof value.trashedAt !== 'number' ||
+        !Number.isFinite(value.trashedAt)))
+  )
+    throw new Error('Unreadable Sia Storage inventory metadata')
+  if (value.trashedAt != null) return null
+  const directory = appDirectory(value.directory ?? '')
+  // Released CLI/desktop files can carry a bare digest; other hashes are
+  // unavailable, so they say nothing about content.
+  const digest = value.hash.toLowerCase().replace(/^sha256:/, '')
+  const hash = /^[a-f0-9]{64}$/.test(digest)
+    ? (`sha256:${digest}` as const)
+    : undefined
+  return {
+    objectId,
+    metadataId: value.id,
+    path: `/${directory ? `${directory}/` : ''}${value.name}`,
+    ...(hash ? { hash } : {}),
+    size: value.size,
+    updatedAt: value.updatedAt
+  }
+}
+
+/** Account-scoped event cursor and observed inventory. It does not promise the
+ * remote is empty, and it cannot authorize retrying an uncertain write. Only a
+ * complete successful refresh replaces the prior observation.
+ */
+export function createSiaInventoryScanner(
+  read: (
+    cursor: SiaInventoryCursor | null,
+    limit: number
+  ) => Promise<SiaEventSummary[]>,
+  pageSize = 200,
+  maxPages = 200
+) {
+  if (
+    !Number.isSafeInteger(pageSize) ||
+    pageSize <= 0 ||
+    !Number.isSafeInteger(maxPages) ||
+    maxPages <= 0
+  )
+    throw new Error('Invalid Sia Storage inventory scan limit')
+  let byObject = new Map<string, SiaExistingVersion>()
+  let cursor: SiaInventoryCursor | null = null
+  let busy = false
+  return {
+    async refresh(
+      verify?: () => Promise<void>
+    ): Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> {
+      if (busy)
+        throw new Error('Sia Storage inventory refresh already in progress')
+      busy = true
+      try {
+        const staged = new Map(byObject)
+        let nextCursor = cursor
+        let complete = false
+        for (let page = 0; page < maxPages; page++) {
+          // One page at a time: the next read carries the cursor this one returned.
+          // oxlint-disable-next-line no-await-in-loop
+          const events = await read(nextCursor, pageSize)
+          let lastCursor: SiaInventoryCursor | null = null
+          try {
+            if (events.length > pageSize)
+              throw new Error('Invalid Sia Storage inventory page')
+            for (const event of events) {
+              let object: SiaEventSummary['object']
+              try {
+                object = event.object
+                const id = event.id
+                const updatedAt = event.updatedAt
+                if (!id || !Number.isFinite(updatedAt.getTime()))
+                  throw new Error('Invalid Sia Storage inventory event')
+                if (event.deleted) staged.delete(id)
+                else if (!object)
+                  throw new Error('Incomplete Sia Storage inventory event')
+                else {
+                  const version = readVersion(id, object.metadata)
+                  if (version) staged.set(id, version)
+                  else staged.delete(id)
+                }
+                lastCursor = { id, after: updatedAt }
+              } finally {
+                object?.free?.()
+              }
+            }
+          } finally {
+            // Later events on a failed page also hold native handles.
+            for (const event of events) event.free?.()
+          }
+          if (events.length < pageSize) {
+            if (lastCursor) nextCursor = lastCursor
+            complete = true
+            break
+          }
+          if (
+            !lastCursor ||
+            (nextCursor &&
+              lastCursor.id === nextCursor.id &&
+              lastCursor.after.getTime() === nextCursor.after.getTime())
+          )
+            throw new Error('Sia Storage inventory cursor did not advance')
+          nextCursor = lastCursor
+        }
+        if (!complete)
+          throw new Error(
+            'Sia Storage inventory incomplete: scan limit reached'
+          )
+        await verify?.()
+        byObject = staged
+        cursor = nextCursor
+        const files = new Map<string, Map<string, SiaExistingVersion>>()
+        for (const version of byObject.values()) {
+          const versions =
+            files.get(version.path) ?? new Map<string, SiaExistingVersion>()
+          versions.set(version.metadataId, version)
+          files.set(version.path, versions)
+        }
+        return new Map(
+          [...files].map(([path, versions]) => [path, [...versions.values()]])
+        )
+      } finally {
+        busy = false
+      }
+    }
+  }
+}
+
+/** A fresh one-shot scan for non-session callers and tests. */
+export async function scanSiaInventory(
+  read: (
+    cursor: SiaInventoryCursor | null,
+    limit: number
+  ) => Promise<SiaEventSummary[]>,
+  pageSize = 200,
+  maxPages = 200
+): Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> {
+  return createSiaInventoryScanner(read, pageSize, maxPages).refresh()
+}

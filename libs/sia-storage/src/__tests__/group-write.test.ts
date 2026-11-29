@@ -1,0 +1,385 @@
+/** One packed upload for several objects: one commit, per-object outcomes. */
+import { expect, it, vi } from 'vitest'
+import {
+  admissionRejected,
+  type ByteSize,
+  type PackedWriteResult,
+  type PackedMetadataDraft
+} from '@sozos/contracts'
+import { createPackedWriter } from '../writer'
+import { decodeFileMetadata } from './__fixtures__/sia-storage/fileMetadata'
+
+function bytes(size: number, fill = 7): Uint8Array {
+  return new Uint8Array(size).fill(fill)
+}
+
+function source(data: Uint8Array, options: { failAfter?: number } = {}) {
+  let offset = 0
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (options.failAfter !== undefined && offset >= options.failAfter) {
+        controller.error(new Error('source stream failed'))
+        return
+      }
+      if (offset >= data.byteLength) {
+        controller.close()
+        return
+      }
+      const end = Math.min(data.byteLength, offset + 1024)
+      controller.enqueue(new Uint8Array(data.subarray(offset, end)))
+      offset = end
+    }
+  })
+}
+
+function metadata(name: string, size: number): PackedMetadataDraft {
+  return {
+    id: `id-${name}`,
+    name,
+    type: 'image/jpeg',
+    size: size as ByteSize,
+    directory: '/Plants',
+    createdAt: 1,
+    updatedAt: 2
+  }
+}
+
+interface Object {
+  id(): string
+  updateMetadata(bytes: Uint8Array): void
+  free?(): void
+}
+
+/** A packer that accepts objects and hands back one per successfully added source. */
+function packer(
+  options: {
+    add?: (
+      index: number,
+      data: ReadableStream<Uint8Array>
+    ) => Promise<number | bigint>
+    finalize?: (added: number) => Promise<Object[]>
+  } = {}
+) {
+  const added: number[] = []
+  const uploadsStarted: number[] = []
+  const objects: Object[] = []
+  const uploadPacked = vi.fn(() => {
+    uploadsStarted.push(1)
+    return {
+      async add(data: ReadableStream<Uint8Array>) {
+        const index = added.length
+        const total = options.add
+          ? await options.add(index, data)
+          : await consume(data)
+        added.push(Number(total))
+        const object = {
+          id: () => `object-${index}`,
+          updateMetadata(encoded: Uint8Array) {
+            object.metadata = encoded
+          },
+          metadata: undefined as Uint8Array | undefined
+        }
+        objects.push(object)
+        return total
+      },
+      async finalize() {
+        if (options.finalize) return options.finalize(added.length)
+        return objects.slice(0, added.length)
+      }
+    }
+  })
+  return { uploadPacked, added, objects, uploadsStarted }
+}
+
+async function consume(data: ReadableStream<Uint8Array>): Promise<number> {
+  const reader = data.getReader()
+  let total = 0
+  for (;;) {
+    // oxlint-disable-next-line no-await-in-loop
+    const chunk = await reader.read()
+    if (chunk.done) return total
+    total += chunk.value.byteLength
+  }
+}
+
+const options = { dataShards: 10, parityShards: 20, maxBufferedSlabs: 1 }
+
+it('commits several objects in one packed upload and reports each one', async () => {
+  const sdk = packer()
+  const publish = vi.fn(async () => {})
+  const pin = vi.fn(async () => {})
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: publish,
+    pinObject: pin
+  })
+  const first = bytes(2_000, 1)
+  const second = bytes(500, 2)
+  const results = await writer.writeGroup!(
+    [
+      { data: source(first), metadata: metadata('a.jpg', first.byteLength) },
+      { data: source(second), metadata: metadata('b.jpg', second.byteLength) }
+    ],
+    options
+  )
+  expect(sdk.uploadsStarted).toHaveLength(1)
+  expect(sdk.uploadPacked).toHaveBeenCalledWith(options)
+  expect(results.map((result) => result.success)).toEqual([true, true])
+  expect(
+    results.map((result) => (result as { objectId: string }).objectId)
+  ).toEqual(['object-0', 'object-1'])
+  expect(publish).toHaveBeenCalledTimes(2)
+  expect(pin).toHaveBeenCalledTimes(2)
+  // Each object carries its own content hash.
+  const hashes = sdk.objects.map((object) => {
+    const encoded = (object as unknown as { metadata: Uint8Array }).metadata
+    return decodeFileMetadata(new Uint8Array(encoded).buffer as ArrayBuffer)
+      .hash
+  })
+  expect(new Set(hashes).size).toBe(2)
+})
+
+it('blames only the object whose source failed, and finishes the rest of the group', async () => {
+  // The middle source dies part-way, as a provider reset would. The SDK registers
+  // no object for an add that ends in a read error, and still packs the others.
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const results = await writer.writeGroup!(
+    [1, 2, 3].map((n) => {
+      const data = bytes(2_000, n)
+      return {
+        data: source(data, n === 2 ? { failAfter: 1024 } : {}),
+        metadata: metadata(`${n}.jpg`, data.byteLength)
+      }
+    }),
+    options
+  )
+  expect(results[1]).toMatchObject({
+    success: false,
+    effect: 'not-committed',
+    retryable: true,
+    acknowledgedObjectIds: [],
+    error: 'source stream failed'
+  })
+  expect(results[0]).toMatchObject({ success: true })
+  expect(results[2]).toMatchObject({ success: true })
+})
+
+it('reports where a group’s time went, per file and per commit', async () => {
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const results = await writer.writeGroup!(
+    [1, 2].map((n) => {
+      const data = bytes(400, n)
+      return {
+        data: source(data),
+        metadata: metadata(`${n}.jpg`, data.byteLength)
+      }
+    }),
+    options
+  )
+  for (const result of results) {
+    const timings = (
+      result as {
+        timings?: { addMs?: number; sealMs?: number; pinMs?: number }
+      }
+    ).timings
+    expect(timings?.addMs).toBeTypeOf('number')
+    // Sealing and pinning are the commit's, so every file in it carries them.
+    expect(timings?.sealMs).toBeTypeOf('number')
+    expect(timings?.pinMs).toBeTypeOf('number')
+  }
+})
+
+it('fails the whole group when finalize fails, because no file’s fate is known', async () => {
+  const sdk = packer({
+    finalize: async () => {
+      throw new Error('no more hosts available')
+    }
+  })
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  // One commit, one verdict. Returning N independent "unknown" results would
+  // tell the caller these were N writes, and hide the block it has to report.
+  await expect(
+    writer.writeGroup!(
+      [1, 2].map((n) => {
+        const data = bytes(1_000, n)
+        return {
+          data: source(data),
+          metadata: metadata(`${n}.jpg`, data.byteLength)
+        }
+      }),
+      options
+    )
+  ).rejects.toThrow('no more hosts available')
+})
+
+it('refuses to guess when finalize returns the wrong number of objects', async () => {
+  const sdk = packer({ finalize: async () => [] })
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  await expect(
+    writer.writeGroup!(
+      [1, 2].map((n) => {
+        const data = bytes(400, n)
+        return {
+          data: source(data),
+          metadata: metadata(`${n}.jpg`, data.byteLength)
+        }
+      }),
+      options
+    )
+  ).rejects.toThrow(/Expected 2 packed objects/)
+})
+
+it('calls a refused group not committed, because nothing reached a host', async () => {
+  const writer = createPackedWriter({
+    uploadPacked: () => {
+      throw admissionRejected('A Sia operation is already in progress')
+    },
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const results = await writer.writeGroup!(
+    [1, 2].map((n) => {
+      const data = bytes(10, n)
+      return {
+        data: source(data),
+        metadata: metadata(`${n}.jpg`, data.byteLength)
+      }
+    }),
+    options
+  )
+  for (const result of results)
+    expect(result).toMatchObject({
+      success: false,
+      effect: 'not-committed',
+      retryable: true,
+      acknowledgedObjectIds: []
+    })
+})
+
+it('records a sealed object when only its pin failed, so it cannot be mistaken for a non-write', async () => {
+  const sdk = packer()
+  let pinned = 0
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {
+      pinned++
+      if (pinned === 1) throw new Error('pin rejected')
+    }
+  })
+  const results = await writer.writeGroup!(
+    [1, 2].map((n) => {
+      const data = bytes(300, n)
+      return {
+        data: source(data),
+        metadata: metadata(`${n}.jpg`, data.byteLength)
+      }
+    }),
+    options
+  )
+  expect(results[0]).toMatchObject({
+    success: false,
+    retryable: false,
+    acknowledgedObjectIds: ['object-0'],
+    error: 'pin rejected'
+  })
+  expect(results[1]).toMatchObject({ success: true, objectId: 'object-1' })
+})
+
+it('refuses a short read instead of committing a truncated object', async () => {
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const results = await writer.writeGroup!(
+    [
+      // Reviewed 2 KB, source ends at 1 KB.
+      { data: source(bytes(1_000)), metadata: metadata('short.jpg', 2_000) }
+    ],
+    options
+  )
+  expect(results[0]).toMatchObject({
+    success: false,
+    effect: 'not-committed',
+    retryable: true,
+    error: expect.stringContaining('reviewed size')
+  })
+})
+
+it('cancels sources it never reached when the group fails', async () => {
+  const cancelled = vi.fn()
+  const sdk = packer({
+    add: async (index, data) => {
+      if (index === 0) throw new Error('first add failed')
+      return consume(data)
+    }
+  })
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const unreached = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(bytes(10))
+    },
+    cancel: cancelled
+  })
+  const results = await writer.writeGroup!(
+    [
+      { data: source(bytes(10)), metadata: metadata('a.jpg', 10) },
+      { data: unreached, metadata: metadata('b.jpg', 10) }
+    ],
+    options
+  )
+  expect(results.every((result) => result.success === false)).toBe(true)
+  expect(cancelled).toHaveBeenCalled()
+})
+
+it('reports an unusable draft as that object’s failure and still uploads the others', async () => {
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const good = bytes(600)
+  const results = await writer.writeGroup!(
+    [
+      { data: source(bytes(0)), metadata: metadata('empty.jpg', 0) },
+      { data: source(good), metadata: metadata('good.jpg', good.byteLength) }
+    ],
+    options
+  )
+  expect(results[0]).toMatchObject({
+    success: false,
+    effect: 'not-committed',
+    retryable: false,
+    error: 'Unsupported Sia Storage file size'
+  })
+  expect(results[1]).toMatchObject({ success: true })
+  expect(sdk.added).toEqual([600])
+})
+
+/** The result union has no object ID on failure, so this cast is checkable. */
+export type Failure = Extract<PackedWriteResult, { success: false }>

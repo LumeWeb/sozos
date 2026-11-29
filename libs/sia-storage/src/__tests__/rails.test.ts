@@ -1,0 +1,54 @@
+import { expect, it } from 'vitest'
+import { delay } from '@sozos/contracts'
+import { createWriteRails } from '../rails'
+
+it('runs as many commits at once as the device allows, and queues the rest', async () => {
+  const rail = createWriteRails(() => 2)
+  let running = 0
+  let peak = 0
+  const order: string[] = []
+  const work = (name: string) =>
+    rail(async () => {
+      order.push(`start:${name}`)
+      running += 1
+      peak = Math.max(peak, running)
+      await delay()
+      running -= 1
+      order.push(`end:${name}`)
+    })
+  await Promise.all([work('a'), work('b'), work('c'), work('d')])
+  expect(peak).toBe(2)
+  // The third and fourth start only after a rail frees, in the order they asked.
+  expect(order.indexOf('start:c')).toBeGreaterThan(order.indexOf('end:a'))
+  expect(order.indexOf('start:d')).toBeGreaterThan(order.indexOf('end:b'))
+})
+
+it('gives a freed rail to the caller that has waited longest', async () => {
+  const rail = createWriteRails(() => 1)
+  const started: string[] = []
+  const hold = (name: string, wait: number) =>
+    rail(async () => {
+      started.push(name)
+      await delay(wait)
+    })
+  await Promise.all([hold('first', 10), hold('second', 0), hold('third', 0)])
+  expect(started).toEqual(['first', 'second', 'third'])
+})
+
+it('never runs fewer than one, even if the device reports nonsense', async () => {
+  const rail = createWriteRails(() => 0)
+  let running = 0
+  let peak = 0
+  await Promise.all(
+    ['a', 'b'].map((name) =>
+      rail(async () => {
+        running += 1
+        peak = Math.max(peak, running)
+        await delay()
+        running -= 1
+        void name
+      })
+    )
+  )
+  expect(peak).toBe(1)
+})
