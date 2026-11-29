@@ -55,7 +55,7 @@ function FolderSelect({
 
 const trigger = () => page.getByRole('combobox')
 
-describe('Select', async () => {
+describe('Select', () => {
   it('shows the current value in the trigger', async () => {
     await render(<FolderSelect value="pictures" />)
     expect(trigger().element().textContent).toContain('Pictures')
