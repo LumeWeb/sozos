@@ -84,7 +84,10 @@ export function FileList({
   selection,
   onExpand
 }: FileListProps) {
-  const { folderState, selectedPaths, busyFolderId } = selection
+  const { folderState, selectedPaths, busyFolderId, scanning } = selection
+  // A whole-drive walk rewrites the selection when it finishes, so a row pressed
+  // during it would be undone without saying so.
+  const busy = busyFolderId !== null || scanning
 
   function renderFolder(folderId: string, depth: number): React.ReactNode {
     const children = items.get(folderId)
@@ -96,7 +99,7 @@ export function FileList({
             folder={item}
             depth={depth}
             state={folderState(item)}
-            busy={busyFolderId !== null}
+            busy={busy}
             selection={selection}
             expanded={expandedIds.has(item.id)}
             loading={loadingIds.has(item.id)}
@@ -107,7 +110,7 @@ export function FileList({
             file={item}
             depth={depth}
             selected={selectedPaths.has(item.path)}
-            busy={busyFolderId !== null}
+            busy={busy}
             selection={selection}
           />
         )}

@@ -218,3 +218,21 @@ it('waits on every folder box while one folder is being read', async () => {
       .getAttribute('aria-disabled')
   ).toBe('true')
 })
+
+it('waits for a whole-drive walk before taking a row press', async () => {
+  // The walk ends by writing the selection it collected, so a press made during it
+  // would be undone without a word.
+  await render(
+    <FileList
+      items={new Map([['root', [file('a', '/a')]]])}
+      rootId="root"
+      expandedIds={new Set()}
+      loadingIds={new Set()}
+      selection={selection({ scanning: true })}
+      onExpand={() => {}}
+    />
+  )
+  await expect
+    .element(page.getByRole('checkbox', { name: 'Select a' }))
+    .toBeDisabled()
+})
