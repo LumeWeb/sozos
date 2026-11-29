@@ -97,17 +97,23 @@ export function approvalEndpoint(providerUrl: string): string {
  * records the deployment that account lives on: the choice on screen belongs to a
  * new import, and using it here would write to a different account than the one the
  * review counted.
+ *
+ * The recorded deployment is answered as it was written, path and all: it is the
+ * endpoint the review counted, and this runs while the screen draws, so a record
+ * this build cannot parse is reported where a connection is opened, not here.
  */
 export function connectionEndpoint({
+  resuming,
   savedDeployment,
   providerUrl
 }: {
+  resuming: boolean
   savedDeployment: string | undefined
   providerUrl: string
 }): string {
-  const answer = savedDeployment ?? providerUrl
+  if (resuming && savedDeployment) return savedDeployment
   // An empty answer is a screen with no endpoint yet, not an address to refuse.
-  return answer ? approvalEndpoint(answer) : ''
+  return providerUrl ? approvalEndpoint(providerUrl) : ''
 }
 
 /** What the screen calls an indexer the build does not list: the host it points at. */

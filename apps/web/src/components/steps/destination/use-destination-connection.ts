@@ -52,9 +52,8 @@ export function useDestinationConnection() {
   // A resumed import answers with the deployment its plan recorded, so the provider
   // rows describe a choice only a new import has.
   const providerUrl = connectionEndpoint({
-    savedDeployment: isResuming
-      ? migrationPlan?.destination.deployment
-      : undefined,
+    resuming: isResuming,
+    savedDeployment: migrationPlan?.destination.deployment,
     providerUrl: chosenUrl
   })
   // The attempt: which stage it is in and what that stage carries. The two

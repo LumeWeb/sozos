@@ -142,7 +142,8 @@ export function useMigrationDestination(options: {
       // A saved import reconnects the account it was made against, whatever the
       // screen last had chosen.
       const endpoint = connectionEndpoint({
-        savedDeployment: isResuming ? plan?.destination.deployment : undefined,
+        resuming: isResuming,
+        savedDeployment: plan?.destination.deployment,
         providerUrl
       })
       if (isResuming && mode !== AccountMode.Existing)
