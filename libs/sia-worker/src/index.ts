@@ -312,10 +312,25 @@ export class BrowserSiaTransport implements SiaTransport {
       },
       writeGroup: async (writes, options) => {
         this.assertOpen()
-        const owned = writes.map((write) => ({
-          metadata: write.metadata,
-          source: ownSource(write.data, this.closed.signal)
-        }))
+        const owned: {
+          metadata: (typeof writes)[number]['metadata']
+          source: ReturnType<typeof ownSource>
+        }[] = []
+        try {
+          for (const write of writes)
+            owned.push({
+              metadata: write.metadata,
+              source: ownSource(write.data, this.closed.signal)
+            })
+        } catch (error) {
+          // A stream that cannot be taken leaves the ones before it holding their
+          // producers, so each is settled before the refusal reaches the caller.
+          for (const entry of owned) {
+            // oxlint-disable-next-line no-await-in-loop
+            await entry.source.settle(error).catch(() => {})
+          }
+          throw error
+        }
         const writing = (async () => {
           let reason: unknown = new Error(
             'Sia grouped RPC settled before every source reached EOF'

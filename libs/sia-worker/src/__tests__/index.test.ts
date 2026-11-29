@@ -312,6 +312,32 @@ describe('BrowserSiaTransport', () => {
     ])
     expect(boundary.api.writePacked).not.toHaveBeenCalled()
   })
+  it('releases the sources it had taken when another stream cannot be taken', async () => {
+    await transport.connect(app)
+    await transport.waitForApproval()
+    const session = await transport.register('phrase')
+    const taken = vi.fn(async () => {})
+    const first = new ReadableStream<Uint8Array>({
+      pull() {},
+      cancel: taken
+    })
+    const locked = new Blob(['a']).stream()
+    const reader = locked.getReader()
+    await expect(
+      session.writeGroup!(
+        [
+          { metadata: draft, data: first },
+          { metadata: draft, data: locked }
+        ],
+        shards
+      )
+    ).rejects.toThrow(/locked/i)
+    // The producer of a source that was already taken can still be told to stop.
+    expect(taken).toHaveBeenCalledOnce()
+    expect(boundary.api.writeGroupPacked).not.toHaveBeenCalled()
+    reader.releaseLock()
+  })
+
   it('leaves a call off the session when the worker does not have it', async () => {
     boundary.api.capabilities.mockResolvedValue({
       inspectExisting: true,
