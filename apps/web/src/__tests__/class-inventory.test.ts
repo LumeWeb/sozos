@@ -74,6 +74,11 @@ const MARKERS = new Set(['group', 'peer'])
 const looksLikeUtility = (token: string) =>
   PLAIN.has(token) || /[-[:]/.test(token)
 
+/** Every quoted string in an expression: a template literal counts as one. */
+const QUOTED_LITERAL = /'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g
+
+type Source = { path: string; text: string }
+
 /** The value of every `className=`, with nested JSX walked past, not swallowed. */
 function classNameValues(source: string): { value: string; quoted: boolean }[] {
   const values: { value: string; quoted: boolean }[] = []
@@ -104,7 +109,7 @@ function classNameValues(source: string): { value: string; quoted: boolean }[] {
   return values
 }
 
-function collect(files: string[]) {
+function collect(sources: Source[]) {
   const candidates = new Map<string, string>()
   const unresolved: string[] = []
 
@@ -135,9 +140,7 @@ function collect(files: string[]) {
       named.add(name!)
       add(list.replace(/\$\{[^}]*\}/g, ''), file)
       for (const inner of list.matchAll(/\$\{([^}]*)\}/g)) {
-        for (const literal of inner[1]!.matchAll(
-          /'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g
-        )) {
+        for (const literal of inner[1]!.matchAll(QUOTED_LITERAL)) {
           const text = literal[1] ?? literal[2] ?? literal[3] ?? ''
           if (/-|\[|:/.test(text) && !/\s.*[A-Z]/.test(text)) add(text, file)
         }
@@ -149,15 +152,12 @@ function collect(files: string[]) {
   // Pass one: every class list kept in a constant, wherever it is declared, so
   // `className={smallRowButton}` resolves even when the string lives elsewhere.
   const named = new Set<string>()
-  for (const file of files) {
-    const source = readFileSync(file, 'utf8')
+  for (const { path: file, text: source } of sources) {
     for (const name of listsIn(source, file)) named.add(name)
   }
 
   // Pass two: what the markup asks for.
-  for (const file of files) {
-    const source = readFileSync(file, 'utf8')
-
+  for (const { path: file, text: source } of sources) {
     for (const { value: raw, quoted } of classNameValues(source)) {
       if (quoted) {
         add(raw, file)
@@ -168,15 +168,21 @@ function collect(files: string[]) {
         if (!named.has(raw.trim())) unresolved.push(`${raw.trim()}  (${file})`)
         continue
       }
-      if (/^[\w$.]+\(/.test(raw.trim())) continue // cn(…), buttonVariants(…), cva(…)
+      // A call passes class literals among its arguments: cn('relative gap-2',
+      // className). A bare argument names a class list from the pass above, so
+      // only the quoted text is read here.
+      if (/^[\w$.]+\(/.test(raw.trim())) {
+        for (const literal of raw.matchAll(QUOTED_LITERAL)) {
+          add(literal[1] ?? literal[2] ?? literal[3] ?? '', file)
+        }
+        continue
+      }
       if (!/['"`]/.test(raw)) {
         if (/[-[:]/.test(raw)) add(raw, file)
         continue
       }
       for (const inner of raw.matchAll(/\$\{([^}]*)\}/g)) {
-        for (const literal of inner[1]!.matchAll(
-          /'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g
-        )) {
+        for (const literal of inner[1]!.matchAll(QUOTED_LITERAL)) {
           const text = literal[1] ?? literal[2] ?? literal[3] ?? ''
           if (/-|\[|:/.test(text) && !/\s.*[A-Z]/.test(text)) add(text, file)
         }
@@ -184,9 +190,7 @@ function collect(files: string[]) {
       const value = raw
         .replace(/[!=]==\s*(['"`])[^'"`]*\1/g, '')
         .replace(/\$\{[^}]*\}/g, '')
-      for (const literal of value.matchAll(
-        /'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g
-      )) {
+      for (const literal of value.matchAll(QUOTED_LITERAL)) {
         const text = literal[1] ?? literal[2] ?? literal[3] ?? ''
         if (!/[-[:]/.test(text)) continue
         add(text, file)
@@ -266,6 +270,21 @@ const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 describe('class names in markup', () => {
+  it('reads the class literals a call passes alongside its arguments', () => {
+    const { candidates } = collect([
+      {
+        path: 'row.tsx',
+        text: "<div className={cn('relative gap-2', 'text-nosuchtoken', className)} />"
+      }
+    ])
+
+    expect([...candidates.keys()].sort()).toEqual([
+      'gap-2',
+      'relative',
+      'text-nosuchtoken'
+    ])
+  })
+
   it('are classes Tailwind generates', async () => {
     // The project's own entry, so `@theme` tokens (bg-card, border-input, …)
     // resolve the way they do in the build.
@@ -285,7 +304,12 @@ describe('class names in markup', () => {
       }
     })
 
-    const { candidates, unresolved } = collect(sourceFiles(SRC))
+    const { candidates, unresolved } = collect(
+      sourceFiles(SRC).map((path) => ({
+        path,
+        text: readFileSync(path, 'utf8')
+      }))
+    )
     const css = compiler.build([...candidates.keys()])
 
     const unstyled = [...candidates.entries()]
