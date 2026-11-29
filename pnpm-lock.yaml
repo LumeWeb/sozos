@@ -87,6 +87,9 @@ catalogs:
     react-router-dom:
       specifier: ^7.16.0
       version: 7.18.7
+    robot3:
+      specifier: 1.4.0
+      version: 1.4.0
     shadcn:
       specifier: ^4.8.2
       version: 4.23.1
@@ -149,6 +152,39 @@ importers:
       '@base-ui/react':
         specifier: 'catalog:'
         version: 1.9.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@sozos/cloud':
+        specifier: workspace:*
+        version: link:../../libs/cloud
+      '@sozos/contracts':
+        specifier: workspace:*
+        version: link:../../libs/contracts
+      '@sozos/dropbox':
+        specifier: workspace:*
+        version: link:../../libs/dropbox
+      '@sozos/google-drive':
+        specifier: workspace:*
+        version: link:../../libs/google-drive
+      '@sozos/koofr':
+        specifier: workspace:*
+        version: link:../../libs/koofr
+      '@sozos/nextcloud':
+        specifier: workspace:*
+        version: link:../../libs/nextcloud
+      '@sozos/onedrive':
+        specifier: workspace:*
+        version: link:../../libs/onedrive
+      '@sozos/persist':
+        specifier: workspace:*
+        version: link:../../libs/persist
+      '@sozos/sia-storage':
+        specifier: workspace:*
+        version: link:../../libs/sia-storage
+      '@sozos/sia-worker':
+        specifier: workspace:*
+        version: link:../../libs/sia-worker
+      '@sozos/transfer':
+        specifier: workspace:*
+        version: link:../../libs/transfer
       clsx:
         specifier: 'catalog:'
         version: 2.1.1
@@ -164,12 +200,18 @@ importers:
       react-router-dom:
         specifier: 'catalog:'
         version: 7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      robot3:
+        specifier: 'catalog:'
+        version: 1.4.0
       shadcn:
         specifier: 'catalog:'
         version: 4.23.1
       tailwind-merge:
         specifier: 'catalog:'
         version: 3.7.1
+      unstorage:
+        specifier: 'catalog:'
+        version: 1.17.6
     devDependencies:
       '@tailwindcss/vite':
         specifier: 'catalog:'

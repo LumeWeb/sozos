@@ -1,0 +1,103 @@
+import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { planWriteGroups } from '@sozos/transfer'
+import type { FileTransferItem, TransferItem } from '@sozos/contracts'
+
+/**
+ * How the reviewed plan is cut into destination commits.
+ *
+ * One bin is one `uploadPacked` and one `finalize`, so a bin is the unit a rail
+ * carries, a failure is reported once, and a row on the status screen is a bin.
+ * Packing is a byte question: a bin fills slabs, and the number of files in it is
+ * whatever fits. Four slabs is the span that reaches the quota floor on mixed
+ * libraries, and the rounding is per bin.
+ */
+export const BIN_BYTES = SIA_OPTIMAL_DATA_BYTES * 4
+
+/**
+ * A cap on files per bin, as a safety valve.
+ *
+ * A failed bin is one uncertain row for every file in it, and every file in it
+ * costs a metadata write and a pin after the commit, so a bin of a hundred
+ * thousand 4 KB files would be a slow, blunt receipt. Bytes fill bins; this only
+ * stops a pathological folder from becoming one bin.
+ */
+export const BIN_ITEM_SAFETY = 10_000
+
+export const BIN_LIMITS = { maxBytes: BIN_BYTES, maxItems: BIN_ITEM_SAFETY }
+
+export interface Bin {
+  /** Derived from member ids, so the same plan always names the same bin. */
+  key: string
+  members: FileTransferItem[]
+  bytes: number
+}
+
+/**
+ * An item that may share a commit.
+ *
+ * Mirrors the coordinator's rule: a plain file copy, plus a reviewed replacement
+ * once the destination can split its upload from its delete. Versions and
+ * conditional replacements keep their own commit because their contract is more
+ * than an upload.
+ */
+export function shareable(item: TransferItem): item is FileTransferItem {
+  if (item.selection.kind !== 'file') return false
+  // A zero-byte or nonsensical size cannot be packed, and the grouping contract
+  // refuses it; such a file keeps its own commit.
+  const { size } = item.selection.file
+  if (size <= 0 || !Number.isSafeInteger(size)) return false
+  const action = item.selection.conflict?.action
+  return !action || action === 'overwrite-current'
+}
+
+/**
+ * The plan cut into bins, in plan order, with everything unshareable left alone.
+ *
+ * Derived on every render: the plan fixes path and size, so the same items
+ * always produce the same bins. A resumed run recomputes bins from what is left,
+ * which is also what the executor does.
+ */
+export function binLayout(
+  items: readonly TransferItem[]
+): ({ bin: Bin } | { single: TransferItem })[] {
+  const shareableItems = items.filter(shareable)
+  const byId = new Map(shareableItems.map((item) => [item.id, item] as const))
+  const bins = new Map<string, Bin>()
+  const planned = planWriteGroups(
+    shareableItems.flatMap((item) =>
+      item.selection.kind === 'file'
+        ? [
+            {
+              id: item.id,
+              path: item.selection.file.path,
+              size: item.selection.file.size
+            }
+          ]
+        : []
+    ),
+    BIN_LIMITS
+  )
+  const placement = new Map<string, string>()
+  for (const group of planned) {
+    const members = group.items.map((entry) => byId.get(entry.id)!)
+    const key = members.map((member) => member.id).join(',')
+    for (const member of members) placement.set(member.id, key)
+    bins.set(key, { key, members, bytes: group.bytes })
+  }
+  const rows: ({ bin: Bin } | { single: TransferItem })[] = []
+  const emitted = new Set<string>()
+  for (const item of items) {
+    const key = placement.get(item.id)
+    if (!key) {
+      rows.push({ single: item })
+      continue
+    }
+    if (emitted.has(key)) continue
+    emitted.add(key)
+    // A bin of one file still gets its box: the box is where its blocks are
+    // drawn, so a file large enough to fill a bin by itself gets the same
+    // treatment as the group beside it.
+    rows.push({ bin: bins.get(key)! })
+  }
+  return rows
+}

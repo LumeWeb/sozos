@@ -6,10 +6,11 @@ import { defineConfig } from 'vitest/config'
 // Two projects, because a component needs a browser and a function does not.
 //
 // A `.test.ts` file is arithmetic, parsing and policy: it runs in Node, where the
-// suite is fast and nothing has to be rendered. A `.test.tsx` file renders a
-// component, and it runs in Chromium through Playwright, because a real browser is
-// what the app is for: layout, focus, pointer and animation are the things under
-// test, and a simulated DOM answers none of them.
+// suite is fast and nothing has to be rendered. A `.test.tsx` file needs a browser
+// — it renders a component, or it reads storage a browser owns — and it runs in
+// Chromium through Playwright, because a real browser is what the app is for:
+// layout, focus, pointer and animation are the things under test, and a simulated
+// DOM answers none of them.
 export default defineConfig({
   plugins: [tailwindcss()],
   resolve: {

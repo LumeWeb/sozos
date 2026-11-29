@@ -1,0 +1,100 @@
+/** How a provider's approval is shown: inside this page, or in its own tab. */
+export enum ApprovalDisplay {
+  ExternalOnly = 'external-only',
+  EmbedWithFallback = 'embed-with-fallback'
+}
+
+/** What a provider needs from a person before it will store anything. */
+export enum ProviderRequirement {
+  FreeAccount = 'free-account',
+  PaidAccount = 'paid-account'
+}
+export interface StorageProviderChoice {
+  readonly name: string
+  readonly url: string
+  readonly requirement: ProviderRequirement
+  readonly signupUrl: string
+  readonly price?: string
+}
+
+// Sia Storage offers a free account. The owner's Pinner portal build manifest
+// includes portal-plugin-sia; Pinner's GetSiaIndexerURL derives sia.pinner.xyz,
+// and Sharething's account policy maps it to a paid account at account.pinner.xyz.
+// These describe the build and the account policy; a live connection and a price
+// are read elsewhere.
+//
+// The first entry is the provider a new connection starts on.
+const providers: readonly StorageProviderChoice[] = [
+  {
+    name: 'Pinner',
+    url: 'https://sia.pinner.xyz',
+    requirement: ProviderRequirement.PaidAccount,
+    signupUrl: 'https://account.pinner.xyz/'
+  },
+  {
+    name: 'Sia Storage',
+    url: 'https://sia.storage',
+    requirement: ProviderRequirement.FreeAccount,
+    signupUrl: 'https://sia.storage/app'
+  }
+]
+
+export function getStorageProviders(): StorageProviderChoice[] {
+  return providers.map((provider) => ({ ...provider }))
+}
+
+function origin(address: string): string | null {
+  try {
+    const url = new URL(address)
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    if (url.hostname.endsWith('.')) url.hostname = url.hostname.slice(0, -1)
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+/** Hosted Sia Storage approval disallows framing; unknown providers default to a tab. */
+export function approvalDisplay(providerUrl: string): ApprovalDisplay {
+  const selected = origin(providerUrl)
+  return selected === 'https://sia.pinner.xyz'
+    ? ApprovalDisplay.EmbedWithFallback
+    : ApprovalDisplay.ExternalOnly
+}
+
+const scheme = /^[a-z][a-z0-9+.-]*:\/\//i
+
+/**
+ * The indexer origin a typed address names. A bare host is assumed to be https,
+ * because every indexer this app writes to serves https and asking for the scheme
+ * is a way to mistype it.
+ */
+export function parseIndexerAddress(input: string): string {
+  const typed = input.trim()
+  if (!typed) throw new Error('Enter an indexer address')
+  const selected = origin(scheme.test(typed) ? typed : `https://${typed}`)
+  if (!selected) throw new Error('Indexer address must be an https origin')
+  return selected
+}
+
+/** What the screen calls an indexer the build does not list: the host it points at. */
+export function indexerName(address: string): string {
+  const selected = origin(address)
+  return selected ? selected.replace(/^https:\/\//, '') : ''
+}
+
+export function safeApprovalUrl(address: string): string {
+  try {
+    const url = new URL(address)
+    if (
+      url.protocol === 'https:' &&
+      url.hostname &&
+      !url.username &&
+      !url.password
+    )
+      return url.toString()
+  } catch {
+    /* invalid URL */
+  }
+  throw new Error('Invalid storage provider approval address')
+}

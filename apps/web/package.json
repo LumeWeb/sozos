@@ -13,13 +13,26 @@
   "dependencies": {
     "@azure/msal-browser": "catalog:",
     "@base-ui/react": "catalog:",
+    "@sozos/cloud": "workspace:*",
+    "@sozos/contracts": "workspace:*",
+    "@sozos/dropbox": "workspace:*",
+    "@sozos/google-drive": "workspace:*",
+    "@sozos/koofr": "workspace:*",
+    "@sozos/nextcloud": "workspace:*",
+    "@sozos/onedrive": "workspace:*",
+    "@sozos/persist": "workspace:*",
+    "@sozos/sia-storage": "workspace:*",
+    "@sozos/sia-worker": "workspace:*",
+    "@sozos/transfer": "workspace:*",
     "clsx": "catalog:",
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-router-dom": "catalog:",
+    "robot3": "catalog:",
     "shadcn": "catalog:",
-    "tailwind-merge": "catalog:"
+    "tailwind-merge": "catalog:",
+    "unstorage": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",
