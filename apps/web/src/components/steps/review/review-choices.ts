@@ -82,6 +82,35 @@ const isSkipChoice = (plan: ByteTransferPlan, path: string) =>
     (item) => item.selection.file.path === path && isCollisionSkip(item)
   )
 
+/** The three lists a review holds, as the coordinator takes them. */
+interface ChoiceLists {
+  skips: string[]
+  versions: string[]
+  replacements: string[]
+}
+
+/**
+ * The three lists after one file's answer.
+ *
+ * A file holds one answer, so every list loses the path first and the list the
+ * decision names gets it back. A switch between two answers therefore moves the
+ * path instead of copying it, and `None` leaves it in none of them.
+ */
+export function chosenLists(
+  decision: Decision,
+  path: string,
+  current: { skipped: string[]; versioned: string[]; replaced: string[] }
+): ChoiceLists {
+  const without = (list: string[]) => list.filter((entry) => entry !== path)
+  const withDecision = (list: string[], match: Decision) =>
+    decision === match ? [...without(list), path] : without(list)
+  return {
+    skips: withDecision(current.skipped, Decision.Skip),
+    versions: withDecision(current.versioned, Decision.Version),
+    replacements: withDecision(current.replaced, Decision.Replace)
+  }
+}
+
 export function useReviewChoices({
   plan,
   coordinator,
@@ -227,24 +256,19 @@ export function useReviewChoices({
 
   const choose = useCallback(
     async (path: string, decision: Decision) => {
-      const add = (list: string[]) =>
-        decision === Decision.None
-          ? list.filter((entry) => entry !== path)
-          : [...new Set([...list, path])]
-      const nextSkips = decision === Decision.Skip ? add(skipped) : skipped
-      const nextVersions =
-        decision === Decision.Version ? add(versioned) : versioned
-      const nextReplacements =
-        decision === Decision.Replace ? add(replaced) : replaced
+      const lists = chosenLists(decision, path, {
+        skipped,
+        versioned,
+        replaced
+      })
       const changed =
-        nextSkips.length -
-        skipped.length +
-        (nextVersions.length - versioned.length) +
-        (nextReplacements.length - replaced.length)
+        lists.skips.join() !== skipped.join() ||
+        lists.versions.join() !== versioned.join() ||
+        lists.replacements.join() !== replaced.join()
       await run(
-        () => decide(nextSkips, nextVersions, nextReplacements),
+        () => decide(lists.skips, lists.versions, lists.replacements),
         decision === Decision.None ? 'Choice cleared.' : 'Choice saved.',
-        activityFor(decision, Math.max(0, changed))
+        activityFor(decision, changed ? 1 : 0)
       )
     },
     [activityFor, decide, replaced, run, skipped, versioned]
