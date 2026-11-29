@@ -56,12 +56,19 @@ export { encodeFileMetadata } from './metadata'
  */
 function lazySource(open: () => Promise<ReadableStream<Uint8Array>>) {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  // Cancellation can arrive while the source is still opening, and a stream that
+  // nobody wanted must not be read.
+  let cancelled: { reason: unknown } | undefined
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         try {
           if (!reader) {
             const opened = await open()
+            if (cancelled) {
+              await opened.cancel(cancelled.reason).catch(() => {})
+              return
+            }
             reader = opened.getReader()
           }
           const chunk = await reader.read()
@@ -77,7 +84,10 @@ function lazySource(open: () => Promise<ReadableStream<Uint8Array>>) {
       async cancel(reason) {
         const pending = reader
         reader = undefined
-        if (!pending) return
+        if (!pending) {
+          cancelled = { reason }
+          return
+        }
         try {
           await pending.cancel(reason)
         } catch {
@@ -270,7 +280,10 @@ export class SiaStorageWriter implements FileWriter {
               'A different Sia file is now current. Check both copies in your Sia app before trying again.'
             )
           assertSession()
-          await this.rail(() => this.sdk!.deleteObject!(reviewedId))
+          // The reviewed object belongs to the connection that saw it: a reconnect
+          // while this waits for a rail must not send the deletion to a new session.
+          const session = this.sdk
+          await this.rail(() => session!.deleteObject!(reviewedId))
           return { ok: true }
         } catch (error) {
           return {

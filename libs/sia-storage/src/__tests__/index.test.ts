@@ -419,6 +419,63 @@ describe('SiaStorageWriter', () => {
       })
     })
   })
+  it('deletes a replaced file through the session that reviewed it', async () => {
+    const target = new SiaStorageWriter({ rails: () => 1 })
+    const gates: (() => void)[] = []
+    const gate = () =>
+      new Promise<void>((resolve) => {
+        gates.push(resolve)
+      })
+    const deleted: string[] = []
+    const sdk = (label: string) => ({
+      inspectExisting: vi.fn(async (paths: readonly string[]) =>
+        paths.map((path) => ({
+          path,
+          id: 'reviewed',
+          size: 1,
+          updatedAt: 1,
+          isCurrent: true
+        }))
+      ),
+      deleteObject: vi.fn(async (id: string) => {
+        deleted.push(`${label}:${id}`)
+      }),
+      writePacked: vi.fn(async () => {
+        await gate()
+        return { success: true as const, objectId: `${label}-object` }
+      })
+    })
+    await target.initialize(sdk('reviewed'))
+    const overwrite = target.overwrite!
+    const write = () =>
+      target.writeFile('/Photos/Vacation/photo.bin', source().stream, metadata)
+    // Two copies hold and then queue for the single rail, and the removal joins
+    // behind them: it inspects under the reviewed connection and then waits for a
+    // permit to delete.
+    const held = write()
+    await Promise.resolve()
+    const queued = write()
+    await Promise.resolve()
+    const removal = overwrite.removeReplaced!(
+      '/Photos/Vacation/photo.bin',
+      'reviewed',
+      'reviewed'
+    )
+    await Promise.resolve()
+    const behind = write()
+    await Promise.resolve()
+    gates[0]!()
+    await delay()
+    gates[1]!()
+    await delay()
+    // The connection is replaced while the deletion is still waiting for its rail.
+    await target.initialize(sdk('reconnected'))
+    gates[2]!()
+    await Promise.all([held, queued, behind])
+    expect(await removal).toEqual({ ok: true })
+    // The reviewed object belongs to the connection that reviewed it.
+    expect(deleted).toEqual(['reviewed:reviewed'])
+  })
   it('does not repeat a deletion when its response is uncertain', async () => {
     await withTarget(async ({ target, sdk }) => {
       const old = await target.writeFile(
@@ -680,6 +737,72 @@ describe('SiaStorageWriter', () => {
       expect(opened).toEqual(['a', 'b'])
       expect(results[1]!.result.success).toBe(true)
     })
+  })
+  it('cancels a source that was cancelled while it was still opening', async () => {
+    let release!: (stream: ReadableStream<Uint8Array>) => void
+    const opening = new Promise<ReadableStream<Uint8Array>>((resolve) => {
+      release = resolve
+    })
+    const cancelled: string[] = []
+    let reads = 0
+    const uploaded = new Uint8Array()
+    const target = new SiaStorageWriter()
+    await target.initialize({
+      inspectExisting: vi.fn(async () => []),
+      deleteObject: vi.fn(async () => {}),
+      writePacked: vi.fn(),
+      writeGroup: async (writes) => {
+        // One source, opened by the read and cancelled while that open is pending.
+        const reader = writes[0]!.data.getReader()
+        const pending = reader.read()
+        await Promise.resolve()
+        await reader.cancel('nobody wants this file').catch(() => {})
+        await pending.catch(() => {})
+        void uploaded
+        return [
+          {
+            success: false as const,
+            effect: 'not-committed' as const,
+            retryable: true,
+            acknowledgedObjectIds: [],
+            error: 'cancelled'
+          }
+        ]
+      }
+    })
+    const results = await target.writeGroup!([
+      {
+        id: 'a',
+        path: '/Photos/Vacation/a.bin',
+        size: 1,
+        metadata: {
+          ...metadata,
+          name: 'a.bin',
+          size: 1 as FileMetadata['size']
+        },
+        open: () => opening
+      }
+    ])
+    release(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            reads += 1
+            controller.enqueue(Uint8Array.of(1))
+          },
+          cancel(reason) {
+            cancelled.push(String(reason))
+          }
+        },
+        // Nothing is read ahead: a pull here can only come from a reader.
+        { highWaterMark: 0 }
+      )
+    )
+    await delay()
+    expect(results[0]!.result.success).toBe(false)
+    // The stream that arrived after the cancellation is released without a read.
+    expect(cancelled).toHaveLength(1)
+    expect(reads).toBe(0)
   })
   it('holds only as many slab buffers as the device budget allows', async () => {
     // A slab is 120 MiB of shard buffers per in-flight upload, so this is a
