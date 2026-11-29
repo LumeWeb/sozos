@@ -254,6 +254,30 @@ it('takes a custom indexer and assumes https when the scheme is left out', async
   )
 })
 
+it('keeps the chosen indexer when its own row is pressed again', async () => {
+  await render(
+    <MemoryRouter>
+      <DestinationCard />
+    </MemoryRouter>
+  )
+  const row = providerRow(/Custom indexer/i)
+  await userEvent.click(row)
+  await userEvent.type(
+    page.getByRole('textbox', { name: 'Indexer address' }),
+    'sia.example'
+  )
+  const existing = page.getByRole('button', {
+    name: /Use an existing account/i
+  })
+  expect(existing.element().hasAttribute('disabled')).toBe(false)
+  // Pressing the answer a second time is not a way to take it back: the address is
+  // still in the field, so it still names the indexer to approve against.
+  await userEvent.click(row)
+  expect(existing.element().hasAttribute('disabled')).toBe(false)
+  expect(row.element().getAttribute('aria-pressed')).toBe('true')
+  expect(row.element().textContent).toContain('sia.example')
+})
+
 it('starts waiting only after the external approval tab opens and advances when the provider responds', async () => {
   let approve!: () => void
   boundary.wait.mockImplementationOnce(

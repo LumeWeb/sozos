@@ -208,10 +208,12 @@ export function DestinationChoices({
             aria-pressed={custom}
             disabled={!choosing}
             onClick={() => {
+              // The row is already the answer when it is pressed again: clearing
+              // the endpoint here would leave the address in the field with
+              // nothing to approve against.
+              if (custom) return
               setProviderUrl('')
-              setChosen((open) =>
-                open.kind === ChosenRow.Custom ? open : NO_CUSTOM_ADDRESS
-              )
+              setChosen(NO_CUSTOM_ADDRESS)
             }}
           >
             <span className={avatar} aria-hidden="true">
