@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { inspectSelectedFile, type CloudProvider } from '@sozos/cloud'
 import type {
@@ -90,7 +90,12 @@ export function useMigrationSelection(options: {
   )
   const [isPreviewResuming, setIsPreviewResuming] = useState(false)
 
-  const selectionKey = JSON.stringify(selectedFiles)
+  // The key follows the selection, not the render: the provider re-renders on every
+  // report, and the selection is what a review is compared against.
+  const selectionKey = useMemo(
+    () => JSON.stringify(selectedFiles),
+    [selectedFiles]
+  )
   const preparation = useRef<{
     active: boolean
     generation: number
