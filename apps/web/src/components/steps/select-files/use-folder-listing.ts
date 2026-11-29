@@ -31,6 +31,10 @@ export function useFolderListing(
   enabled: boolean
 ): FolderListing {
   const [items, setItems] = useState<Map<string, ResourceEntry[]>>(new Map())
+  // The listing is a cache, so it is read through a ref: an answer written here is
+  // visible to the next press in the same tick, and a drive switch empties it before
+  // anything asks what is already read.
+  const cache = useRef<Map<string, ResourceEntry[]>>(new Map())
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set())
   const [rootError, setRootError] = useState(false)
@@ -48,6 +52,7 @@ export function useFolderListing(
     epoch.current++
     inFlight.current = new Set()
     opened.current = false
+    cache.current = new Map()
     setItems(new Map())
     setExpandedIds(new Set())
     setLoadingIds(new Set())
@@ -69,7 +74,7 @@ export function useFolderListing(
       }
       if (
         !sourceProvider ||
-        items.has(folder.id) ||
+        cache.current.has(folder.id) ||
         inFlight.current.has(folder.id)
       )
         return
@@ -80,23 +85,24 @@ export function useFolderListing(
       setLoadingIds((previous) => new Set(previous).add(folder.id))
       try {
         const children: ResourceEntry[] = []
+        // A folder that lists something twice, or a child that disagrees with where
+        // it was found, cannot be described safely in a plan.
+        const seenIds = new Set([folder.id])
+        const seenPaths = new Set<string>()
         for await (const item of sourceProvider.listFolder(
           folder.id,
           folder.path === '/' ? '' : folder.path.slice(1)
         )) {
-          // A folder that lists something twice, or a child that disagrees with
-          // where it was found, cannot be described safely in a plan.
-          if (
-            item.id === folder.id ||
-            children.some(
-              (child) => child.id === item.id || child.path === item.path
-            )
-          )
+          if (!item.id || seenIds.has(item.id) || seenPaths.has(item.path))
             throw new Error('Unsupported cyclic or ambiguous source hierarchy')
+          seenIds.add(item.id)
+          seenPaths.add(item.path)
           children.push(item)
         }
-        if (turn === epoch.current)
-          setItems((previous) => new Map(previous).set(folder.id, children))
+        if (turn === epoch.current) {
+          cache.current.set(folder.id, children)
+          setItems(new Map(cache.current))
+        }
       } catch {
         if (turn === epoch.current) {
           if (folder.id === ROOT.id) setRootError(true)
@@ -119,7 +125,7 @@ export function useFolderListing(
           })
       }
     },
-    [expandedIds, items, sourceProvider]
+    [expandedIds, sourceProvider]
   )
 
   useEffect(() => {

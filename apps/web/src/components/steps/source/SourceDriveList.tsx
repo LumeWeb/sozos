@@ -38,6 +38,7 @@ export function SourceDriveList({
     busy,
     connect,
     continueSignIn,
+    switchDrive,
     disconnect
   } = connection
 
@@ -113,7 +114,7 @@ export function SourceDriveList({
                     className="min-h-11.5 gap-1.75 text-caption"
                     aria-label={`Use a different drive instead of ${label}`}
                     disabled={busy}
-                    onClick={disconnect}
+                    onClick={switchDrive}
                   >
                     Use a different drive
                   </Button>

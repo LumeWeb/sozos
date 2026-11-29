@@ -65,6 +65,35 @@ it('forgets the last answer on returning to the status screen', () => {
   ).toEqual(armed)
 })
 
+it('closes the question when the work it asks about stops', () => {
+  // The dialog says a copy or a preview is still running, and it covers the very
+  // report it exists to protect. Once nothing is running there is nothing to ask.
+  const asking = { armed: true, left: false, target: '/review' }
+  expect(
+    leaveReducer(asking, {
+      kind: LeaveAction.Route,
+      onStatus: false,
+      copying: false
+    })
+  ).toEqual(idle)
+  expect(
+    leaveReducer(asking, {
+      kind: LeaveAction.Route,
+      onStatus: true,
+      copying: false
+    })
+  ).toEqual(idle)
+})
+
+it('keeps the question while the work it asks about runs on', () => {
+  expect(
+    leaveReducer(
+      { armed: true, left: false, target: '/review' },
+      { kind: LeaveAction.Route, onStatus: true, copying: true }
+    )
+  ).toEqual({ armed: true, left: false, target: '/review' })
+})
+
 it('opens the question with where the person was going', () => {
   expect(
     leaveReducer(armed, { kind: LeaveAction.Attempt, target: '/review' })

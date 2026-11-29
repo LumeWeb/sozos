@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { useEffect } from 'react'
+import { act, useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { ThemeProvider } from '@/context/ThemeProvider'
@@ -48,8 +48,8 @@ function Status() {
   )
 }
 
-async function mount(start = '/transfer') {
-  return await render(
+function tree(start = '/transfer') {
+  return (
     <ThemeProvider>
       <MemoryRouter initialEntries={[start]}>
         <Routes>
@@ -69,6 +69,10 @@ async function mount(start = '/transfer') {
       </MemoryRouter>
     </ThemeProvider>
   )
+}
+
+async function mount(start = '/transfer') {
+  return await render(tree(start))
 }
 
 const copying = { isExecuting: true, previewStates: {} }
@@ -109,6 +113,21 @@ it('goes where the person was going when leaving is what they chose', async () =
   await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
   // The screen arrives after the press, so its mount is recorded by then.
   await vi.waitFor(() => expect(mounted).toEqual(['review']))
+})
+
+it('closes the question once the copy it is about has stopped', async () => {
+  migration = { ...frame, ...copying }
+  const view = await mount()
+  await userEvent.click(page.getByRole('button', { name: 'Open review again' }))
+  await expect.element(page.getByRole('dialog')).toBeVisible()
+  // The copy ends while the question is up. Nothing is running, so the question
+  // has no premise — and it covers the report the person came for.
+  migration = { ...frame, isExecuting: false, previewStates: {} }
+  await act(async () => {
+    await view.rerender(tree())
+  })
+  await expect.poll(() => page.getByRole('dialog').query()).toBeNull()
+  await expect.element(page.getByText('status screen')).toBeVisible()
 })
 
 it('asks while previews are still being made, with no copy running', async () => {
