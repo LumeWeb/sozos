@@ -24,6 +24,9 @@ it('refuses a draft the destination cannot place', () => {
     ['missing createdAt', { createdAt: 0 }],
     ['non-finite updatedAt', { updatedAt: Number.NaN }]
   ]
+  // The inventory reader refuses a name with a slash, and a metadata record it
+  // refuses makes the object unreadable for every later scan of the account.
+  bad.push(['slash in name', { name: 'Photos/clip.mp4' }])
   for (const [label, patch] of bad) {
     const draft = { ...file, ...patch } as PackedMetadataDraft
     expect(() => assertSiaMetadataDraft(draft), label).toThrow(

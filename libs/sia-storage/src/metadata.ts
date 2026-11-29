@@ -12,6 +12,9 @@ export function assertSiaMetadataDraft(metadata: PackedMetadataDraft): void {
   if (
     !metadata.id?.trim() ||
     !metadata.name?.trim() ||
+    // A name is one segment of the app's library; a slash in it is a record its own
+    // reader refuses, which would take every later scan of the account with it.
+    metadata.name.includes('/') ||
     !metadata.type?.trim() ||
     !Number.isSafeInteger(metadata.size) ||
     metadata.size <= 0 ||

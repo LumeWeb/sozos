@@ -493,7 +493,10 @@ describe('SiaStorageWriter', () => {
     const paths = ['/a.bin', '/b.bin', '/c.bin', '/d.bin']
     const results = await Promise.all(
       paths.map((path) =>
-        target.writeFile(path, source().stream, { ...metadata, name: path })
+        target.writeFile(path, source().stream, {
+          ...metadata,
+          name: path.slice(1)
+        })
       )
     )
     expect(results.map((result) => result.success)).toEqual([

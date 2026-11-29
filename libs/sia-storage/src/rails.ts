@@ -11,15 +11,18 @@ export function createWriteRails(limit: () => number) {
   const waiting: (() => void)[] = []
   return async function rail<T>(work: () => Promise<T>): Promise<T> {
     const permits = Math.max(1, Math.floor(limit()))
-    if (running >= permits)
-      await new Promise<void>((resolve) => waiting.push(resolve))
-    running++
+    // The permit is taken before the wait: a caller that arrives while a waiter is
+    // still resuming finds the rail held rather than free, so it waits its turn.
+    if (running < permits) running++
+    else await new Promise<void>((resolve) => waiting.push(resolve))
     try {
       return await work()
     } finally {
-      running--
-      // Hand the freed rail to whoever asked first, in the order the callers asked.
-      waiting.shift()?.()
+      // The freed rail passes to the caller that asked first, still held: the counter
+      // moves only when nobody is waiting for it.
+      const next = waiting.shift()
+      if (next) next()
+      else running--
     }
   }
 }

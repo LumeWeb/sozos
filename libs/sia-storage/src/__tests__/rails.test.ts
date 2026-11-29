@@ -52,3 +52,37 @@ it('never runs fewer than one, even if the device reports nonsense', async () =>
   )
   expect(peak).toBe(1)
 })
+
+it('does not admit a caller that arrives while a woken waiter owns the rail', async () => {
+  const rail = createWriteRails(() => 1)
+  let running = 0
+  let peak = 0
+  const hold = () =>
+    rail(async () => {
+      running += 1
+      peak = Math.max(peak, running)
+      await delay()
+      running -= 1
+    })
+  let third: Promise<void> = Promise.resolve()
+  const first = rail(async () => {
+    running += 1
+    peak = Math.max(peak, running)
+    await delay()
+    // Queued while this rail is still held, so it runs after the free and before
+    // the woken waiter resumes: the one window where a second permit could appear.
+    // Two hops: one to leave this body, one to leave the free that follows it.
+    queueMicrotask(() => {
+      queueMicrotask(() => {
+        third = hold()
+      })
+    })
+    running -= 1
+  })
+  await Promise.resolve()
+  const second = hold()
+  // One commit at a time is what keeps the peak at one slab set; two bodies here
+  // would hold two.
+  await Promise.all([first, second, third])
+  expect(peak).toBe(1)
+})
