@@ -30,9 +30,18 @@ let selection: FileSelection
 let migration: MigrationContextValue
 let restore: (() => void) | undefined
 
+let pickerShown = true
+/** The provider's selection, read from a component that is never unmounted. */
+let keeper: FileResource[] = []
+
 function Probe() {
   selection = useFileSelection()
   migration = useMigration()
+  return null
+}
+
+function Keeper() {
+  keeper = useMigration().selectedFiles
   return null
 }
 
@@ -288,4 +297,55 @@ it('never lets an aborted walk publish over a fresh selection', async () => {
   })
   expect(selection.selectedFiles.map((entry) => entry.path)).toEqual(['/mine'])
   vi.restoreAllMocks()
+})
+
+it('drops a folder walk that finishes after the picker is gone', async () => {
+  // The walk writes into the provider's selection, which the review screen reads, so
+  // an answer that arrives after the picker unmounted would speak for a screen nobody
+  // is looking at.
+  let answer!: () => void
+  const provider = {
+    name: 'synthetic',
+    listFolder: () => {
+      let sent = false
+      return (async function* () {
+        await new Promise<void>((resolve) => {
+          answer = resolve
+        })
+        if (sent) return
+        sent = true
+        yield file('a', '/Photos/a', 'Photos')
+      })()
+    }
+  } as unknown as CloudProvider
+  restore = installTestLocks()
+  const { rerender } = await render(
+    <MigrationProvider>
+      <Keeper />
+      {pickerShown && <Probe />}
+    </MigrationProvider>
+  )
+  await act(async () => {
+    migration.openSource({
+      provider,
+      auth: { accessToken: 'synthetic', scopes: [], expiresAt: 1 }
+    })
+  })
+  let walk: Promise<void> = Promise.resolve()
+  await act(async () => {
+    walk = selection.selectFolder(folder('Photos', '/Photos'))
+  })
+  pickerShown = false
+  await act(async () => {
+    await rerender(
+      <MigrationProvider>
+        <Keeper />
+      </MigrationProvider>
+    )
+  })
+  await act(async () => {
+    answer()
+    await walk
+  })
+  expect(keeper).toEqual([])
 })
