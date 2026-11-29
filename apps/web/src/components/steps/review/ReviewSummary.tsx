@@ -22,13 +22,16 @@ export function ReviewSummary({
   plan,
   files,
   sourceName,
-  destinationName
+  destinationName,
+  groupedReplacements
 }: {
   plan: ByteTransferPlan | null
   /** The files being reviewed, used before a plan exists. */
   files: readonly FileResource[]
   sourceName: string
   destinationName: string
+  /** Whether this destination commits a reviewed replacement with its own upload. */
+  groupedReplacements: boolean
 }) {
   const remaining = plan
     ? plan.items.filter(isRunnableItem).map((item) => item.selection.file)
@@ -42,7 +45,9 @@ export function ReviewSummary({
   ]
   // A bin is one upload and one finalize, so a run of one file still commits
   // once; a plan of nothing has nothing to commit.
-  const commits = plan ? binLayout(plan.items.filter(isRunnableItem)).length : 0
+  const commits = plan
+    ? binLayout(plan.items.filter(isRunnableItem), groupedReplacements).length
+    : 0
   if (commits > 0) rows.push(['Commits', String(commits)])
   const forecast = remaining.length
     ? forecastBlocks(

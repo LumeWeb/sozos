@@ -15,6 +15,7 @@ import { useMigration } from '@/context'
 import { driveLabel } from '@/lib/drive-names'
 import { many } from '@/lib/many'
 import { InventoryState } from '@/lib/review-inventory'
+import { groupsReplacements } from '@/lib/bins'
 import { ReviewSummary } from './ReviewSummary'
 import { ReviewItemRows } from './ReviewItemRows'
 import { DecisionList } from './DecisionList'
@@ -226,6 +227,7 @@ export function ReviewDialog({
             <ReviewSummary
               plan={migrationPlan}
               files={files}
+              groupedReplacements={groupsReplacements(destinationWriter)}
               sourceName={
                 sourceProvider
                   ? driveLabel(sourceProvider.name)

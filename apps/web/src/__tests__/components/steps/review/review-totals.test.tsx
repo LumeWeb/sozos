@@ -75,6 +75,7 @@ it('counts the files, their size, and the commits they become', async () => {
       files={[]}
       sourceName="Google Drive"
       destinationName="My Sia app"
+      groupedReplacements
     />
   )
   const summary = page.getByRole('region', { name: 'Import summary' })
@@ -103,6 +104,7 @@ it('forecasts what is left of a saved import, not what already landed', async ()
       files={[]}
       sourceName="Dropbox"
       destinationName="My Sia app"
+      groupedReplacements
     />
   )
   const summary = page.getByRole('region', { name: 'Import summary' })
@@ -121,6 +123,7 @@ it('has nothing to commit when every file is done', async () => {
       files={[]}
       sourceName="Dropbox"
       destinationName="My Sia app"
+      groupedReplacements
     />
   )
   const summary = page.getByRole('region', { name: 'Import summary' })
@@ -135,6 +138,7 @@ it('reads the selection before a plan exists', async () => {
       files={[file('a', 2_048), file('b', 2_048)]}
       sourceName="OneDrive"
       destinationName="Not connected"
+      groupedReplacements
     />
   )
   const summary = page.getByRole('region', { name: 'Import summary' })
