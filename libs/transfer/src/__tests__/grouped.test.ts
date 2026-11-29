@@ -40,6 +40,7 @@ async function fixture(
     maxBytes?: number
     maxItems?: number
     grouping?: boolean
+    rails?: number
     sizes?: number[]
     reuse?: {
       engine: TransferCoordinator
@@ -51,18 +52,17 @@ async function fixture(
     options.reuse?.storage ?? createStorage({ driver: memoryDriver() })
   const engine =
     options.reuse?.engine ??
-    new TransferCoordinator(
-      storage,
-      createTestLease(),
-      options.grouping === false
+    new TransferCoordinator(storage, createTestLease(), {
+      ...(options.grouping === false
         ? {}
         : {
             grouping: {
               maxBytes: options.maxBytes ?? 1_000,
               maxItems: options.maxItems ?? 256
             }
-          }
-    )
+          }),
+      ...(options.rails === undefined ? {} : { rails: options.rails })
+    })
   const selected = files(count, options.size, options.sizes)
   const opened: string[] = []
   const source = {
@@ -365,6 +365,45 @@ it('keeps the entries a snapshot did not change instead of copying the plan agai
       snapshot.plan.items[2] === first.plan.items[2]
   )
   expect(unchanged).toBeDefined()
+})
+
+it('does not show a running block failure to a review prepared beside it', async () => {
+  const f = await fixture(4, { maxBytes: 25, rails: 2 })
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  f.target.writeGroup.mockImplementation(
+    async (writes: readonly GroupedWrite[]) => {
+      calls += 1
+      if (calls === 1) throw new Error('the block was not sealed')
+      // The second commit is still in flight when the next review is prepared.
+      await blocked
+      return writes.map((write) => ({
+        id: write.id,
+        result: {
+          success: true as const,
+          path: write.path,
+          objectId: `group:${write.path}`
+        }
+      }))
+    }
+  )
+  const running = f.engine.executeBytes(f.plan, f.source, f.target)
+  // oxlint-disable-next-line no-await-in-loop
+  while (!f.engine.getSnapshot()?.progress.blockFailure) await delay(5)
+  const preparing = await f.engine.prepareBytes(
+    f.source,
+    f.target,
+    f.selected.slice(0, 1)
+  )
+  const prepared = f.engine.getSnapshot()!
+  expect(prepared.plan.id).toBe(preparing.id)
+  // The block belongs to the transfer that is still running, and names its files.
+  expect(prepared.progress.blockFailure).toBeUndefined()
+  release()
+  await running
 })
 
 it('retries a copy the destination refused without committing, and only that one', async () => {
