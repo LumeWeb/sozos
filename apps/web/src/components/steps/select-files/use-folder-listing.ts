@@ -80,19 +80,18 @@ export function useFolderListing(
       setLoadingIds((previous) => new Set(previous).add(folder.id))
       try {
         const children: ResourceEntry[] = []
+        // A folder that lists something twice, or a child that disagrees with where
+        // it was found, cannot be described safely in a plan.
+        const seenIds = new Set([folder.id])
+        const seenPaths = new Set<string>()
         for await (const item of sourceProvider.listFolder(
           folder.id,
           folder.path === '/' ? '' : folder.path.slice(1)
         )) {
-          // A folder that lists something twice, or a child that disagrees with
-          // where it was found, cannot be described safely in a plan.
-          if (
-            item.id === folder.id ||
-            children.some(
-              (child) => child.id === item.id || child.path === item.path
-            )
-          )
+          if (!item.id || seenIds.has(item.id) || seenPaths.has(item.path))
             throw new Error('Unsupported cyclic or ambiguous source hierarchy')
+          seenIds.add(item.id)
+          seenPaths.add(item.path)
           children.push(item)
         }
         if (turn === epoch.current)
