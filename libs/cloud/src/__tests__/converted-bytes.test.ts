@@ -85,3 +85,33 @@ it('re-measuring one document does not count its bytes twice', () => {
   expect(cache.bytes('doc')?.byteLength).toBe(6)
   expect(cache.size('doc')).toBe(6)
 })
+
+it('measures an export without holding more than its budget', async () => {
+  const cache = new ConvertedBytes(8)
+  let pulled = 0
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += 1
+      if (pulled > 4) return controller.close()
+      controller.enqueue(new Uint8Array(4))
+    }
+  })
+  // Sixteen bytes through an eight-byte budget: the length is exact and the body
+  // is not kept, so a large export costs its chunks and not its size.
+  expect(await cache.measure('doc', stream)).toBe(16)
+  expect(cache.size('doc')).toBe(16)
+  expect(cache.bytes('doc')).toBeUndefined()
+})
+
+it('keeps an export that fits while measuring it', async () => {
+  const cache = new ConvertedBytes(1024)
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(1, 2))
+      controller.enqueue(Uint8Array.of(3))
+      controller.close()
+    }
+  })
+  expect(await cache.measure('doc', stream)).toBe(3)
+  expect([...cache.bytes('doc')!]).toEqual([1, 2, 3])
+})

@@ -83,6 +83,52 @@ export class ConvertedBytes {
     return this.#bytes.get(id)
   }
 
+  /**
+   * Measures an export as it arrives, keeping its bytes only while they fit.
+   *
+   * The whole body never has to be in memory: past the budget the chunks are counted
+   * and dropped, and the length is all this session keeps.
+   */
+  async measure(
+    id: string,
+    stream: ReadableStream<Uint8Array>
+  ): Promise<number> {
+    const reader = stream.getReader()
+    const held: Uint8Array[] = []
+    let length = 0
+    let buffered = 0
+    let complete = true
+    for (;;) {
+      // One chunk at a time: a stream's next chunk is not available until this one
+      // has been read.
+      // oxlint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (complete && buffered + value.byteLength <= this.#limit) {
+        held.push(value)
+        buffered += value.byteLength
+      } else complete = false
+    }
+    if (complete) {
+      const bytes = new Uint8Array(length)
+      let offset = 0
+      for (const chunk of held) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return this.remember(id, bytes)
+    }
+    // Too large to keep: the length is recorded and the bytes behind it are not.
+    this.#sizes.set(id, length)
+    const previous = this.#bytes.get(id)
+    if (previous) {
+      this.#bytes.delete(id)
+      this.#held -= previous.byteLength
+    }
+    return length
+  }
+
   /** Stores the length, and the bytes while they fit. Returns the length. */
   remember(id: string, bytes: Uint8Array): number {
     this.#sizes.set(id, bytes.byteLength)
