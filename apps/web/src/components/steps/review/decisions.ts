@@ -11,7 +11,10 @@ import type { ReviewChoices } from './review-choices'
  */
 
 /** The badges a row shows, in the order the choices were made. */
-export function conflictBadges(path: string, choices: ReviewChoices): string[] {
+export function conflictBadges(
+  path: string,
+  choices: Pick<ReviewChoices, 'skipped' | 'replaced' | 'versioned'>
+): string[] {
   const badges: string[] = []
   if (choices.skipped.includes(path)) badges.push('Skipped (no write)')
   if (choices.replaced.includes(path)) badges.push('Replace file')
