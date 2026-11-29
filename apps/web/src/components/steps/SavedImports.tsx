@@ -171,7 +171,7 @@ export function SavedImports() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {!loading && rows.length === 0 && (
+      {!loading && !readError && rows.length === 0 && (
         <p>No saved imports in this browser.</p>
       )}
       {!loading && rows.length > 0 && (

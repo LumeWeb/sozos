@@ -16,14 +16,14 @@ import { SavedImports } from '@/components/steps/SavedImports'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 
-const { resume, refresh, failConfirmations, transferActive } = vi.hoisted(
-  () => ({
+const { resume, refresh, failConfirmations, failRead, transferActive } =
+  vi.hoisted(() => ({
     resume: vi.fn(async (_id?: string) => {}),
     refresh: vi.fn(),
     failConfirmations: { value: false },
+    failRead: { value: false },
     transferActive: { value: false }
-  })
-)
+  }))
 
 vi.mock('@/context', () => ({
   useMigration: () => ({
@@ -42,6 +42,11 @@ vi.mock('@sozos/persist', async (importOriginal) => {
     createTransferStorage: async () => ({
       ...storage,
       dispose: async () => {},
+      // A store the screen cannot read is not the same as one with nothing in it.
+      getKeys: async () => {
+        if (failRead.value) throw new Error('store is unreadable')
+        return storage.getKeys()
+      },
       // A browser that cannot write a confirmation cannot compact either, which
       // is the one state where a finished record survives to be forgotten here.
       setItem: async (key: string, value: never) => {
@@ -60,6 +65,7 @@ afterEach(async () => {
   resume.mockClear()
   refresh.mockClear()
   failConfirmations.value = false
+  failRead.value = false
   transferActive.value = false
   await (await createTransferStorage('test')).clear()
 })
@@ -192,6 +198,20 @@ it('offers a distinct, confirmed cancellation only for an unstarted saved import
     .not.toBeInTheDocument()
   expect(await storage.hasItem('transfer:other')).toBe(true)
   expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('does not report an empty store when the read failed', async () => {
+  failRead.value = true
+  await render(
+    <MemoryRouter>
+      <SavedImports />
+    </MemoryRouter>
+  )
+
+  await expect.element(page.getByText('store is unreadable')).toBeVisible()
+  await expect
+    .element(page.getByText('No saved imports in this browser.'))
+    .not.toBeInTheDocument()
 })
 
 it('answers a press made while a transfer is running', async () => {
