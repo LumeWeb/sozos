@@ -4,7 +4,7 @@ import {
   type ByteTransferPlan,
   type FileResource
 } from '@sozos/contracts'
-import { isRunnableItem, itemOutcome } from '@sozos/transfer'
+import { isRunnableItem } from '@sozos/transfer'
 import { describeReviewedType, type ReviewedTypeCopy } from './file-type-copy'
 
 /**
@@ -73,9 +73,12 @@ type PlanItem = ByteTransferPlan['items'][number]
 export function attentionOf(item: PlanItem | undefined): Attention {
   // A file the plan does not mention is waiting for review like any other.
   if (!item || isRunnableItem(item)) return Attention.Pending
-  if (itemOutcome(item) === 'unknown') return Attention.Unknown
+  if (item.state === ItemState.Completed) return Attention.Done
   if (item.state === ItemState.Skipped) return Attention.Skipped
-  return Attention.Done
+  // A write nobody can retry and a file a run died on both need a person, whether
+  // or not the destination said the write did not land. A row says that instead of
+  // calling the file completed.
+  return Attention.Unknown
 }
 
 /** A row's rank is its place in `ATTENTION_ORDER`. */
