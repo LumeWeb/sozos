@@ -12,6 +12,7 @@ import {
   runPhase
 } from './run-figures'
 import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { groupsReplacements } from '@/lib/bins'
 
 /**
  * The run screen: what the copy is doing, file by file, and the one control it
@@ -36,7 +37,8 @@ export function TransferProgress() {
     dismissIncompleteMigration,
     pauseRequested,
     pauseImport,
-    continueImport
+    continueImport,
+    destinationWriter
   } = useMigration()
   const { progress, migrationPlan } = useImportRun()
   const navigate = useNavigate()
@@ -110,6 +112,7 @@ export function TransferProgress() {
             slabBytes={SIA_OPTIMAL_DATA_BYTES}
             items={items}
             isExecuting={isExecuting}
+            groupedReplacements={groupsReplacements(destinationWriter)}
             pausing={phase === RunPhase.Pausing}
             progress={progress}
             previewStates={previewStates}

@@ -34,6 +34,7 @@ export function RunCard({
   pausing,
   progress,
   previewStates,
+  groupedReplacements,
   onPause,
   onContinue
 }: {
@@ -52,6 +53,8 @@ export function RunCard({
   pausing: boolean
   progress: TransferProgress | null
   previewStates: PreviewStates
+  /** Whether this destination commits a reviewed replacement with its own upload. */
+  groupedReplacements: boolean
   onPause: () => void
   onContinue: () => void
 }) {
@@ -77,6 +80,7 @@ export function RunCard({
         progress={progress}
         previewStates={previewStates}
         slabBytes={slabBytes}
+        groupedReplacements={groupedReplacements}
       />
     </div>
   )

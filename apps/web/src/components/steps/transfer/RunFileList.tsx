@@ -54,7 +54,8 @@ export function RunFileList({
   pausing,
   progress,
   previewStates,
-  slabBytes
+  slabBytes,
+  groupedReplacements
 }: {
   items: readonly TransferItem[]
   isExecuting: boolean
@@ -63,11 +64,16 @@ export function RunFileList({
   previewStates: PreviewStates
   /** Buffered bytes one slab occupies: a group's blocks are bytes over this. */
   slabBytes: number
+  /** Whether this destination commits a reviewed replacement with its own upload. */
+  groupedReplacements: boolean
 }) {
   const importItems = items.filter((item) => item.state !== ItemState.Skipped)
   const blocked = new Set(progress?.blockFailure?.itemIds ?? [])
   // The plan's bins, in plan order: fixed before the run, so a row never moves.
-  const layout = binLayout(importItems.filter((item) => !blocked.has(item.id)))
+  const layout = binLayout(
+    importItems.filter((item) => !blocked.has(item.id)),
+    groupedReplacements
+  )
   const groups = layout.flatMap((row) => ('bin' in row ? [row.bin] : []))
   // "Group 3 of 6" is an address: it says where this box sits in the run, which is
   // what a person is looking for when one box is slow.

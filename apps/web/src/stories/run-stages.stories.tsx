@@ -27,7 +27,8 @@ const meta = {
     pausing: false,
     previewStates: {},
     // A block is one slab's payload: forty mebibytes, as the app passes it.
-    slabBytes: 40 * 1024 * 1024
+    slabBytes: 40 * 1024 * 1024,
+    groupedReplacements: true
   },
   // Rendered inside the frame the app gives it, so the edge is the app's edge.
   parameters: { frame: 'panel' }
