@@ -1,5 +1,10 @@
-import { expect, it } from 'vitest'
-import type { ByteSize, FileResource, TransferItem } from '@sozos/contracts'
+import { expect, expectTypeOf, it } from 'vitest'
+import type {
+  ByteSize,
+  FileResource,
+  FileTransferItem,
+  TransferItem
+} from '@sozos/contracts'
 import {
   BIN_BYTES,
   BIN_ITEM_SAFETY,
@@ -88,6 +93,16 @@ it('keeps unshareable items out of bins', () => {
   expect(
     rows.some((row) => 'single' in row && row.single.id === 'version')
   ).toBe(true)
+})
+
+it('keeps the guard a predicate, which is the only thing filter narrows on', () => {
+  // `binLayout` relies on `filter` narrowing through `shareable`, and the compiler
+  // holds that use: `bins.set` refuses a `TransferItem[]`. What nothing holds is the
+  // origin — a caller could paper over a widened guard with its own annotation — so
+  // the assertion belongs here, on the guard itself.
+  expectTypeOf(
+    [item('one', 1_000)].filter((entry) => shareable(entry, true))
+  ).toEqualTypeOf<FileTransferItem[]>()
 })
 
 it('keeps a replacement out of a shared block where the delete cannot wait', () => {
