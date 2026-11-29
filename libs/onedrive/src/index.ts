@@ -9,6 +9,9 @@ import {
   checkListingChild,
   currentAncestorPath
 } from '@sozos/contracts'
+/** The folder answers an ancestry walk reads: id, name and the parent it reports. */
+type AncestryRow = { id: string; name: string; parentId: string }
+
 import type {
   AuthSession,
   ByteSize,
@@ -448,6 +451,8 @@ export class OneDriveProvider implements CloudProvider {
       `${GRAPH_BASE}/me/drive/root/search(q='${encodeURIComponent(escaped)}')`
     const pages = new Set<string>()
     const ids = new Set<string>()
+    // Hits in one folder resolve that folder once between them.
+    const folders = new Map<string, AncestryRow>()
     while (url) {
       if (signal?.aborted) return
       if (!url.startsWith(`${GRAPH_BASE}/me/drive/root/search(`))
@@ -474,7 +479,7 @@ export class OneDriveProvider implements CloudProvider {
         ids.add(item.id)
         if (item.folder || isUnreadablePackage(item)) continue
         // oxlint-disable-next-line no-await-in-loop
-        const resolved = await this.getMetadata(item.id, '', 'root')
+        const resolved = await this.#describe(item.id, '', 'root', folders)
         if (resolved.id !== item.id)
           throw new Error('OneDrive search identity changed')
         if (signal?.aborted) return
@@ -494,6 +499,9 @@ export class OneDriveProvider implements CloudProvider {
     if (!this.#session) {
       throw new Error('Not authenticated — call authenticate() first')
     }
+    // Every child of the root is checked against the root's own id, so it is read once
+    // before the walk rather than per child.
+    const rootId = folderId === 'root' ? await this.#homeRootId() : null
 
     let url: string | null = `${GRAPH_BASE}/me/drive/items/${folderId}/children`
     // A page link is an address this client will send its bearer token to, so it
@@ -533,13 +541,10 @@ export class OneDriveProvider implements CloudProvider {
           continue
         }
         const child = this.#mapDriveItem(item, relativeDirectory)
-        if (folderId === 'root') {
-          if (!child.parentId)
-            throw new Error('OneDrive root listing has an unexpected parent')
-        }
-        if (folderId === 'root' && child.parentId !== 'root') {
-          // oxlint-disable-next-line no-await-in-loop
-          const rootId = await this.#homeRootId()
+        if (rootId !== null) {
+          // A child of the root reports the root's real item id, and a missing parent is
+          // already refused by the mapping. Anything else is a listing the answer does
+          // not support.
           if (child.parentId !== rootId || child.id === rootId)
             throw new Error('OneDrive root listing has an unexpected parent')
           child.parentId = 'root'
@@ -662,6 +667,21 @@ export class OneDriveProvider implements CloudProvider {
     relativeDirectory = '',
     selectedRootId?: string
   ): Promise<FileResource> {
+    return this.#describe(fileId, relativeDirectory, selectedRootId, new Map())
+  }
+
+  /**
+   * Describes one file, resolving its ancestry against the folder answers in `folders`.
+   *
+   * A search describes many files that share folders, and a walk remembers the folders it
+   * has already verified, so a search passes one map for all of its hits.
+   */
+  async #describe(
+    fileId: string,
+    relativeDirectory: string,
+    selectedRootId: string | undefined,
+    folders: Map<string, AncestryRow>
+  ): Promise<FileResource> {
     if (!this.#session) {
       throw new Error('Not authenticated — call authenticate() first')
     }
@@ -705,23 +725,34 @@ export class OneDriveProvider implements CloudProvider {
         file,
         selectedRootId,
         async (id) => {
-          const answer = await this.#client.get(
-            `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(id)}?$select=id,name,folder,parentReference,remoteItem`
-          )
-          if (!answer.ok)
-            throw new Error('OneDrive ancestry could not be verified')
-          const folder = await answer.json<DriveItem>()
-          if (!folder.folder || folder.remoteItem !== undefined)
-            throw new Error('OneDrive ancestry is not a supported folder')
-          return {
-            id: folder.id,
-            name: folder.name,
-            parentId: normalizeParent(folder.parentReference?.id ?? '')
-          }
+          const row = await this.#folderRow(id, folders)
+          return { ...row, parentId: normalizeParent(row.parentId) }
         }
       )
     }
     return file
+  }
+
+  async #folderRow(
+    id: string,
+    folders: Map<string, AncestryRow>
+  ): Promise<AncestryRow> {
+    const known = folders.get(id)
+    if (known) return known
+    const answer = await this.#client.get(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(id)}?$select=id,name,folder,parentReference,remoteItem`
+    )
+    if (!answer.ok) throw new Error('OneDrive ancestry could not be verified')
+    const folder = await answer.json<DriveItem>()
+    if (!folder.folder || folder.remoteItem !== undefined)
+      throw new Error('OneDrive ancestry is not a supported folder')
+    const row = {
+      id: folder.id,
+      name: folder.name,
+      parentId: folder.parentReference?.id ?? ''
+    }
+    folders.set(id, row)
+    return row
   }
 
   async #restoreCachedAccount(): Promise<void> {
@@ -815,7 +846,9 @@ export class OneDriveProvider implements CloudProvider {
   #mapDriveItem(item: DriveItem, relativeDirectory = ''): ResourceEntry {
     if (item.remoteItem !== undefined)
       throw new Error('Unsupported OneDrive remote namespace item')
-    const parentId = item.parentReference?.id ?? ''
+    const parentId = item.parentReference?.id
+    if (!parentId)
+      throw new Error('OneDrive item has no parent in the response')
     const path = reviewedChildPath(relativeDirectory, item.name)
 
     if (isFolder(item)) {
