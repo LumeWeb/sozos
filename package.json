@@ -10,7 +10,8 @@
     "fmt:check": "prettier --check .",
     "lint": "oxlint && turbo run lint",
     "check-types": "turbo run check-types",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:storybook": "pnpm --filter @sozos/web build:storybook"
   },
   "devDependencies": {
     "oxlint": "catalog:",

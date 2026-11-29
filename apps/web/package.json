@@ -8,7 +8,8 @@
     "dev": "vite",
     "lint": "oxlint src",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:storybook": "STORYBOOK_DISABLE_TELEMETRY=1 storybook build -o storybook-static"
   },
   "dependencies": {
     "@azure/msal-browser": "catalog:",
@@ -25,6 +26,7 @@
     "@sozos/sia-worker": "workspace:*",
     "@sozos/transfer": "workspace:*",
     "clsx": "catalog:",
+    "idb-keyval": "catalog:",
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
@@ -44,6 +46,7 @@
     "@vitest/browser": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "playwright": "catalog:",
+    "storybook": "catalog:",
     "tailwindcss": "catalog:",
     "tw-animate-css": "catalog:",
     "typescript": "catalog:",
