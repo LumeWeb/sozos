@@ -76,6 +76,7 @@ export function DestinationChoices({
     providers,
     targetKey,
     providerUrl,
+    providerLabel,
     selected,
     stage,
     isResuming,
@@ -85,6 +86,9 @@ export function DestinationChoices({
     leaveSavedImport
   } = connection
   const choosing = stage === DestinationStage.Select
+  // A resumed import connects with the deployment its plan recorded, so the
+  // provider rows have no choice to offer.
+  const picking = choosing && !isResuming
   // One value says which row is chosen, so choosing a row ends the choice of the
   // other: a custom address and a listed indexer cannot both be in force.
   const [chosen, setChosen] = useState<ProviderChoice>({
@@ -155,6 +159,11 @@ export function DestinationChoices({
         Your Sia app needs a separate storage account. You may need to sign in
         or choose a plan with the provider.
       </p>
+      {isResuming && (
+        <p className={hint} data-slot="resume-provider">
+          This import goes to {providerLabel}, the provider it was saved with.
+        </p>
+      )}
       <div className="grid gap-2" role="group" aria-label="Storage providers">
         {providers.map((candidate) => (
           <div key={candidate.url} className="grid gap-1.25">
@@ -165,7 +174,7 @@ export function DestinationChoices({
               aria-pressed={
                 chosen.kind === ChosenRow.Named && providerUrl === candidate.url
               }
-              disabled={!choosing}
+              disabled={!picking}
               onClick={() => {
                 setProviderUrl(candidate.url)
                 setChosen({ kind: ChosenRow.Named })
@@ -206,12 +215,14 @@ export function DestinationChoices({
             variant="outline"
             className={choice}
             aria-pressed={custom}
-            disabled={!choosing}
+            disabled={!picking}
             onClick={() => {
+              // The row is already the answer when it is pressed again: clearing
+              // the endpoint here would leave the address in the field with
+              // nothing to approve against.
+              if (custom) return
               setProviderUrl('')
-              setChosen((open) =>
-                open.kind === ChosenRow.Custom ? open : NO_CUSTOM_ADDRESS
-              )
+              setChosen(NO_CUSTOM_ADDRESS)
             }}
           >
             <span className={avatar} aria-hidden="true">
@@ -240,7 +251,7 @@ export function DestinationChoices({
                   autoComplete="off"
                   spellCheck={false}
                   value={custom ? chosen.typed : ''}
-                  disabled={!choosing}
+                  disabled={!picking}
                   onChange={(event) => typeAddress(event.target.value)}
                 />
               </div>

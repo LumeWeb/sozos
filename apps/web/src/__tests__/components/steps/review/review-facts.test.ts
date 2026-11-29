@@ -140,6 +140,17 @@ it('does not count an item skipped for another reason as settled work', () => {
     []
   )
   expect(facts.skipped).toBe(0)
+  expect(facts.blocked).toBe(1)
+  expect(facts.settled).toBe(false)
+})
+
+it('counts a file a run died on as one that needs checking', () => {
+  // A saved plan keeps the item in progress, so nothing can run and nobody can say
+  // whether the write landed. It is the same account as a failed write, and
+  // counting it is what stops the review leaving its reminder for good.
+  const facts = reviewFacts(plan([item('half', ItemState.InProgress)]), [])
+  expect(facts.runnable).toHaveLength(0)
+  expect(facts.blocked).toBe(1)
   expect(facts.settled).toBe(false)
 })
 

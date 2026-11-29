@@ -21,6 +21,7 @@ export function FinishConfirmDialog({
   onOpenChange,
   completed,
   skipped,
+  blocked,
   busy,
   onConfirm
 }: {
@@ -28,10 +29,11 @@ export function FinishConfirmDialog({
   onOpenChange: (open: boolean) => void
   completed: number
   skipped: number
+  blocked: number
   busy: boolean
   onConfirm: () => void
 }) {
-  const copy = finishCopy({ completed, skipped })
+  const copy = finishCopy({ completed, skipped, blocked })
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-slot="finish-confirm">

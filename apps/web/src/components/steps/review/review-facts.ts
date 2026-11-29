@@ -26,7 +26,12 @@ export interface ReviewFacts {
   completed: number
   /** Files skipped because the destination already held their path. */
   skipped: number
-  /** Failed items nobody can retry, which is what "uncertain" counts. */
+  /**
+   * Files a run will not copy that somebody has to check: a write nobody can
+   * retry, and a file a run died on that the saved plan still holds as in
+   * progress. Counting them together is what gives a review with nothing runnable
+   * one way out.
+   */
   blocked: number
   /**
    * Nothing is left to copy: every item is completed or skipped on purpose. A
@@ -62,6 +67,12 @@ export function reviewFacts(
   const held = new Set(matches.map((file) => file.path))
   const runnable = plan.items.filter(isRunnableItem)
   const collided = runnable.filter((item) => held.has(pathOf(item))).length
+  const blocked = plan.items.filter(
+    (item) =>
+      !isRunnableItem(item) &&
+      item.state !== ItemState.Completed &&
+      !isCollisionSkip(item)
+  ).length
   return {
     runnable,
     collided,
@@ -69,14 +80,7 @@ export function reviewFacts(
     completed: plan.items.filter((item) => item.state === ItemState.Completed)
       .length,
     skipped: plan.items.filter(isCollisionSkip).length,
-    blocked: plan.items.filter(
-      (item) => item.state === ItemState.Failed && !isRunnableItem(item)
-    ).length,
-    settled:
-      plan.items.length > 0 &&
-      runnable.length === 0 &&
-      plan.items.every(
-        (item) => item.state === ItemState.Completed || isCollisionSkip(item)
-      )
+    blocked,
+    settled: plan.items.length > 0 && runnable.length === 0 && blocked === 0
   }
 }

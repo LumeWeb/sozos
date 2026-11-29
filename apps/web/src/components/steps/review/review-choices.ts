@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   Decision,
   isCollisionSkip,
@@ -77,10 +77,70 @@ export interface ReviewChoices {
   chooseAll(decision: Decision): Promise<void>
 }
 
-const isSkipChoice = (plan: ByteTransferPlan, path: string) =>
-  plan.items.some(
-    (item) => item.selection.file.path === path && isCollisionSkip(item)
-  )
+/**
+ * The three lists one bulk answer saves.
+ *
+ * A bulk answer states the whole review, so it is the current lists with the one
+ * it is about filled — or, for `None`, emptied: "Undo all replacements" is the
+ * bulk way back out of a saved answer, and every other bulk press is the bulk way
+ * in.
+ */
+export function bulkLists(
+  decision: Decision,
+  current: {
+    skipped: string[]
+    versioned: string[]
+    replaced: string[]
+    unresolved: string[]
+  }
+): { skips: string[]; versions: string[]; replacements: string[] } {
+  const skips =
+    decision === Decision.Skip
+      ? [...new Set([...current.skipped, ...current.unresolved])]
+      : current.skipped
+  const versions = current.versioned
+  let replacements = current.replaced
+  if (decision === Decision.Replace)
+    replacements = [...new Set([...current.replaced, ...current.unresolved])]
+  else if (decision === Decision.None) replacements = []
+  return { skips, versions, replacements }
+}
+
+/** What the screen says after a bulk answer, in the tense of what it did. */
+function bulkSentence(decision: Decision): string {
+  if (decision === Decision.Skip) return 'Skip choices saved.'
+  if (decision === Decision.Replace) return 'Replacement choices saved.'
+  return 'Replacement choices cleared.'
+}
+
+/** The three lists a review holds, as the coordinator takes them. */
+interface ChoiceLists {
+  skips: string[]
+  versions: string[]
+  replacements: string[]
+}
+
+/**
+ * The three lists after one file's answer.
+ *
+ * A file holds one answer, so every list loses the path first and the list the
+ * decision names gets it back. A switch between two answers therefore moves the
+ * path instead of copying it, and `None` leaves it in none of them.
+ */
+export function chosenLists(
+  decision: Decision,
+  path: string,
+  current: { skipped: string[]; versioned: string[]; replaced: string[] }
+): ChoiceLists {
+  const without = (list: string[]) => list.filter((entry) => entry !== path)
+  const withDecision = (list: string[], match: Decision) =>
+    decision === match ? [...without(list), path] : without(list)
+  return {
+    skips: withDecision(current.skipped, Decision.Skip),
+    versions: withDecision(current.versioned, Decision.Version),
+    replacements: withDecision(current.replaced, Decision.Replace)
+  }
+}
 
 export function useReviewChoices({
   plan,
@@ -103,34 +163,47 @@ export function useReviewChoices({
     replace: !!writer?.overwrite,
     version: !!writer?.versions
   }
-  const paths = plan?.items.map((item) => item.selection.file.path) ?? []
-  const skipped = plan ? paths.filter((path) => isSkipChoice(plan, path)) : []
-  const actionOf = (path: string) =>
-    plan?.items.find((item) => item.selection.file.path === path)?.selection
-      .conflict?.action
-  const replaced = paths.filter((path) => {
-    const action = actionOf(path)
-    return action === 'overwrite-current' || action === 'replace-if-current'
-  })
-  const versioned = paths.filter((path) => actionOf(path) === 'add-version')
-  const existing = [...new Set(observed.map((file) => file.path))].filter(
-    (path) => paths.includes(path)
-  )
-  const unresolved = existing.filter(
-    (path) =>
-      !skipped.includes(path) &&
-      !replaced.includes(path) &&
-      !versioned.includes(path)
-  )
-  // A reviewed replacement whose file the destination no longer shows cannot be
-  // carried out as written: the destination would be asked to replace something
-  // nobody looked at.
-  const stale = replaced.filter(
-    (path) => !observed.some((file) => file.path === path)
-  )
-
-  const idsFor = (path: string) =>
-    observed.filter((file) => file.path === path).map((file) => file.id)
+  // One pass over the plan and one over the check: an import holds thousands of
+  // files and this hook reads again on every press, so no path may scan the list
+  // it came from.
+  const { skipped, replaced, versioned, unresolved, stale, idsFor } =
+    useMemo(() => {
+      const paths: string[] = []
+      const skips: string[] = []
+      const replacements: string[] = []
+      const versions: string[] = []
+      for (const item of plan?.items ?? []) {
+        const path = item.selection.file.path
+        paths.push(path)
+        if (isCollisionSkip(item)) skips.push(path)
+        const action = item.selection.conflict?.action
+        if (action === 'overwrite-current' || action === 'replace-if-current')
+          replacements.push(path)
+        else if (action === 'add-version') versions.push(path)
+      }
+      const present = new Set(paths)
+      const held = new Set<string>()
+      const ids = new Map<string, string[]>()
+      for (const file of observed) {
+        held.add(file.path)
+        const known = ids.get(file.path)
+        if (known) known.push(file.id)
+        else ids.set(file.path, [file.id])
+      }
+      const decided = new Set([...skips, ...replacements, ...versions])
+      const existing = [...held].filter((path) => present.has(path))
+      return {
+        skipped: skips,
+        replaced: replacements,
+        versioned: versions,
+        unresolved: existing.filter((path) => !decided.has(path)),
+        // A reviewed replacement whose file the destination no longer shows cannot
+        // be carried out as written: the destination would be asked to replace
+        // something nobody looked at.
+        stale: replacements.filter((path) => !held.has(path)),
+        idsFor: (path: string) => ids.get(path) ?? []
+      }
+    }, [observed, plan])
 
   /**
    * Save one complete answer.
@@ -227,24 +300,19 @@ export function useReviewChoices({
 
   const choose = useCallback(
     async (path: string, decision: Decision) => {
-      const add = (list: string[]) =>
-        decision === Decision.None
-          ? list.filter((entry) => entry !== path)
-          : [...new Set([...list, path])]
-      const nextSkips = decision === Decision.Skip ? add(skipped) : skipped
-      const nextVersions =
-        decision === Decision.Version ? add(versioned) : versioned
-      const nextReplacements =
-        decision === Decision.Replace ? add(replaced) : replaced
+      const lists = chosenLists(decision, path, {
+        skipped,
+        versioned,
+        replaced
+      })
       const changed =
-        nextSkips.length -
-        skipped.length +
-        (nextVersions.length - versioned.length) +
-        (nextReplacements.length - replaced.length)
+        lists.skips.join() !== skipped.join() ||
+        lists.versions.join() !== versioned.join() ||
+        lists.replacements.join() !== replaced.join()
       await run(
-        () => decide(nextSkips, nextVersions, nextReplacements),
+        () => decide(lists.skips, lists.versions, lists.replacements),
         decision === Decision.None ? 'Choice cleared.' : 'Choice saved.',
-        activityFor(decision, Math.max(0, changed))
+        activityFor(decision, changed ? 1 : 0)
       )
     },
     [activityFor, decide, replaced, run, skipped, versioned]
@@ -252,20 +320,15 @@ export function useReviewChoices({
 
   const chooseAll = useCallback(
     async (decision: Decision) => {
+      const lists = bulkLists(decision, {
+        skipped,
+        versioned,
+        replaced,
+        unresolved
+      })
       await run(
-        () =>
-          decide(
-            decision === Decision.Skip
-              ? [...new Set([...skipped, ...unresolved])]
-              : skipped,
-            versioned,
-            decision === Decision.Replace
-              ? [...new Set([...replaced, ...unresolved])]
-              : replaced
-          ),
-        decision === Decision.Skip
-          ? 'Skip choices saved.'
-          : 'Replacement choices saved.',
+        () => decide(lists.skips, lists.versions, lists.replacements),
+        bulkSentence(decision),
         activityFor(decision, unresolved.length)
       )
     },

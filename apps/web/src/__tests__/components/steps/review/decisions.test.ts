@@ -13,20 +13,15 @@ import type { ReviewChoices } from '@/components/steps/review/review-choices'
  * are also the two places a stale count could offer an action that does nothing.
  */
 
-const choices = (over: Partial<ReviewChoices> = {}): ReviewChoices =>
-  ({
-    unresolved: [],
-    skipped: [],
-    replaced: [],
-    versioned: [],
-    stale: [],
-    capabilities: { replace: true, version: true },
-    activity: null,
-    busy: false,
-    error: null,
-    notice: null,
-    ...over
-  }) as ReviewChoices
+/** Only the three lists a badge is read from, which is all the badges ask for. */
+type ChoiceLists = Pick<ReviewChoices, 'skipped' | 'replaced' | 'versioned'>
+
+const choices = (over: Partial<ChoiceLists> = {}): ChoiceLists => ({
+  skipped: [],
+  replaced: [],
+  versioned: [],
+  ...over
+})
 
 it('gives a path one badge per standing choice', () => {
   expect(conflictBadges('/a', choices({ skipped: ['/a'] }))).toEqual([

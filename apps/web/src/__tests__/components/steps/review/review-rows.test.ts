@@ -93,6 +93,18 @@ it('names each state in the words the screen uses', () => {
   )
 })
 
+it('does not call a write nobody can retry completed', () => {
+  // The engine records a failed file the destination refused as known not to have
+  // landed and not retryable. Its state is failed, so the row is not done, and the
+  // totals count it as one that needs checking.
+  const refused = item('/a.txt', ItemState.Failed, {
+    kind: 'known-not-committed',
+    reason: 'fresh-review-required'
+  })
+  expect(attentionOf(refused)).toBe(Attention.Unknown)
+  expect(rowState(refused)).toBe('A copy needs checking')
+})
+
 it('puts what needs an answer first, whatever order it was handed', () => {
   const page = reviewRows(
     [file('/done.txt'), file('/todo.txt')],
