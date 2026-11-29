@@ -26,10 +26,23 @@ const saveLabel =
  * act, and the approval stays disabled until it is ticked. That is the
  * one place in the flow where a convenience could cost someone their account.
  */
+/** The parts of the connection this panel answers for. */
+type RecoveryConnection = Pick<
+  DestinationConnection,
+  | 'mode'
+  | 'generatedWords'
+  | 'copyStatus'
+  | 'savedWords'
+  | 'setSavedWords'
+  | 'copyRecoveryWords'
+  | 'requestApproval'
+  | 'cancelConnection'
+>
+
 export function RecoveryStep({
   connection
 }: {
-  connection: DestinationConnection
+  connection: RecoveryConnection
 }) {
   const {
     mode,
@@ -83,8 +96,14 @@ export function RecoveryStep({
             </>
           )}
           <label className={saveLabel}>
-            <Checkbox checked={savedWords} onCheckedChange={setSavedWords} /> I
-            saved these recovery words
+            {/* Ticking before the words exist would acknowledge a set nobody has
+                seen, and the approval would open the moment they arrive. */}
+            <Checkbox
+              checked={savedWords}
+              onCheckedChange={setSavedWords}
+              disabled={!generatedWords}
+            />{' '}
+            I saved these recovery words
           </label>
         </>
       ) : (

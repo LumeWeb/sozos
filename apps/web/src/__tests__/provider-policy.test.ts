@@ -1,0 +1,139 @@
+import { expect, it } from 'vitest'
+import {
+  approvalDisplay,
+  ApprovalDisplay,
+  approvalEndpoint,
+  assertConnectionEndpoint,
+  connectionEndpoint,
+  getStorageProviders,
+  indexerName
+} from '@/provider-policy'
+
+/**
+ * Which endpoints this build will ask for approval.
+ *
+ * A listed provider is one the screen names, with a price and a signup page. An
+ * indexer the build does not name is still a destination somebody typed, and it is
+ * approved the way every unknown provider is: in its own tab. An address that is not
+ * an https origin is neither.
+ */
+
+it('answers a listed provider as it is listed', () => {
+  for (const provider of getStorageProviders())
+    expect(approvalEndpoint(provider.url)).toBe(provider.url)
+})
+
+it('answers an indexer the build does not name', () => {
+  expect(approvalEndpoint('https://indexer.example')).toBe(
+    'https://indexer.example'
+  )
+  expect(approvalDisplay('https://indexer.example')).toBe(
+    ApprovalDisplay.ExternalOnly
+  )
+})
+
+it('refuses an address that is not an https origin', () => {
+  expect(() => approvalEndpoint('http://indexer.example')).toThrow(/https/)
+  expect(() => approvalEndpoint('not an address')).toThrow(/https/)
+})
+
+it('reconnects a resumed import to the deployment its plan recorded', () => {
+  // The screen's choice belongs to a new import: a resume that used it would write
+  // to whichever account that provider holds.
+  expect(
+    connectionEndpoint({
+      resuming: true,
+      savedDeployment: 'https://indexer.example',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://indexer.example')
+  expect(
+    connectionEndpoint({
+      resuming: true,
+      savedDeployment: 'https://sia.storage',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://sia.storage')
+})
+
+it('answers a recorded deployment as it was written', () => {
+  // The writer records the whole URL when the deployment has a path, and the origin
+  // alone is another account. This also runs while the screen draws, so a record
+  // this build cannot parse is reported when a connection opens, not thrown here.
+  expect(
+    connectionEndpoint({
+      resuming: true,
+      savedDeployment: 'https://indexer.example/api',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://indexer.example/api')
+  expect(
+    connectionEndpoint({
+      resuming: true,
+      savedDeployment: 'http://indexer.example',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('http://indexer.example')
+})
+
+it('uses the choice on screen for a new import, saved record or not', () => {
+  expect(
+    connectionEndpoint({
+      resuming: false,
+      savedDeployment: 'https://indexer.example',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://sia.pinner.xyz')
+  expect(
+    connectionEndpoint({
+      resuming: false,
+      savedDeployment: undefined,
+      providerUrl: 'https://indexer.example'
+    })
+  ).toBe('https://indexer.example')
+  // A field nobody has typed into yet leaves the screen with no endpoint to approve
+  // against, which is not an address to refuse.
+  expect(
+    connectionEndpoint({
+      resuming: false,
+      savedDeployment: undefined,
+      providerUrl: ''
+    })
+  ).toBe('')
+})
+
+it('names the host a saved record points at, whatever its scheme', () => {
+  // The resume line and the approval dialog read this, and a record this build will
+  // refuse to connect to is still a provider the screen has to name.
+  expect(indexerName('https://indexer.example')).toBe('indexer.example')
+  expect(indexerName('https://indexer.example/api')).toBe('indexer.example')
+  expect(indexerName('http://indexer.example')).toBe('indexer.example')
+  expect(indexerName('')).toBe('')
+})
+
+it('opens a connection only on an https endpoint, keeping its path', () => {
+  // The record is answered as written while the screen draws, so the press that
+  // opens the connection is where a plaintext endpoint is refused.
+  expect(assertConnectionEndpoint('https://indexer.example/api')).toBe(
+    'https://indexer.example/api'
+  )
+  expect(
+    assertConnectionEndpoint(
+      connectionEndpoint({
+        resuming: false,
+        savedDeployment: undefined,
+        providerUrl: 'https://sia.storage'
+      })
+    )
+  ).toBe('https://sia.storage')
+  expect(() =>
+    assertConnectionEndpoint(
+      connectionEndpoint({
+        resuming: true,
+        savedDeployment: 'http://indexer.example',
+        providerUrl: 'https://sia.pinner.xyz'
+      })
+    )
+  ).toThrow(/https/)
+  expect(() => assertConnectionEndpoint('indexer.example')).toThrow(/not a URL/)
+})

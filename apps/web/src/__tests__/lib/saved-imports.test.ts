@@ -772,6 +772,31 @@ it('explains why a record cannot be read and lets it be removed, but only while 
   }
 })
 
+it('removes the preview journal this build writes beside a finished import', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    const original = checkpoint('photos')
+    await writeFixture(storage, original)
+    await storage.setItem('preview-consent:photos', { version: 1 })
+    const child = structuredClone(original)
+    child.jobId = 'child-all'
+    child.plan.id = 'child-all'
+    child.plan.source.root = 'preview:photos'
+    await writeFixture(previewStorage(storage), child)
+    expect((await listSavedImports(storage))[0]).toMatchObject({
+      canForget: true
+    })
+    await forgetSavedImport(storage, 'photos')
+    expect(await storage.hasItem('transfer:photos')).toBe(false)
+    // A preview this import wrote is part of what it leaves behind.
+    expect(await storage.hasItem('preview:transfer:child-all')).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('compacts a finished import into the confirmations it earned, then forgets the journal', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

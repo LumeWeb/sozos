@@ -104,12 +104,22 @@ function nothingUnresolved(checkpoint: TransferCheckpoint): boolean {
   )
 }
 
+/**
+ * Every root a preview record for this plan may carry.
+ *
+ * The current commit covers the import and is named by the plan; two older shapes
+ * named one item, and one size. All three are read, because a preview written by an
+ * older build is still a preview this record owns.
+ */
 function previewRoots(checkpoint: TransferCheckpoint): Set<string> {
-  return new Set(
-    checkpoint.plan.items.flatMap((item) =>
-      [64, 512].map((size) => `preview:${checkpoint.jobId}:${item.id}:${size}`)
-    )
-  )
+  const id = checkpoint.plan.id
+  return new Set([
+    `preview:${id}`,
+    ...checkpoint.plan.items.flatMap((item) => [
+      `preview:${id}:${item.id}`,
+      ...[64, 512].map((size) => `preview:${id}:${item.id}:${size}`)
+    ])
+  ])
 }
 
 /** What a stored record's row says: finished, or why it is not. */

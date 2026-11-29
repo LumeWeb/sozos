@@ -113,6 +113,34 @@ describe('the copy reporting to a screen that watches it', async () => {
     expect(renders.count).toBeGreaterThan(reported)
   })
 
+  it('spends a finished copy’s counts when the review moves to another plan', async () => {
+    const runs = registry()
+    const view = await render(
+      <ImportRunProvider subscribe={runs.subscribe} reviewedPlan={PLAN}>
+        <Probe />
+      </ImportRunProvider>
+    )
+    act(() => {
+      runs.publish({ progress: REPORT, plan: PLAN })
+    })
+    await expect.element(page.getByText('job-1|2')).toBeVisible()
+    // The person changes the selection, so a second plan is prepared while the
+    // first job's report is still the last thing the copy said.
+    await act(async () => {
+      await view.rerender(
+        <ImportRunProvider
+          subscribe={runs.subscribe}
+          reviewedPlan={{ ...PLAN, id: 'job-2', itemCount: 9 }}
+        >
+          <Probe />
+        </ImportRunProvider>
+      )
+    })
+    // The counts belong to the plan they were reported for; the frame reads this
+    // pair and nothing else.
+    await expect.element(page.getByText('job-2|no report')).toBeVisible()
+  })
+
   it('starts a screen mounted mid-run from the last report', async () => {
     const runs = registry()
     const first = await render(

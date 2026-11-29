@@ -109,6 +109,33 @@ it('refuses the review until the drive has stopped moving', async () => {
   expect(onReview).toHaveBeenCalledOnce()
 })
 
+it('refuses the review while a folder is being read', async () => {
+  // The folder walk replaces the selection when it finishes, so a review opened now
+  // would start from files that are about to change.
+  const onReview = vi.fn()
+  await render(
+    <ContinueBar
+      selection={selection({
+        selectedFiles: [file('a', 2_048)],
+        busyFolderId: 'folder'
+      })}
+      waiting={false}
+      onReview={onReview}
+    />
+  )
+  expect(
+    page.getByRole('status', { name: 'Selected file count' }).element()
+      .textContent
+  ).toBe('Checking your drive…')
+  expect(
+    (
+      page
+        .getByRole('button', { name: 'Review selected files →' })
+        .element() as HTMLButtonElement
+    ).disabled
+  ).toBe(true)
+})
+
 it('offers nothing to review when nothing is picked', async () => {
   await render(
     <ContinueBar selection={selection()} waiting={false} onReview={() => {}} />

@@ -104,6 +104,8 @@ export function useFileSelection(): FileSelection {
 
   useEffect(() => {
     return () => {
+      // Nothing this screen started may speak for it after it is gone.
+      epoch.current++
       walking.current?.abort()
       walking.current = null
     }
@@ -171,11 +173,15 @@ export function useFileSelection(): FileSelection {
       if (!sourceProvider) return
       abandon()
       const turn = epoch.current
+      const controller = new AbortController()
+      walking.current = controller
       setWalk({ kind: WalkKind.Folder, id: folder.id })
       setNotice(null)
       try {
-        const files = await collectSelectableFiles(sourceProvider, folder)
-        if (turn !== epoch.current) return
+        const files = await collectSelectableFiles(sourceProvider, folder, {
+          signal: controller.signal
+        })
+        if (controller.signal.aborted || turn !== epoch.current) return
         remember(files, folder.path)
         const paths = new Set(files.map((file) => file.path))
         const ids = new Set(files.map((file) => file.id))
@@ -190,13 +196,14 @@ export function useFileSelection(): FileSelection {
           message: `${plural(files.length, 'file', 'files')} in ${folder.name} selected for review.`
         })
       } catch (cause) {
-        if (turn === epoch.current)
+        if (!controller.signal.aborted && turn === epoch.current)
           setNotice({
             tone: SelectionTone.Error,
             message: `Couldn’t select ${folder.name}: ${detail(cause)}. Your selection hasn’t changed.`
           })
       } finally {
-        if (turn === epoch.current) setWalk(null)
+        if (walking.current === controller) walking.current = null
+        if (!controller.signal.aborted && turn === epoch.current) setWalk(null)
       }
     },
     [abandon, remember, setSelectedFiles, sourceProvider]

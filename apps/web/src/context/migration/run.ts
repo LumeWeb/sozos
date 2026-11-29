@@ -148,8 +148,14 @@ export function useMigrationRun(options: {
 
   const beginResume = useCallback(
     async (jobId?: string): Promise<void> => {
-      if (running.current || engine?.isActive())
-        throw new Error('Migration already in progress')
+      // Asked twice: once before the reads, and again before the teardown six
+      // awaits later. A copy that started in between writes through the transport
+      // and the sessions this call is about to close.
+      const refuseWhileRunning = () => {
+        if (running.current || engine?.isActive())
+          throw new Error('Migration already in progress')
+      }
+      refuseWhileRunning()
       const selectedId = jobId ?? saved.current?.incomplete?.jobId
       if (!selectedId) throw new Error('No saved migration is available')
       invalidatePreparation()
@@ -184,6 +190,7 @@ export function useMigrationRun(options: {
           )
         )
           throw new Error('This saved import has no previews left to check')
+        refuseWhileRunning()
         const previous = client.current
         if (previous) await previous.transport.close()
         client.current = null
@@ -252,133 +259,133 @@ export function useMigrationRun(options: {
     setMigrationError
   ])
 
-  const startMigration = useCallback(
-    async (_confirmed = false): Promise<TransferItemResults> => {
-      // The same answer the button is disabled for, thrown so a press and a
-      // screen cannot be refused for different reasons.
-      const answer = startAnswer({
-        source: sourceProvider,
-        destination: destinationWriter,
-        session: authenticatedSdk,
-        engine,
-        plan: migrationPlan,
-        running: running.current || !!engine?.isActive(),
-        commitFits
-      })
-      if (!answer.ok) throw new Error(answer.reason)
-      // The answer vouched for these, so the callback uses its copies and not
-      // the nullable state it read them from.
-      const source = answer.source
-      const target = answer.destination
-      const coordinator = answer.engine
-      const initial = answer.plan
-      // A converted file's reviewed length is measured, not picked, so identity
-      // decides whether the selection changed.
-      if (
-        !isResuming &&
-        !sameReviewedFiles(
-          initial.items.map((item) => item.selection.file),
-          selectedFiles
-        )
-      )
-        throw new Error(
-          'Selection changed since review. Return to Review & Confirm.'
-        )
-      running.current = true
-      setTransferJobId(initial.id)
-      setIsExecuting(true)
-      setPauseRequested(false)
-      setMigrationError(null)
-      let unsubscribe = () => {}
-      try {
-        // Nobody may be asked to sign in while files are being copied. A lapsed token
-        // becomes that file's answer ("reconnect and continue"), and the import keeps
-        // moving.
-        source.allowInteractiveAuth?.(false)
-        // The snapshot arrives as a frozen copy of the coordinator's own view, so
-        // the screen holds the plan it published rather than taking a second copy
-        // of every item on every report.
-        unsubscribe = coordinator.subscribe((snapshot) => {
-          publishReport({
-            progress: snapshot.progress,
-            plan:
-              snapshot.plan.mechanism === PlanMechanism.Bytes
-                ? snapshot.plan
-                : latestReport.current.plan
-          })
-          if (snapshot.warning) setMigrationError(snapshot.warning)
-        })
-        const storage = client.current ? await client.current.storage : null
-        // The stored preference decides: a callback created before the choice was
-        // ticked still sees it, so a preview is not skipped because React handed the
-        // call an older closure.
-        const chosePreviews = makePreviews || previewsEnabled()
-        if (storage && !isResuming && chosePreviews)
-          await storage.setItem(`preview-consent:${initial.id}`, { version: 1 })
-        const results = isPreviewResuming
-          ? []
-          : await coordinator.executeBytes(initial, source, target)
-        // A resumed import keeps whatever it decided when it started; a fresh one
-        // follows the choice on the review screen.
-        const wantsPreviews =
-          chosePreviews ||
-          !!(
-            storage && (await storage.hasItem(`preview-consent:${initial.id}`))
-          )
-        if (storage && wantsPreviews) {
-          const checkpoint = await readStoredCheckpoint(storage, initial.id)
-          if (checkpoint?.plan.mechanism === PlanMechanism.Bytes) {
-            const states = await runImmediateThumbnails(
-              storage,
-              checkpoint.plan,
-              source,
-              target,
-              setPreviewStates
-            )
-            const unfinished = Object.values(states).some((sizes) =>
-              Object.values(sizes).some(
-                (state) => state === 'waiting' || state === 'needs-checking'
-              )
-            )
-            if (!unfinished && checkpoint.status === ExecutionStatus.Completed)
-              saved.current?.setIncomplete(null)
-          }
-        } else if (
-          coordinator.getSnapshot()?.status === ExecutionStatus.Completed
-        )
-          saved.current?.setIncomplete(null)
-        // The run is over, so its journal may already be compactable. Asking
-        // discover again is what clears a finished import this session.
-        saved.current?.refreshSavedImports()
-        return results
-      } catch (error) {
-        setMigrationError(messageOf(error))
-        throw error
-      } finally {
-        source.allowInteractiveAuth?.(true)
-        unsubscribe()
-        running.current = false
-        setIsExecuting(false)
-        setPauseRequested(false)
-      }
-    },
-    [
+  const startMigration = useCallback(async (): Promise<TransferItemResults> => {
+    // The same answer the button is disabled for, thrown so a press and a
+    // screen cannot be refused for different reasons.
+    const answer = startAnswer({
+      source: sourceProvider,
+      destination: destinationWriter,
+      session: authenticatedSdk,
       engine,
-      sourceProvider,
-      destinationWriter,
-      authenticatedSdk,
-      isResuming,
-      isPreviewResuming,
-      migrationPlan,
-      selectedFiles,
-      makePreviews,
-      client,
-      setTransferPlan,
-      setPreviewStates,
-      setMigrationError,
-      saved
-    ]
-  )
+      plan: migrationPlan,
+      running: running.current || !!engine?.isActive(),
+      commitFits
+    })
+    if (!answer.ok) throw new Error(answer.reason)
+    // The answer vouched for these, so the callback uses its copies and not
+    // the nullable state it read them from.
+    const source = answer.source
+    const target = answer.destination
+    const coordinator = answer.engine
+    const initial = answer.plan
+    // A converted file's reviewed length is measured, not picked, so identity
+    // decides whether the selection changed.
+    if (
+      !isResuming &&
+      !sameReviewedFiles(
+        initial.items.map((item) => item.selection.file),
+        selectedFiles
+      )
+    )
+      throw new Error(
+        'Selection changed since review. Return to Review & Confirm.'
+      )
+    running.current = true
+    setTransferJobId(initial.id)
+    setIsExecuting(true)
+    setPauseRequested(false)
+    setMigrationError(null)
+    let unsubscribe = () => {}
+    try {
+      // Nobody may be asked to sign in while files are being copied. A lapsed token
+      // becomes that file's answer ("reconnect and continue"), and the import keeps
+      // moving.
+      source.allowInteractiveAuth?.(false)
+      // The snapshot arrives as a frozen copy of the coordinator's own view, so
+      // the screen holds the plan it published rather than taking a second copy
+      // of every item on every report.
+      unsubscribe = coordinator.subscribe((snapshot) => {
+        publishReport({
+          progress: snapshot.progress,
+          plan:
+            snapshot.plan.mechanism === PlanMechanism.Bytes
+              ? snapshot.plan
+              : latestReport.current.plan
+        })
+        if (snapshot.warning) setMigrationError(snapshot.warning)
+      })
+      const storage = client.current ? await client.current.storage : null
+      // The stored preference decides: a callback created before the choice was
+      // ticked still sees it, so a preview is not skipped because React handed the
+      // call an older closure.
+      const chosePreviews = makePreviews || previewsEnabled()
+      if (storage && !isResuming && chosePreviews)
+        await storage.setItem(`preview-consent:${initial.id}`, { version: 1 })
+      const results = isPreviewResuming
+        ? []
+        : await coordinator.executeBytes(initial, source, target)
+      // A resumed import keeps whatever it decided when it started; a fresh one
+      // follows the choice on the review screen.
+      const wantsPreviews =
+        chosePreviews ||
+        !!(storage && (await storage.hasItem(`preview-consent:${initial.id}`)))
+      if (storage && wantsPreviews) {
+        const checkpoint = await readStoredCheckpoint(storage, initial.id)
+        if (checkpoint?.plan.mechanism === PlanMechanism.Bytes) {
+          const states = await runImmediateThumbnails(
+            storage,
+            checkpoint.plan,
+            source,
+            target,
+            setPreviewStates
+          )
+          const unfinished = Object.values(states).some((sizes) =>
+            Object.values(sizes).some(
+              (state) => state === 'waiting' || state === 'needs-checking'
+            )
+          )
+          if (!unfinished && checkpoint.status === ExecutionStatus.Completed)
+            saved.current?.setIncomplete(null)
+          // The pass a previews-only resume came back for is done. Clearing the
+          // flag after a failed pass instead would send the next start down the
+          // copy path, and a completed checkpoint refuses to be executed again.
+          if (!unfinished) setIsPreviewResuming(false)
+        }
+      } else if (
+        coordinator.getSnapshot()?.status === ExecutionStatus.Completed
+      )
+        saved.current?.setIncomplete(null)
+      // The run is over, so its journal may already be compactable. Asking
+      // discover again is what clears a finished import this session.
+      saved.current?.refreshSavedImports()
+      return results
+    } catch (error) {
+      setMigrationError(messageOf(error))
+      throw error
+    } finally {
+      source.allowInteractiveAuth?.(true)
+      unsubscribe()
+      running.current = false
+      setIsExecuting(false)
+      setPauseRequested(false)
+    }
+  }, [
+    engine,
+    sourceProvider,
+    destinationWriter,
+    authenticatedSdk,
+    isResuming,
+    isPreviewResuming,
+    migrationPlan,
+    selectedFiles,
+    makePreviews,
+    client,
+    setTransferPlan,
+    setPreviewStates,
+    setMigrationError,
+    setIsPreviewResuming,
+    saved
+  ])
 
   const pauseImport = useCallback(() => {
     if (!engine?.isActive()) return

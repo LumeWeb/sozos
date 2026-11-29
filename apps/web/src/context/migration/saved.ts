@@ -91,6 +91,10 @@ export function useSavedImports(options: {
     let cancelled = false
     async function discover() {
       const storage = await createTransferStorage('browser')
+      // The sentence describes this pass. A record that has since been deleted or
+      // repaired must not leave its warning on the screen for the rest of the
+      // document.
+      if (!cancelled) setCheckpointError(null)
       try {
         // A finished import no longer needs its journal, only the confirmation
         // it earned. Best effort: anything still being written, checked or
