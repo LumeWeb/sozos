@@ -3,8 +3,10 @@ import {
   approvalDisplay,
   ApprovalDisplay,
   approvalEndpoint,
+  assertConnectionEndpoint,
   connectionEndpoint,
-  getStorageProviders
+  getStorageProviders,
+  indexerName
 } from '@/provider-policy'
 
 /**
@@ -98,4 +100,40 @@ it('uses the choice on screen for a new import, saved record or not', () => {
       providerUrl: ''
     })
   ).toBe('')
+})
+
+it('names the host a saved record points at, whatever its scheme', () => {
+  // The resume line and the approval dialog read this, and a record this build will
+  // refuse to connect to is still a provider the screen has to name.
+  expect(indexerName('https://indexer.example')).toBe('indexer.example')
+  expect(indexerName('https://indexer.example/api')).toBe('indexer.example')
+  expect(indexerName('http://indexer.example')).toBe('indexer.example')
+  expect(indexerName('')).toBe('')
+})
+
+it('opens a connection only on an https endpoint, keeping its path', () => {
+  // The record is answered as written while the screen draws, so the press that
+  // opens the connection is where a plaintext endpoint is refused.
+  expect(assertConnectionEndpoint('https://indexer.example/api')).toBe(
+    'https://indexer.example/api'
+  )
+  expect(
+    assertConnectionEndpoint(
+      connectionEndpoint({
+        resuming: false,
+        savedDeployment: undefined,
+        providerUrl: 'https://sia.storage'
+      })
+    )
+  ).toBe('https://sia.storage')
+  expect(() =>
+    assertConnectionEndpoint(
+      connectionEndpoint({
+        resuming: true,
+        savedDeployment: 'http://indexer.example',
+        providerUrl: 'https://sia.pinner.xyz'
+      })
+    )
+  ).toThrow(/https/)
+  expect(() => assertConnectionEndpoint('indexer.example')).toThrow(/not a URL/)
 })

@@ -7,7 +7,7 @@ import { BrowserSiaTransport } from '@sozos/sia-worker'
 import { createTransferStorage } from '@sozos/persist'
 import { storageApplications } from '@/plugins'
 import { createTargetAccess } from '@/target-access'
-import { connectionEndpoint } from '@/provider-policy'
+import { assertConnectionEndpoint, connectionEndpoint } from '@/provider-policy'
 import { AccountMode } from '@/target-registry'
 import { BIN_LIMITS } from '@/lib/bins'
 import { deviceLanes } from '@/lib/lanes'
@@ -141,11 +141,13 @@ export function useMigrationDestination(options: {
       const plan = selection.current?.migrationPlan
       // A saved import reconnects the account it was made against, whatever the
       // screen last had chosen.
-      const endpoint = connectionEndpoint({
-        resuming: isResuming,
-        savedDeployment: plan?.destination.deployment,
-        providerUrl
-      })
+      const endpoint = assertConnectionEndpoint(
+        connectionEndpoint({
+          resuming: isResuming,
+          savedDeployment: plan?.destination.deployment,
+          providerUrl
+        })
+      )
       if (isResuming && mode !== AccountMode.Existing)
         throw new Error('Reconnect the existing destination account to resume')
       const target = storageApplications.get(targetKey)

@@ -116,10 +116,44 @@ export function connectionEndpoint({
   return providerUrl ? approvalEndpoint(providerUrl) : ''
 }
 
+/** The host an address points at, whatever its scheme, for saying it on screen. */
+function hostOf(address: string): string {
+  try {
+    const url = new URL(address)
+    if (url.hostname.endsWith('.')) url.hostname = url.hostname.slice(0, -1)
+    return url.host
+  } catch {
+    return ''
+  }
+}
+
 /** What the screen calls an indexer the build does not list: the host it points at. */
 export function indexerName(address: string): string {
-  const selected = origin(address)
-  return selected ? selected.replace(/^https:\/\//, '') : ''
+  return hostOf(address)
+}
+
+/**
+ * An endpoint a connection can open on, as it was given.
+ *
+ * A resumed import takes the deployment its plan recorded as written, so the record
+ * is checked here instead of where it was read: the screen draws before any press,
+ * and a refusal belongs on the press that can report it. The path is part of the
+ * endpoint, so only the scheme and the shape are checked.
+ */
+export function assertConnectionEndpoint(endpoint: string): string {
+  let url: URL
+  try {
+    url = new URL(endpoint)
+  } catch {
+    throw new Error(
+      'The storage provider this import was saved with is not a URL'
+    )
+  }
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw new Error(
+      'The storage provider this import was saved with must be an https address'
+    )
+  return endpoint
 }
 
 export function safeApprovalUrl(address: string): string {
