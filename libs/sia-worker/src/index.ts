@@ -80,8 +80,10 @@ export interface WorkerApi {
    */
   retire(): Promise<void>
 }
-/** The optional calls a session can answer, so a caller offers only what exists. */
+/** The calls a session can answer, read from the writer it borrowed. */
 export interface SessionCapabilities {
+  writePacked: boolean
+  writeGroup: boolean
   inspectExisting: boolean
   deleteObject: boolean
 }
@@ -254,6 +256,12 @@ export class BrowserSiaTransport implements SiaTransport {
     }
   }
   private session({ id, capabilities }: SessionHandoff): SiaPackedWriter {
+    // A session from this transport is a packed writer: every consumer hands the
+    // facade to a coordinator that writes, so a writer that cannot take bytes has
+    // no representation as one and is refused at admission. The worker's API
+    // serves reference-only writers; the transport is the write facade.
+    if (!capabilities.writePacked || !capabilities.writeGroup)
+      throw new Error('A Sia session without a packed writer cannot be served')
     const facade: SiaPackedWriter = {
       describe: async () => {
         this.assertOpen()

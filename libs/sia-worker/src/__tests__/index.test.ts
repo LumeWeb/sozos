@@ -3,7 +3,7 @@ import { SiaStorageWriter } from '@sozos/sia-storage'
 import { createWorkerApi } from './test-utils/controlled-factory'
 import { createSiaPackedWriter } from '../binding'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { WorkerApi } from '..'
+import type { SessionCapabilities, WorkerApi } from '..'
 const draft: PackedMetadataDraft = {
   id: 'prepared',
   name: 'a',
@@ -16,7 +16,12 @@ const draft: PackedMetadataDraft = {
 const shards = { dataShards: 1, parityShards: 1 }
 const sessionHandoff = (
   id: string,
-  capabilities = { inspectExisting: true, deleteObject: true }
+  capabilities: SessionCapabilities = {
+    writePacked: true,
+    writeGroup: true,
+    inspectExisting: true,
+    deleteObject: true
+  }
 ) => ({ id, capabilities })
 const boundary = vi.hoisted(() => ({
   api: {
@@ -358,6 +363,8 @@ describe('BrowserSiaTransport', () => {
   it('leaves a call off the session when the worker does not have it', async () => {
     boundary.api.register.mockResolvedValue(
       sessionHandoff('session-A', {
+        writePacked: true,
+        writeGroup: true,
         inspectExisting: true,
         deleteObject: false
       })
@@ -375,6 +382,25 @@ describe('BrowserSiaTransport', () => {
     ])
     expect(session.deleteObject).toBeUndefined()
   })
+  it('refuses a session whose writer cannot take bytes', async () => {
+    boundary.api.register.mockResolvedValue(
+      sessionHandoff('session-A', {
+        writePacked: false,
+        writeGroup: false,
+        inspectExisting: true,
+        deleteObject: true
+      })
+    )
+    await transport.connect(app)
+    await transport.waitForApproval()
+    // Every holder of this transport hands a session to a coordinator that writes,
+    // so a writer that cannot take bytes has no representation as a session and
+    // the transport refuses it.
+    await expect(transport.register('phrase')).rejects.toThrow(
+      'without a packed writer'
+    )
+  })
+
   it('listens for the progress a grouped write posts, and sends the sink nowhere', async () => {
     await transport.connect(app)
     await transport.waitForApproval()
@@ -937,7 +963,12 @@ describe('BrowserSiaTransport', () => {
 const facadeContract: Pick<WorkerApi, 'register'> = {
   register: async () => ({
     id: 'opaque-session-id',
-    capabilities: { inspectExisting: true, deleteObject: true }
+    capabilities: {
+      writePacked: true,
+      writeGroup: true,
+      inspectExisting: true,
+      deleteObject: true
+    }
   })
 }
 void facadeContract

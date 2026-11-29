@@ -48,9 +48,20 @@ it('allows source-only and destination-only reference capabilities without dummy
     description: 'controlled',
     serviceUrl: 'https://app.invalid'
   })
-  const source = (
-    await api.reconnect('https://same.invalid', app(1), new Uint8Array(32))
-  ).id
+  const admitted = await api.reconnect(
+    'https://same.invalid',
+    app(1),
+    new Uint8Array(32)
+  )
+  // A reference account is not a byte writer: the session reports what the
+  // borrowed writer can answer, so no upload is offered behind it.
+  expect(admitted.capabilities).toEqual({
+    writePacked: false,
+    writeGroup: false,
+    inspectExisting: false,
+    deleteObject: false
+  })
+  const source = admitted.id
   const destination = (
     await api.reconnect('https://same.invalid', app(2), new Uint8Array(32))
   ).id

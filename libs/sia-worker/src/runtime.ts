@@ -159,6 +159,8 @@ export function createWorkerApi<
   /** What the session behind an account can answer, read from the writer it borrows. */
   function capabilitiesOf(writer: WorkerSession<Object>): SessionCapabilities {
     return {
+      writePacked: writer.writePacked !== undefined,
+      writeGroup: writer.writeGroup !== undefined,
       inspectExisting: writer.inspectExisting !== undefined,
       deleteObject: writer.deleteObject !== undefined
     }
