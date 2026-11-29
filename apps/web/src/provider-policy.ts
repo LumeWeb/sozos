@@ -90,6 +90,26 @@ export function approvalEndpoint(providerUrl: string): string {
   return listed ? listed.url : parseIndexerAddress(providerUrl)
 }
 
+/**
+ * The endpoint a connection opens on.
+ *
+ * A resumed import reconnects the account it was saved against, and its plan
+ * records the deployment that account lives on: the choice on screen belongs to a
+ * new import, and using it here would write to a different account than the one the
+ * review counted.
+ */
+export function connectionEndpoint({
+  savedDeployment,
+  providerUrl
+}: {
+  savedDeployment: string | undefined
+  providerUrl: string
+}): string {
+  const answer = savedDeployment ?? providerUrl
+  // An empty answer is a screen with no endpoint yet, not an address to refuse.
+  return answer ? approvalEndpoint(answer) : ''
+}
+
 /** What the screen calls an indexer the build does not list: the host it points at. */
 export function indexerName(address: string): string {
   const selected = origin(address)

@@ -7,7 +7,7 @@ import { BrowserSiaTransport } from '@sozos/sia-worker'
 import { createTransferStorage } from '@sozos/persist'
 import { storageApplications } from '@/plugins'
 import { createTargetAccess } from '@/target-access'
-import { approvalEndpoint } from '@/provider-policy'
+import { connectionEndpoint } from '@/provider-policy'
 import { AccountMode } from '@/target-registry'
 import { BIN_LIMITS } from '@/lib/bins'
 import { deviceLanes } from '@/lib/lanes'
@@ -138,12 +138,17 @@ export function useMigrationDestination(options: {
         throw new Error(
           'Finish or cancel the current destination connection first'
         )
-      const endpoint = approvalEndpoint(providerUrl)
+      const plan = selection.current?.migrationPlan
+      // A saved import reconnects the account it was made against, whatever the
+      // screen last had chosen.
+      const endpoint = connectionEndpoint({
+        savedDeployment: isResuming ? plan?.destination.deployment : undefined,
+        providerUrl
+      })
       if (isResuming && mode !== AccountMode.Existing)
         throw new Error('Reconnect the existing destination account to resume')
       const target = storageApplications.get(targetKey)
       if (!target) throw new Error('Choose a valid registered destination app')
-      const plan = selection.current?.migrationPlan
       if (isResuming && plan?.destination.adapter !== target.key)
         throw new Error('Destination does not match the saved migration')
       const flow = createTargetAccess(getClient(endpoint).transport, target)

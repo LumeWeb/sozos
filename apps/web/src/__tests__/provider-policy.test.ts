@@ -3,6 +3,7 @@ import {
   approvalDisplay,
   ApprovalDisplay,
   approvalEndpoint,
+  connectionEndpoint,
   getStorageProviders
 } from '@/provider-policy'
 
@@ -32,4 +33,41 @@ it('answers an indexer the build does not name', () => {
 it('refuses an address that is not an https origin', () => {
   expect(() => approvalEndpoint('http://indexer.example')).toThrow(/https/)
   expect(() => approvalEndpoint('not an address')).toThrow(/https/)
+})
+
+it('reconnects a saved import to the deployment its plan recorded', () => {
+  // The screen's choice belongs to a new import: a resume that used it would write
+  // to whichever account that provider holds.
+  expect(
+    connectionEndpoint({
+      savedDeployment: 'https://indexer.example',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://indexer.example')
+  expect(
+    connectionEndpoint({
+      savedDeployment: 'https://sia.storage',
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://sia.storage')
+})
+
+it('uses the choice on screen when nothing was saved', () => {
+  expect(
+    connectionEndpoint({
+      savedDeployment: undefined,
+      providerUrl: 'https://sia.pinner.xyz'
+    })
+  ).toBe('https://sia.pinner.xyz')
+  expect(
+    connectionEndpoint({
+      savedDeployment: undefined,
+      providerUrl: 'https://indexer.example'
+    })
+  ).toBe('https://indexer.example')
+  // A field nobody has typed into yet leaves the screen with no endpoint to approve
+  // against, which is not an address to refuse.
+  expect(
+    connectionEndpoint({ savedDeployment: undefined, providerUrl: '' })
+  ).toBe('')
 })
