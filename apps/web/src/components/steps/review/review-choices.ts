@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   Decision,
   isCollisionSkip,
@@ -77,11 +77,6 @@ export interface ReviewChoices {
   chooseAll(decision: Decision): Promise<void>
 }
 
-const isSkipChoice = (plan: ByteTransferPlan, path: string) =>
-  plan.items.some(
-    (item) => item.selection.file.path === path && isCollisionSkip(item)
-  )
-
 /** The three lists a review holds, as the coordinator takes them. */
 interface ChoiceLists {
   skips: string[]
@@ -132,34 +127,47 @@ export function useReviewChoices({
     replace: !!writer?.overwrite,
     version: !!writer?.versions
   }
-  const paths = plan?.items.map((item) => item.selection.file.path) ?? []
-  const skipped = plan ? paths.filter((path) => isSkipChoice(plan, path)) : []
-  const actionOf = (path: string) =>
-    plan?.items.find((item) => item.selection.file.path === path)?.selection
-      .conflict?.action
-  const replaced = paths.filter((path) => {
-    const action = actionOf(path)
-    return action === 'overwrite-current' || action === 'replace-if-current'
-  })
-  const versioned = paths.filter((path) => actionOf(path) === 'add-version')
-  const existing = [...new Set(observed.map((file) => file.path))].filter(
-    (path) => paths.includes(path)
-  )
-  const unresolved = existing.filter(
-    (path) =>
-      !skipped.includes(path) &&
-      !replaced.includes(path) &&
-      !versioned.includes(path)
-  )
-  // A reviewed replacement whose file the destination no longer shows cannot be
-  // carried out as written: the destination would be asked to replace something
-  // nobody looked at.
-  const stale = replaced.filter(
-    (path) => !observed.some((file) => file.path === path)
-  )
-
-  const idsFor = (path: string) =>
-    observed.filter((file) => file.path === path).map((file) => file.id)
+  // One pass over the plan and one over the check: an import holds thousands of
+  // files and this hook reads again on every press, so no path may scan the list
+  // it came from.
+  const { skipped, replaced, versioned, unresolved, stale, idsFor } =
+    useMemo(() => {
+      const paths: string[] = []
+      const skips: string[] = []
+      const replacements: string[] = []
+      const versions: string[] = []
+      for (const item of plan?.items ?? []) {
+        const path = item.selection.file.path
+        paths.push(path)
+        if (isCollisionSkip(item)) skips.push(path)
+        const action = item.selection.conflict?.action
+        if (action === 'overwrite-current' || action === 'replace-if-current')
+          replacements.push(path)
+        else if (action === 'add-version') versions.push(path)
+      }
+      const present = new Set(paths)
+      const held = new Set<string>()
+      const ids = new Map<string, string[]>()
+      for (const file of observed) {
+        held.add(file.path)
+        const known = ids.get(file.path)
+        if (known) known.push(file.id)
+        else ids.set(file.path, [file.id])
+      }
+      const decided = new Set([...skips, ...replacements, ...versions])
+      const existing = [...held].filter((path) => present.has(path))
+      return {
+        skipped: skips,
+        replaced: replacements,
+        versioned: versions,
+        unresolved: existing.filter((path) => !decided.has(path)),
+        // A reviewed replacement whose file the destination no longer shows cannot
+        // be carried out as written: the destination would be asked to replace
+        // something nobody looked at.
+        stale: replacements.filter((path) => !held.has(path)),
+        idsFor: (path: string) => ids.get(path) ?? []
+      }
+    }, [observed, plan])
 
   /**
    * Save one complete answer.
