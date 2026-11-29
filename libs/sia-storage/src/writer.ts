@@ -393,6 +393,9 @@ export function createPackedWriter<Object extends WritableObject>(
         )
         const upload = openUpload(options, payload)
         uploads.add(upload)
+        // Finalize consumes the handle, including when it rejects. Until it is called
+        // the buffers are still this writer's to release.
+        let committed = false
         const accepted: {
           index: number
           source: ReturnType<typeof observeSource>
@@ -414,15 +417,20 @@ export function createPackedWriter<Object extends WritableObject>(
               // it had buffered but not committed. That is this object's failure;
               // the packer is still usable, so the rest of the group continues.
               if (!source.failure()) throw error
+              const failure =
+                source.failure() instanceof Error
+                  ? (source.failure() as Error).message
+                  : String(source.failure())
+              // The source cannot be read again, so it is released here rather than
+              // left locked for the rest of the group.
+              // oxlint-disable-next-line no-await-in-loop
+              await source.settle(failure).catch(() => {})
               decided(index, {
                 success: false,
                 effect: 'not-committed',
                 retryable: true,
                 acknowledgedObjectIds: [],
-                error:
-                  source.failure() instanceof Error
-                    ? (source.failure() as Error).message
-                    : String(source.failure())
+                error: failure
               })
               continue
             }
@@ -432,13 +440,16 @@ export function createPackedWriter<Object extends WritableObject>(
               source.consumed() !== write.metadata.size ||
               !matchedCount(consumed, source.consumed())
             ) {
+              const mismatch =
+                'Sia Storage stream did not completely match the reviewed size'
+              // oxlint-disable-next-line no-await-in-loop
+              await source.settle(mismatch).catch(() => {})
               decided(index, {
                 success: false,
                 effect: 'not-committed',
                 retryable: true,
                 acknowledgedObjectIds: [],
-                error:
-                  'Sia Storage stream did not completely match the reviewed size'
+                error: mismatch
               })
               continue
             }
@@ -455,6 +466,7 @@ export function createPackedWriter<Object extends WritableObject>(
           atCommit = true
           let originals: Object[]
           const sealStart = clock()
+          committed = true
           try {
             originals = await upload.finalize()
             seal.ms = since(sealStart)
@@ -499,6 +511,18 @@ export function createPackedWriter<Object extends WritableObject>(
             }
           }
         } finally {
+          if (!committed) {
+            try {
+              upload.cancel?.()
+            } catch {
+              /* Releasing is best effort; the group's outcome is already decided. */
+            }
+            try {
+              upload.free?.()
+            } catch {
+              /* Releasing is best effort; the group's outcome is already decided. */
+            }
+          }
           uploads.delete(upload)
         }
         return writes.map((_, index) => outcomes[index]!)

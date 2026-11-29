@@ -169,6 +169,60 @@ it('blames only the object whose source failed, and finishes the rest of the gro
   expect(results[2]).toMatchObject({ success: true })
 })
 
+it('releases the source stream of an object that failed, so nothing stays locked', async () => {
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const data = bytes(2_000)
+  const failing = source(data, { failAfter: 1024 })
+  await writer.writeGroup!(
+    [
+      { data: failing, metadata: metadata('a.jpg', data.byteLength) },
+      { data: source(data), metadata: metadata('b.jpg', data.byteLength) }
+    ],
+    options
+  )
+  // A locked stream cannot be read or cancelled again by whoever owns it.
+  expect(failing.locked).toBe(false)
+})
+
+it('frees the packed upload a group abandoned before it committed', async () => {
+  // Every add fails, so nothing is sealed: the handle's native slab buffers belong to
+  // the process until they are released, and dispose() can no longer reach them once
+  // the group has let go of the handle.
+  const cancel = vi.fn()
+  const free = vi.fn()
+  const writer = createPackedWriter({
+    uploadPacked: () => ({
+      async add() {
+        throw new Error('native add failed')
+      },
+      async finalize() {
+        throw new Error('finalize must not run')
+      },
+      cancel,
+      free
+    }),
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const results = await writer.writeGroup!(
+    [
+      {
+        data: source(bytes(400), { failAfter: 0 }),
+        metadata: metadata('a.jpg', 400)
+      }
+    ],
+    options
+  )
+  expect(results[0]).toMatchObject({ success: false })
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(free).toHaveBeenCalledTimes(1)
+})
+
 it('reports where a group’s time went, per file and per commit', async () => {
   const sdk = packer()
   const writer = createPackedWriter({
