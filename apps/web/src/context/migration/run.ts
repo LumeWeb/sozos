@@ -339,6 +339,10 @@ export function useMigrationRun(options: {
           )
           if (!unfinished && checkpoint.status === ExecutionStatus.Completed)
             saved.current?.setIncomplete(null)
+          // The pass a previews-only resume came back for is done. Clearing the
+          // flag after a failed pass instead would send the next start down the
+          // copy path, and a completed checkpoint refuses to be executed again.
+          if (!unfinished) setIsPreviewResuming(false)
         }
       } else if (
         coordinator.getSnapshot()?.status === ExecutionStatus.Completed
@@ -372,6 +376,7 @@ export function useMigrationRun(options: {
     setTransferPlan,
     setPreviewStates,
     setMigrationError,
+    setIsPreviewResuming,
     saved
   ])
 
