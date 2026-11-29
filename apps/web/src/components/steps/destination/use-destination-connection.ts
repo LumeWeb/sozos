@@ -8,6 +8,7 @@ import { storageApplications } from '@/plugins'
 import {
   ApprovalDisplay,
   approvalDisplay,
+  connectionEndpoint,
   getStorageProviders,
   indexerName
 } from '@/provider-policy'
@@ -40,13 +41,21 @@ export function useDestinationConnection() {
     completeTargetAccess,
     cancelTargetAccess,
     leaveResume,
-    isResuming
+    isResuming,
+    migrationPlan
   } = useMigration()
   const targets = storageApplications.list()
   const providers = getStorageProviders()
 
   const [targetKey, setTargetKey] = useState(targets[0]?.key ?? '')
-  const [providerUrl, setProviderUrl] = useState(providers[0]?.url ?? '')
+  const [chosenUrl, setProviderUrl] = useState(providers[0]?.url ?? '')
+  // A resumed import answers with the deployment its plan recorded, so the provider
+  // rows describe a choice only a new import has.
+  const providerUrl = connectionEndpoint({
+    resuming: isResuming,
+    savedDeployment: migrationPlan?.destination.deployment,
+    providerUrl: chosenUrl
+  })
   // The attempt: which stage it is in and what that stage carries. The two
   // fields below are the person's own input, which outlives any one attempt.
   const [attempt, dispatch] = useReducer(attemptReducer, IDLE_ATTEMPT)
@@ -110,6 +119,8 @@ export function useDestinationConnection() {
     )
       return
     const epoch = attemptEpoch.current
+    // A new set of words is not the set an earlier tick acknowledged.
+    if (chosen === AccountMode.Create) setSavedWords(false)
     dispatch({ kind: AttemptAction.Chose, mode: chosen })
     if (chosen === AccountMode.Create) {
       try {

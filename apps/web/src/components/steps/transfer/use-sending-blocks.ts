@@ -76,7 +76,12 @@ export function useSendingBlocks(
       if (!live.has(each)) seen.current.delete(each)
     for (const block of blocks) {
       const each = key(block)
-      seen.current.set(each, { at: Date.now(), elapsedMs: block.elapsedMs })
+      // The array is rebuilt on every render, so the same number arriving again is
+      // this screen drawing, not the destination reporting: the clock keeps the
+      // moment the number was first seen and goes on counting from it.
+      const reported = seen.current.get(each)
+      if (!reported || reported.elapsedMs !== block.elapsedMs)
+        seen.current.set(each, { at: Date.now(), elapsedMs: block.elapsedMs })
       const previous = peak.current.get(each)
       // A new commit restarts its elapsed clock; that is how a new block is told
       // apart from the same block reporting again.
@@ -92,7 +97,9 @@ export function useSendingBlocks(
     }
     const interval = setInterval(() => setTick((value) => value + 1), 1000)
     return () => clearInterval(interval)
-    // Keyed by the blocks' own numbers: the array is rebuilt on every publish.
+    // The array identity is not a fact about a block; the loop above is idempotent
+    // for a block that reported nothing new, so a render for another reason costs
+    // one pass and moves no number.
   }, [blocks, isExecuting])
 
   const elapsedFor = (block: SendingProgress) => {

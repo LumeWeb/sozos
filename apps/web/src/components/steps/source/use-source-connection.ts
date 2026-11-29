@@ -40,8 +40,11 @@ function connectionState(
   connecting: string | null
 ): SourceState {
   if (connectedName) return SourceState.Connected
-  if (expiredProvider) return SourceState.NeedsReconnect
-  return connecting ? SourceState.Connecting : SourceState.Disconnected
+  // An attempt in flight is the state the person is in, even when the last thing
+  // that happened was an expiry: the connecting card is the only one that carries
+  // the way out of a window that never answers.
+  if (connecting) return SourceState.Connecting
+  return expiredProvider ? SourceState.NeedsReconnect : SourceState.Disconnected
 }
 
 /** A drive waiting for an answer, and what its own last press said. */
@@ -260,6 +263,22 @@ export function useSourceConnection() {
   }
 
   /**
+   * Leave this drive to sign into another one, keeping what this tab signed into.
+   *
+   * The selection goes, because it belongs to the drive being left; the stored
+   * sessions stay, because comparing two drives is not a request to sign out of
+   * either. Undoing a selection costs a walk, and a sign-in costs a password.
+   */
+  function switchDrive() {
+    if (busy || isResuming) return
+    closeSource()
+    setSelectedFiles([])
+    setTransferPlan(null)
+    setNotice(null)
+    setExpiredProvider(null)
+  }
+
+  /**
    * Drop the chosen drive but keep the Sia connection and any saved import.
    *
    * Every stored drive session goes, including ones this tab is no longer using:
@@ -448,6 +467,7 @@ export function useSourceConnection() {
     connect,
     continueSignIn,
     cancelSignIn,
+    switchDrive,
     disconnect,
     closeForm,
     answerSignIn,

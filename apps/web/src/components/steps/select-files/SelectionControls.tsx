@@ -106,8 +106,11 @@ export function ContinueBar({
   waiting: boolean
   onReview: () => void
 }) {
-  const { selectedFiles, scanning } = selection
+  const { selectedFiles, scanning, busyFolderId } = selection
   const count = selectedFiles.length
+  // The same three reasons the toolbar works for: a drive walked, a folder read,
+  // nothing picked.
+  const assembling = waiting || scanning || busyFolderId !== null
   return (
     <div
       data-slot="continue-bar"
@@ -119,21 +122,17 @@ export function ContinueBar({
           role="status"
           aria-label="Selected file count"
         >
-          {waiting || scanning
+          {assembling
             ? 'Checking your drive…'
             : `${plural(count, 'file selected', 'files selected')}`}
         </b>
         <p className="m-0 mt-1 text-caption text-ink-faint">
-          {waiting || scanning
+          {assembling
             ? 'Selection appears when the check is complete'
             : `${describeSelectionSize(selectedFiles)} · Review before copying`}
         </p>
       </div>
-      <Button
-        size="app"
-        disabled={waiting || scanning || !count}
-        onClick={onReview}
-      >
+      <Button size="app" disabled={assembling || !count} onClick={onReview}>
         Review selected files →
       </Button>
     </div>

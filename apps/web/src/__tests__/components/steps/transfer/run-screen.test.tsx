@@ -121,5 +121,9 @@ it('renders the run that a finished snapshot describes, not an empty card', asyn
   await expect
     .element(page.getByRole('button', { name: 'Pause import' }))
     .not.toBeInTheDocument()
+  // Nothing is arriving, so there is nothing to keep the tab open for.
+  await expect
+    .element(page.getByText(/Keep this tab open/))
+    .not.toBeInTheDocument()
   expect(container.querySelector('[data-slot="region-swap"]')).toBeTruthy()
 })

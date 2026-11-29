@@ -1,7 +1,11 @@
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ItemState, PlanMechanism, Placement } from '@sozos/contracts'
-import type { ByteTransferPlan, FileResource } from '@sozos/contracts'
+import type {
+  ByteTransferPlan,
+  FileResource,
+  ItemOutcome
+} from '@sozos/contracts'
 import { ReviewDialog } from '@/components/steps/review/ReviewDialog'
 
 /**
@@ -16,7 +20,8 @@ import { ReviewDialog } from '@/components/steps/review/ReviewDialog'
 
 const store = vi.hoisted(() => ({
   finishReview: vi.fn(async () => {}),
-  items: [] as { state: ItemState }[]
+  choicesBusy: false,
+  items: [] as { state: ItemState; outcome?: ItemOutcome }[]
 }))
 
 vi.mock('@/context', () => ({
@@ -58,7 +63,7 @@ vi.mock('@/components/steps/review/review-choices', async (importOriginal) => ({
     versioned: [],
     stale: [],
     capabilities: { replace: true, version: true },
-    busy: false,
+    busy: store.choicesBusy,
     result: null,
     decisionFor: () => 'skip',
     choose: vi.fn(async () => {}),
@@ -104,9 +109,10 @@ function plan(): ByteTransferPlan {
         revision: '1'
       },
       outcome:
-        item.state === ItemState.Skipped
+        item.outcome ??
+        (item.state === ItemState.Skipped
           ? { kind: 'known-not-committed', reason: 'collision-skipped' }
-          : undefined
+          : undefined)
     })),
     totalSize: 0,
     itemCount: store.items.length,
@@ -121,6 +127,7 @@ function plan(): ByteTransferPlan {
 
 afterEach(() => {
   store.finishReview.mockClear()
+  store.choicesBusy = false
   store.items = []
 })
 
@@ -172,4 +179,41 @@ it('says nothing was copied when every file was skipped', async () => {
   expect(dialog.element().textContent).toContain(
     'You skipped 2 files, so nothing will be copied.'
   )
+})
+
+it('offers the finish press when every file left is one nobody could confirm', async () => {
+  // The start is disabled for want of a runnable file, so finishing is the only
+  // press that closes this review: without it the resume reminder stays for good.
+  store.items = [
+    { state: ItemState.Failed, outcome: { kind: 'unknown' } as ItemOutcome }
+  ]
+  await mount()
+  await userEvent.click(page.getByRole('button', { name: 'Finish review' }))
+  const dialog = await page.getByRole('dialog', {
+    name: 'Finish without the file that needs checking?'
+  })
+  expect(dialog.element().textContent).toContain(
+    '1 file needs checking, and Sozos won’t copy it again on its own.'
+  )
+})
+
+it('holds the finish press while a choice is still saving', async () => {
+  // A finish hides the reminder before the saved plan has settled, so the two
+  // exits answer to the same gate.
+  store.items = [{ state: ItemState.Completed }]
+  store.choicesBusy = true
+  await mount()
+  await expect
+    .element(page.getByRole('button', { name: 'Finish review' }))
+    .toBeDisabled()
+})
+
+it('offers the finish press for a file a run died on', async () => {
+  // The saved plan keeps it in progress, so nothing is runnable and the start is
+  // disabled: without this press the reminder has no way out.
+  store.items = [{ state: ItemState.InProgress }]
+  await mount()
+  await expect
+    .element(page.getByRole('button', { name: 'Finish review' }))
+    .toBeEnabled()
 })

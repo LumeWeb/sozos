@@ -1,7 +1,7 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { plural } from '@/lib/many'
-import { RunPhase } from './run-figures'
+import { isStopped, RunPhase } from './run-figures'
 
 /**
  * Everything the run has to say beyond a row and a count.
@@ -28,7 +28,10 @@ export function RunNotices({
   onStartAnother: () => void
 }) {
   const nothing = phase === RunPhase.Nothing
-  const finished = phase === RunPhase.Complete || phase === RunPhase.Previews
+  // Every end of a run offers the next one, not only the good one: a person whose
+  // copies are unconfirmed or still waiting is the one the notice tells to check
+  // Sia before another attempt, and this is the press it is talking about.
+  const finished = isStopped(phase)
   return (
     <>
       {migrationError && (

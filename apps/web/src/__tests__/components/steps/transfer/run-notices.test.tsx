@@ -44,3 +44,54 @@ it('names a failed commit once, as the block it was, and offers no blind retry',
     .element(page.getByRole('button', { name: /Retry|Try again/i }))
     .not.toBeInTheDocument()
 })
+
+it('offers the next import from a run that ended badly, not only a good one', async () => {
+  // A person whose copies are unconfirmed or still waiting is the one the notice
+  // tells to check Sia before another attempt: the press it names is this one.
+  await render(
+    <RunNotices
+      phase={RunPhase.Checking}
+      importCount={2}
+      migrationError={null}
+      unknown={2}
+      blockFailure={undefined}
+      onStartAnother={vi.fn()}
+    />
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Start another import' }))
+    .toBeVisible()
+})
+
+it('offers the next import after a run stopped with files still waiting', async () => {
+  await render(
+    <RunNotices
+      phase={RunPhase.Interrupted}
+      importCount={2}
+      migrationError={null}
+      unknown={0}
+      blockFailure={undefined}
+      onStartAnother={vi.fn()}
+    />
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Start another import' }))
+    .toBeVisible()
+})
+
+it('keeps the next import off a run that is only paused', async () => {
+  await render(
+    <RunNotices
+      phase={RunPhase.Paused}
+      importCount={2}
+      migrationError={null}
+      unknown={0}
+      blockFailure={undefined}
+      onStartAnother={vi.fn()}
+    />
+  )
+
+  await expect
+    .element(page.getByRole('button', { name: 'Start another import' }))
+    .not.toBeInTheDocument()
+})

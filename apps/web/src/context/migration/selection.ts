@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { inspectSelectedFile, type CloudProvider } from '@sozos/cloud'
 import type {
@@ -90,7 +90,12 @@ export function useMigrationSelection(options: {
   )
   const [isPreviewResuming, setIsPreviewResuming] = useState(false)
 
-  const selectionKey = JSON.stringify(selectedFiles)
+  // The key follows the selection, not the render: the provider re-renders on every
+  // report, and the selection is what a review is compared against.
+  const selectionKey = useMemo(
+    () => JSON.stringify(selectedFiles),
+    [selectedFiles]
+  )
   const preparation = useRef<{
     active: boolean
     generation: number
@@ -170,8 +175,11 @@ export function useMigrationSelection(options: {
       owner.active &&
       owner.generation === request.generation &&
       owner.request === request &&
-      sameReviewInputs(owner.inputs, inputs) &&
-      JSON.stringify(selectedFiles) === selectionKey
+      // The owner's inputs are the committed tree's, and they carry the selection
+      // key this request was built from: comparing the closure's own files to its
+      // own key would say nothing, and saying it once per file costs the whole
+      // selection each time.
+      sameReviewInputs(owner.inputs, inputs)
     owner.request = request
     request.promise = engine
       .prepareBytes(

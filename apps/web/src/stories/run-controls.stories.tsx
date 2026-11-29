@@ -6,9 +6,11 @@ import { RunPhase } from '@/components/steps/transfer/run-figures'
 /**
  * The one control the run screen offers, one story per phase.
  *
- * The rule these stories make visible: a button that would do nothing is left out. Running offers Pause; pausing offers the same press disabled, because
- * the request is in flight; paused and interrupted offer Continue; complete
- * offers nothing, because the work has finished.
+ * The rule these stories make visible: a button that would do nothing is left out.
+ * Running offers Pause; pausing offers the same press disabled, because the
+ * request is in flight; paused offers Continue, because the engine still holds the
+ * job. A run that stopped offers nothing here: the loop that `continue` unpauses
+ * has returned, and the run notices carry the next import instead.
  */
 const meta = {
   title: 'Import/Run controls',
@@ -26,7 +28,7 @@ export const APauseRequestIsStillAPress: Story = {
   args: { phase: RunPhase.Pausing }
 }
 export const PausedOffersContinue: Story = { args: { phase: RunPhase.Paused } }
-export const AnInterruptedRunOffersContinue: Story = {
+export const AnInterruptedRunHasNothingToPress: Story = {
   args: { phase: RunPhase.Interrupted }
 }
 export const NothingLeftToAskAbout: Story = {

@@ -19,7 +19,11 @@ import { ReviewSummary } from '@/components/steps/review/ReviewSummary'
 const meta = {
   title: 'Review/Summary',
   component: ReviewSummary,
-  args: { sourceName: 'Dropbox', destinationName: 'Sia app' },
+  args: {
+    sourceName: 'Dropbox',
+    destinationName: 'Sia app',
+    groupedReplacements: true
+  },
   // Rendered inside the frame the app gives it, so the edge is the app's edge.
   parameters: { frame: 'panel' }
 } satisfies Meta<typeof ReviewSummary>
