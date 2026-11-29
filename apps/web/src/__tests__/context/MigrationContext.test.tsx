@@ -317,6 +317,15 @@ it('does not reconnect accounts from an unversioned checkpoint', async () => {
  * connections' value is what makes that true: a reader cannot subscribe to a
  * field the value does not have.
  */
+it('starts a copy without a confirmation nobody asks for', () => {
+  // The start reads the same answer the button does, so a second flag a caller
+  // could set and nothing could read would describe a gate this build does not
+  // have.
+  expectTypeOf<
+    Parameters<MigrationContextValue['startMigration']>
+  >().toEqualTypeOf<[]>()
+})
+
 it('keeps a copy report out of what the connections are described by', async () => {
   expectTypeOf<MigrationContextValue>().not.toHaveProperty('progress')
   expectTypeOf<MigrationContextValue>().not.toHaveProperty('setProgress')
