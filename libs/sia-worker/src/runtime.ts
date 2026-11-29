@@ -253,6 +253,20 @@ export function createWorkerApi<
         bytes.fill(0)
       }
     },
+    /**
+     * What the session behind this address can do.
+     *
+     * A capability that is absent is not an error to discover later: the caller reads
+     * this to decide whether an action exists at all.
+     */
+    capabilities(id) {
+      return own(async () =>
+        session(id).access.withSession((writer) => ({
+          inspectExisting: writer.inspectExisting !== undefined,
+          deleteObject: writer.deleteObject !== undefined
+        }))
+      )
+    },
     describe(id) {
       return own(() =>
         session(id).access.withSession((value) => {

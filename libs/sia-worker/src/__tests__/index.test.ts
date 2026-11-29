@@ -24,6 +24,7 @@ const boundary = vi.hoisted(() => ({
     generateRecoveryPhrase: vi.fn(),
     writePacked: vi.fn(),
     writeGroupPacked: vi.fn(),
+    capabilities: vi.fn(),
     inspectExisting: vi.fn(),
     deleteObject: vi.fn(),
     inspectReference: vi.fn(),
@@ -83,6 +84,10 @@ describe('BrowserSiaTransport', () => {
     boundary.api.register.mockResolvedValue('session-A')
     boundary.api.reconnect.mockResolvedValue('session-B')
     boundary.api.retire.mockResolvedValue(undefined)
+    boundary.api.capabilities.mockResolvedValue({
+      inspectExisting: true,
+      deleteObject: true
+    })
   })
   afterEach(() => transport.dispose())
   it('reference facades reject foreign owners rather than treating authenticated-looking descriptors as capabilities', async () => {
@@ -306,6 +311,24 @@ describe('BrowserSiaTransport', () => {
       '/file'
     ])
     expect(boundary.api.writePacked).not.toHaveBeenCalled()
+  })
+  it('leaves a call off the session when the worker does not have it', async () => {
+    boundary.api.capabilities.mockResolvedValue({
+      inspectExisting: true,
+      deleteObject: false
+    })
+    await transport.connect(app)
+    await transport.waitForApproval()
+    const session = await transport.register('phrase')
+    // Feature detection decides whether the action exists: a call that only ever
+    // answers with a refusal behind the boundary is not a capability.
+    expect(Object.keys(session)).toEqual([
+      'describe',
+      'inspectExisting',
+      'writePacked',
+      'writeGroup'
+    ])
+    expect(session.deleteObject).toBeUndefined()
   })
   it('listens for the progress a grouped write posts, and sends the sink nowhere', async () => {
     await transport.connect(app)

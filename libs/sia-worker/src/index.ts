@@ -75,10 +75,17 @@ export interface WorkerApi {
     writes: readonly GroupedPackedWrite[],
     options: Parameters<WriteGroup>[1]
   ): Promise<readonly PackedWriteResult[]>
+  /** Which optional calls the session behind this address can answer. */
+  capabilities(sessionId: SessionId): Promise<SessionCapabilities>
   /** Fence admission; drain native operations and currently received stream cleanup.
    * Raw RPC users must separately own their original transferred producer's drain.
    */
   retire(): Promise<void>
+}
+/** The optional calls a session can answer, so a caller offers only what exists. */
+export interface SessionCapabilities {
+  inspectExisting: boolean
+  deleteObject: boolean
 }
 export interface SiaTransport {
   initSia(): Promise<void>
@@ -243,22 +250,32 @@ export class BrowserSiaTransport implements SiaTransport {
       throw error
     }
   }
-  private session(id: SessionId): SiaPackedWriter {
+  private async session(id: SessionId): Promise<SiaPackedWriter> {
+    const capabilities = await this.observe(this.api.capabilities(id))
+    this.assertOpen()
     const facade: SiaPackedWriter = {
       describe: async () => {
         this.assertOpen()
         return this.observe(this.api.describe(id))
       },
-      inspectExisting: async (paths) => {
-        this.assertOpen()
-        return this.observe(
-          this.api.inspectExisting(id, structuredClone(paths))
-        )
-      },
-      deleteObject: async (objectId) => {
-        this.assertOpen()
-        return this.observe(this.api.deleteObject(id, objectId))
-      },
+      ...(capabilities.inspectExisting
+        ? {
+            inspectExisting: async (paths: readonly string[]) => {
+              this.assertOpen()
+              return this.observe(
+                this.api.inspectExisting(id, structuredClone(paths))
+              )
+            }
+          }
+        : {}),
+      ...(capabilities.deleteObject
+        ? {
+            deleteObject: async (objectId: string) => {
+              this.assertOpen()
+              return this.observe(this.api.deleteObject(id, objectId))
+            }
+          }
+        : {}),
       writePacked: async (data, metadata, options) => {
         this.assertOpen()
         const source = ownSource(data, this.closed.signal)
