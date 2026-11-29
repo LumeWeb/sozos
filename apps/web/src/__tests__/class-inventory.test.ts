@@ -117,10 +117,12 @@ function collect(sources: Source[]) {
     // An interpolation holding prose ("No drive yet") contributes no class.
     if (/\s/.test(text) && !/[-[:]/.test(text)) return
     for (const token of text.split(/\s+/)) {
-      if (!token || token.includes('$') || token.includes('/')) continue
+      if (!token || token.includes('$')) continue
       // A class starts and ends with something a selector can end on; `variant:`
-      // and `cn(` are punctuation from the expression and are stripped.
-      if (!/^[a-z[!].*[a-z0-9\]]$/i.test(token)) continue
+      // and `cn(` are punctuation from the expression and are skipped. A
+      // negative utility starts with a hyphen and a slash holds an opacity or a
+      // fraction, so both belong to the class.
+      if (!/^-?[a-z[!].*[a-z0-9\].%]$/i.test(token)) continue
       if (!/^[a-z0-9!_\-[\]/:.,#%&*+>~=]+$/.test(token)) continue
       if (!candidates.has(token)) candidates.set(token, file)
     }
@@ -282,6 +284,22 @@ describe('class names in markup', () => {
       'gap-2',
       'relative',
       'text-nosuchtoken'
+    ])
+  })
+
+  it('reads a negative utility and a slash-modified one as a class', () => {
+    const { candidates } = collect([
+      {
+        path: 'row.tsx',
+        text: "<div className={cn('-mx-4 bg-muted/50', '-mx-44', 'bg-muted/51')} />"
+      }
+    ])
+
+    expect([...candidates.keys()].sort()).toEqual([
+      '-mx-4',
+      '-mx-44',
+      'bg-muted/50',
+      'bg-muted/51'
     ])
   })
 
