@@ -26,12 +26,16 @@ export function finishCopy(facts: {
   blocked: number
 }): FinishCopy {
   if (facts.blocked > 0) {
-    const files = many(facts.blocked, 'file')
     const one = facts.blocked === 1
     return {
-      title: 'Finish with files nobody could confirm?',
+      title: one
+        ? 'Finish without the file nobody could confirm?'
+        : `Finish without the ${many(facts.blocked, 'file')} nobody could confirm?`,
       body: [
-        `${files} could not be confirmed, so ${one ? 'it was' : 'they were'} not copied. Check ${one ? 'it' : 'them'} in your Sia app before another attempt.`,
+        // An unconfirmed write may have landed, so the sentence says what is
+        // known — nobody could confirm it — and never that it was not copied.
+        `${many(facts.blocked, 'file')} could not be confirmed as copied. Check ${one ? 'it' : 'them'} in your Sia app before another attempt.`,
+        ...landedCopy(facts),
         KEEPS
       ]
     }
@@ -44,12 +48,29 @@ export function finishCopy(facts: {
         KEEPS
       ]
     }
-  const skipped = facts.skipped ? ` and ${facts.skipped} skipped` : ''
   return {
     title: 'Mark this import finished?',
-    body: [
-      `${many(facts.completed, 'file')} completed${skipped}. Nothing remains to copy. Your file history stays saved in this browser.`,
-      KEEPS
+    body: [...landedCopy(facts), KEEPS]
+  }
+}
+
+/**
+ * What the files that did not need a decision did.
+ *
+ * Empty for a plan where nothing landed and nothing was skipped: there the blocked
+ * sentence is the whole account, and a clause about zero files would answer a
+ * question the person did not ask.
+ */
+function landedCopy(facts: { completed: number; skipped: number }): string[] {
+  if (facts.completed > 0) {
+    const skipped = facts.skipped ? ` and ${facts.skipped} skipped` : ''
+    return [
+      `${many(facts.completed, 'file')} completed${skipped}. Nothing remains to copy. Your file history stays saved in this browser.`
     ]
   }
+  if (facts.skipped > 0)
+    return [
+      `Your skip choices for ${many(facts.skipped, 'file')} stay saved in this browser.`
+    ]
+  return []
 }

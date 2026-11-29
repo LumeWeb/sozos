@@ -190,10 +190,10 @@ it('offers the finish press when every file left is one nobody could confirm', a
   await mount()
   await userEvent.click(page.getByRole('button', { name: 'Finish review' }))
   const dialog = await page.getByRole('dialog', {
-    name: 'Finish with files nobody could confirm?'
+    name: 'Finish without the file nobody could confirm?'
   })
   expect(dialog.element().textContent).toContain(
-    '1 file could not be confirmed, so it was not copied.'
+    '1 file could not be confirmed as copied.'
   )
 })
 
