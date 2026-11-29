@@ -5,20 +5,24 @@ import { createSiaPackedWriter } from '../binding'
 async function fixture() {
   const remote = new Uint8Array([0, 255, 19])
   const destination: number[][] = []
+  const handles: { free: ReturnType<typeof vi.fn> }[] = []
   const sdk = (appId: string) => ({
     account: async () => ({ accountKey: 'account', app: { id: appId } }),
     appKey: () => ({ publicKey: () => `credential-${appId}` }),
     object: vi.fn(async (id: string) => {
       if (id !== 'native') throw new Error('not authorized/found')
       let metadata = remote.slice()
-      return {
+      const handle = {
         id: (): string => id,
         size: () => 0,
         metadata: () => metadata.slice(),
         updateMetadata: (bytes: Uint8Array) => {
           metadata = bytes.slice()
-        }
+        },
+        free: vi.fn()
       }
+      handles.push(handle)
+      return handle
     }),
     pinObject: vi.fn(
       async (object: {
@@ -75,7 +79,18 @@ async function fixture() {
     source: await api.describe(s),
     destination: await api.describe(d)
   }
-  return { api, s, d, source, target, bindings, remote, destination, app }
+  return {
+    api,
+    s,
+    d,
+    source,
+    target,
+    bindings,
+    remote,
+    destination,
+    app,
+    handles
+  }
 }
 it('resolves via authorized source and pins at destination with opaque metadata, no byte path', async () => {
   const f = await fixture()
@@ -261,10 +276,29 @@ it('a source resolution returning another native identity cannot replace the rev
     id: () => 'other',
     size: () => 0,
     metadata: () => new Uint8Array([0, 255, 19]),
-    updateMetadata() {}
+    updateMetadata() {},
+    free: vi.fn()
   }))
   await expect(f.api.inspectReference(f.s, f.d, 'native')).rejects.toThrow(
     'selector'
   )
   expect(f.target.pinObject).not.toHaveBeenCalled()
+})
+
+it('releases each native handle it resolves, once, and never again at retirement', async () => {
+  const f = await fixture()
+  const descriptor = await f.api.inspectReference(f.s, f.d, 'native')
+  // An inspection reads the handle and lets it go: a session that kept every one
+  // would hold their slabs until it closed.
+  expect(f.handles).toHaveLength(1)
+  expect(f.handles[0]!.free).toHaveBeenCalledOnce()
+  await f.api.copyReference(f.s, f.d, f.bindings, descriptor, {
+    metadata: { kind: 'preserve' },
+    conflict: 'allow-native-upsert'
+  })
+  expect(f.handles).toHaveLength(2)
+  expect(f.handles[1]!.free).toHaveBeenCalledOnce()
+  await f.api.retire()
+  expect(f.handles[0]!.free).toHaveBeenCalledOnce()
+  expect(f.handles[1]!.free).toHaveBeenCalledOnce()
 })

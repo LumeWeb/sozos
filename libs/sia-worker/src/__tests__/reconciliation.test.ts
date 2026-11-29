@@ -108,7 +108,9 @@ it('keeps both library-owned SDKs and source objects alive through a destination
   await pinning
   const closing = api.retire()
   try {
-    expect(events).toEqual([])
+    // The inspection freed its own handle, and the object the pin is holding stays
+    // alive until the pin answers.
+    expect(events).toEqual(['source-object-free'])
     expect(keyFree).toHaveBeenCalled()
     await expect(api.describe(source)).rejects.toThrow('retir')
   } finally {

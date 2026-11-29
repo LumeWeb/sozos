@@ -86,7 +86,6 @@ export async function createSiaPackedWriter<
         sdk.objectEventSummaries!(cursor, limit)
       )
     : null
-  const references = new Set<Object & ReferenceObject & { free?(): void }>()
   let disposed = false
   return {
     describe,
@@ -143,9 +142,10 @@ export async function createSiaPackedWriter<
       ? {
           reference: {
             async resolve(id: string) {
-              const object = await sdk.object!(id)
-              references.add(object)
-              return object
+              // The caller frees the handle after its last read: an object carries its
+              // slabs, and a session that resolves one per reference call would hold
+              // every one of them until it closed.
+              return sdk.object!(id)
             },
             pin: (object: Object) => sdk.pinObject(object)
           }
@@ -168,14 +168,6 @@ export async function createSiaPackedWriter<
       } catch (error) {
         errors.push(error)
       }
-      for (const object of references) {
-        try {
-          object.free?.()
-        } catch (error) {
-          errors.push(error)
-        }
-      }
-      references.clear()
       if (errors.length)
         throw new AggregateError(errors, 'Native bound session cleanup failed')
     }

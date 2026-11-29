@@ -300,14 +300,17 @@ export function createWorkerApi<
         session(sourceId).access.withSession((source) =>
           session(destinationId).access.withSession(async (destination) => {
             await referenceBindings(source, destination)
-            const descriptor = describeObject(
-              await source.reference!.resolve!(objectId)
-            )
-            if (descriptor.objectId !== objectId)
-              throw new Error(
-                'Resolved Sia object does not match source selector'
-              )
-            return descriptor
+            const object = await source.reference!.resolve!(objectId)
+            try {
+              const descriptor = describeObject(object)
+              if (descriptor.objectId !== objectId)
+                throw new Error(
+                  'Resolved Sia object does not match source selector'
+                )
+              return descriptor
+            } finally {
+              object.free?.()
+            }
           })
         )
       )

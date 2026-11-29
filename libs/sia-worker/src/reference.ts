@@ -20,6 +20,8 @@ export interface ReferenceObject {
   size(): number
   metadata(): Uint8Array
   updateMetadata(bytes: Uint8Array): void
+  /** Releases the native handle. A handle is freed once, after its last read. */
+  free?(): void
 }
 export interface WorkerSession<Object> extends Partial<SiaPackedWriter> {
   /** A reader must return fresh operation-owned mutable state, never cached/aliased
@@ -85,6 +87,7 @@ export async function copyReference<Object extends ReferenceObject>(
 ): Promise<ReferenceCopyResult> {
   let pinning = false
   let observedObjectId: string | undefined
+  let resolved: Object | undefined
   try {
     if (!validReference({ source: descriptor, policy }))
       throw new Error('Unsupported reference policy/descriptor')
@@ -97,6 +100,7 @@ export async function copyReference<Object extends ReferenceObject>(
     // Fresh authenticated resolution returns operation-owned state from the live lookup.
     // Installed object()/updateMetadata()/pinObject() ABI; supporting Rust owns the opened Object.
     const object = await source.reference!.resolve!(descriptor.objectId)
+    resolved = object
     const current = describeObject(object)
     if (
       current.objectId !== descriptor.objectId ||
@@ -118,5 +122,9 @@ export async function copyReference<Object extends ReferenceObject>(
       ...(pinning && observedObjectId ? { observedObjectId } : {}),
       acknowledgedObjectIds: []
     }
+  } finally {
+    // The pin clones the object on its own side, so the handle this side opened is
+    // released once, after the last read of it.
+    resolved?.free?.()
   }
 }
