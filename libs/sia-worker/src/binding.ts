@@ -87,49 +87,57 @@ export async function createSiaPackedWriter<
       )
     : null
   let disposed = false
+  // A destination with no inventory cannot answer a listing at all, so the member is
+  // absent rather than present and refusing: a caller reads presence to decide whether
+  // the action exists.
+  const inspected = inventory
+    ? async (paths: readonly string[]) => {
+        await describe()
+        const displayed = new Map<string, string>()
+        for (const path of paths) {
+          const normalized = siaDisplayedPath(path)
+          const previous = displayed.get(normalized)
+          if (previous && previous !== path)
+            throw new Error(
+              'Two selected files would use the same Sia location. Review them separately.'
+            )
+          displayed.set(normalized, path)
+        }
+        const observed = await inventory.refresh(async () => {
+          await describe()
+        })
+        return paths.flatMap((path) => {
+          const versions = observed.get(siaDisplayedPath(path)) ?? []
+          // The Sia app chooses its visible row by metadata (updatedAt, id),
+          // not by the indexer's object ID. Keep that rule in this driver.
+          const current = versions.reduce<
+            (typeof versions)[number] | undefined
+          >(
+            (best, version) =>
+              !best ||
+              version.updatedAt > best.updatedAt ||
+              (version.updatedAt === best.updatedAt &&
+                version.metadataId > best.metadataId)
+                ? version
+                : best,
+            undefined
+          )
+          return versions.map((version) => ({
+            id: version.objectId,
+            path,
+            size: version.size,
+            ...(version.hash === undefined
+              ? {}
+              : { contentHash: version.hash }),
+            updatedAt: version.updatedAt,
+            isCurrent: version.objectId === current?.objectId
+          }))
+        })
+      }
+    : undefined
   return {
     describe,
-    async inspectExisting(paths: readonly string[]) {
-      if (!inventory)
-        throw new Error('Sia Storage destination inventory unavailable')
-      await describe()
-      const displayed = new Map<string, string>()
-      for (const path of paths) {
-        const normalized = siaDisplayedPath(path)
-        const previous = displayed.get(normalized)
-        if (previous && previous !== path)
-          throw new Error(
-            'Two selected files would use the same Sia location. Review them separately.'
-          )
-        displayed.set(normalized, path)
-      }
-      const observed = await inventory.refresh(async () => {
-        await describe()
-      })
-      return paths.flatMap((path) => {
-        const versions = observed.get(siaDisplayedPath(path)) ?? []
-        // The Sia app chooses its visible row by metadata (updatedAt, id),
-        // not by the indexer's object ID. Keep that rule in this driver.
-        const current = versions.reduce<(typeof versions)[number] | undefined>(
-          (best, version) =>
-            !best ||
-            version.updatedAt > best.updatedAt ||
-            (version.updatedAt === best.updatedAt &&
-              version.metadataId > best.metadataId)
-              ? version
-              : best,
-          undefined
-        )
-        return versions.map((version) => ({
-          id: version.objectId,
-          path,
-          size: version.size,
-          ...(version.hash === undefined ? {} : { contentHash: version.hash }),
-          updatedAt: version.updatedAt,
-          isCurrent: version.objectId === current?.objectId
-        }))
-      })
-    },
+    ...(inspected ? { inspectExisting: inspected } : {}),
     ...(sdk.deleteObject
       ? {
           deleteObject: async (id: string) => {

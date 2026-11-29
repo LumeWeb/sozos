@@ -253,3 +253,21 @@ it('does not expose a newly changed native account as a usable binding for the o
   })
   await expect(session.describe()).rejects.toThrow('changed')
 })
+
+it('leaves out the calls an SDK without inventory and deletion cannot answer', async () => {
+  const session = await createSiaPackedWriter(
+    port(),
+    'https://example.invalid/',
+    app
+  )
+  // Presence is how a caller decides an action exists, so an absent capability is
+  // absent rather than present and refusing.
+  expect(session.inspectExisting).toBeUndefined()
+  expect(session.deleteObject).toBeUndefined()
+  expect(Object.keys(session)).toEqual([
+    'describe',
+    'writePacked',
+    'writeGroup',
+    'dispose'
+  ])
+})
