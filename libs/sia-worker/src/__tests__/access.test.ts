@@ -74,10 +74,10 @@ function fixture() {
     },
     waitForApproval: () => raw.waitForApproval(connectionId),
     async register(phrase: string, registration?: RegistrationOptions) {
-      sessionId = await raw.register(connectionId, phrase, registration)
+      sessionId = (await raw.register(connectionId, phrase, registration)).id
     },
     async reconnect(endpoint: string, selected: typeof app, key: Uint8Array) {
-      sessionId = await raw.reconnect(endpoint, selected, key)
+      sessionId = (await raw.reconnect(endpoint, selected, key)).id
     },
     writePacked: (...args: Parameters<SiaPackedWriter['writePacked']>) =>
       raw.writePacked(sessionId, ...args),
@@ -162,11 +162,13 @@ it('preserves unfinished authorization while installing another independently ad
     dispose: secondDisposed
   })
   await f.api.connect('https://indexer.example.invalid', app)
-  const second = await f.raw.reconnect(
-    'https://other.example.invalid',
-    app,
-    new Uint8Array(32)
-  )
+  const second = (
+    await f.raw.reconnect(
+      'https://other.example.invalid',
+      app,
+      new Uint8Array(32)
+    )
+  ).id
   expect(f.disposed).not.toHaveBeenCalled()
   expect(secondDisposed).not.toHaveBeenCalled()
   f.approval.resolve()

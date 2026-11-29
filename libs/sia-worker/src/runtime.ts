@@ -20,7 +20,12 @@ import {
 import { admissionRejected } from './admission'
 export type { ReferenceObject, WorkerSession } from './reference'
 import type { AppMetadata, SendingProgress } from '@sozos/contracts'
-import type { WorkerApi, RegistrationOptions } from './index'
+import type {
+  SessionCapabilities,
+  SessionHandoff,
+  WorkerApi,
+  RegistrationOptions
+} from './index'
 import type { ConnectionId, SessionId } from './addresses'
 
 function outcomeError(result: {
@@ -151,11 +156,27 @@ export function createWorkerApi<
     owners.add(owned)
     return owned
   }
-  function publish(owned: Owned): SessionId {
+  /** What the session behind an account can answer, read from the writer it borrows. */
+  function capabilitiesOf(writer: WorkerSession<Object>): SessionCapabilities {
+    return {
+      inspectExisting: writer.inspectExisting !== undefined,
+      deleteObject: writer.deleteObject !== undefined
+    }
+  }
+  /**
+   * Publishes an account's session with the calls it can answer.
+   *
+   * Both travel in the answer that created the session: a caller that already holds a
+   * saved credential has nothing to retry with, so nothing may fail after the session
+   * exists.
+   */
+  async function publish(owned: Owned): Promise<SessionHandoff> {
+    assertOpen()
+    const capabilities = await owned.access.withSession(capabilitiesOf)
     assertOpen()
     const id = crypto.randomUUID()
     sessions.set(id, owned)
-    return id
+    return { id, capabilities }
   }
   const api: WorkerApi = {
     initSia: () => own(initialize),
@@ -252,20 +273,6 @@ export function createWorkerApi<
       } finally {
         bytes.fill(0)
       }
-    },
-    /**
-     * What the session behind this address can do.
-     *
-     * A capability that is absent is not an error to discover later: the caller reads
-     * this to decide whether an action exists at all.
-     */
-    capabilities(id) {
-      return own(async () =>
-        session(id).access.withSession((writer) => ({
-          inspectExisting: writer.inspectExisting !== undefined,
-          deleteObject: writer.deleteObject !== undefined
-        }))
-      )
     },
     describe(id) {
       return own(() =>

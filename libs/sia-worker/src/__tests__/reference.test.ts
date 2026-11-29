@@ -65,12 +65,12 @@ async function fixture() {
         createSiaPackedWriter(a.id[0] === 0 ? source : target, endpoint, a)
     })
   })
-  const s = await api.reconnect(
+  const { id: s } = await api.reconnect(
       'https://example.invalid',
       app(0),
       new Uint8Array(32)
     ),
-    d = await api.reconnect(
+    { id: d } = await api.reconnect(
       'https://example.invalid',
       app(1),
       new Uint8Array(32)
@@ -166,11 +166,9 @@ it('rejects changed metadata, foreign addresses, wrong bindings and same source 
 it('requires deliberate native-upsert acknowledgement and rejects unsupported deployment/capability', async () => {
   const f = await fixture()
   const descriptor = await f.api.inspectReference(f.s, f.d, 'native')
-  const unsupported = await f.api.reconnect(
-    'https://other.invalid',
-    f.app(1),
-    new Uint8Array(32)
-  )
+  const unsupported = (
+    await f.api.reconnect('https://other.invalid', f.app(1), new Uint8Array(32))
+  ).id
   await expect(
     f.api.inspectReference(f.s, unsupported, 'native')
   ).rejects.toThrow('domain')
@@ -243,7 +241,7 @@ it('missing authenticated reference capability rejects rather than falling back 
       reconnect: async () => writer
     })
   })
-  const id = await api.reconnect(
+  const { id } = await api.reconnect(
     'https://example.invalid',
     { id: new Uint8Array(32), name: '', description: '', serviceUrl: '' },
     new Uint8Array(32)

@@ -14,6 +14,10 @@ const draft: PackedMetadataDraft = {
   updatedAt: 1
 }
 const shards = { dataShards: 1, parityShards: 1 }
+const sessionHandoff = (
+  id: string,
+  capabilities = { inspectExisting: true, deleteObject: true }
+) => ({ id, capabilities })
 const boundary = vi.hoisted(() => ({
   api: {
     initSia: vi.fn(),
@@ -81,13 +85,9 @@ describe('BrowserSiaTransport', () => {
       connectionId: 'connection-A',
       approvalUrl: 'https://approval.invalid'
     })
-    boundary.api.register.mockResolvedValue('session-A')
-    boundary.api.reconnect.mockResolvedValue('session-B')
+    boundary.api.register.mockResolvedValue(sessionHandoff('session-A'))
+    boundary.api.reconnect.mockResolvedValue(sessionHandoff('session-B'))
     boundary.api.retire.mockResolvedValue(undefined)
-    boundary.api.capabilities.mockResolvedValue({
-      inspectExisting: true,
-      deleteObject: true
-    })
   })
   afterEach(() => transport.dispose())
   it('reference facades reject foreign owners rather than treating authenticated-looking descriptors as capabilities', async () => {
@@ -338,11 +338,30 @@ describe('BrowserSiaTransport', () => {
     reader.releaseLock()
   })
 
+  it('opens a session in one call, so nothing can fail after the session exists', async () => {
+    await transport.connect(app)
+    await transport.waitForApproval()
+    const session = await transport.register('phrase')
+    // A second call after registration could only fail into a caller who already has a
+    // saved credential and no session to use it with.
+    expect(boundary.api.register).toHaveBeenCalledOnce()
+    expect(boundary.api.capabilities).not.toHaveBeenCalled()
+    expect(Object.keys(session)).toEqual([
+      'describe',
+      'inspectExisting',
+      'deleteObject',
+      'writePacked',
+      'writeGroup'
+    ])
+  })
+
   it('leaves a call off the session when the worker does not have it', async () => {
-    boundary.api.capabilities.mockResolvedValue({
-      inspectExisting: true,
-      deleteObject: false
-    })
+    boundary.api.register.mockResolvedValue(
+      sessionHandoff('session-A', {
+        inspectExisting: true,
+        deleteObject: false
+      })
+    )
     await transport.connect(app)
     await transport.waitForApproval()
     const session = await transport.register('phrase')
@@ -448,7 +467,7 @@ describe('BrowserSiaTransport', () => {
       connectionId: 'connection-C',
       approvalUrl: 'https://approval.invalid/C'
     })
-    boundary.api.register.mockResolvedValue('session-C')
+    boundary.api.register.mockResolvedValue(sessionHandoff('session-C'))
     const c = await register(),
       b = await transport.reconnect(new Uint8Array(32), app)
     boundary.api.describe.mockImplementation(async (id) => {
@@ -916,6 +935,9 @@ describe('BrowserSiaTransport', () => {
 })
 // A contract check that this facade still satisfies the worker's own API shape.
 const facadeContract: Pick<WorkerApi, 'register'> = {
-  register: async () => 'opaque-session-id'
+  register: async () => ({
+    id: 'opaque-session-id',
+    capabilities: { inspectExisting: true, deleteObject: true }
+  })
 }
 void facadeContract

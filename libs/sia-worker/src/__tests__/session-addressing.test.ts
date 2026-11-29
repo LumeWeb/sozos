@@ -119,18 +119,28 @@ async function install(api: Addressed, phrase = 'A', n = 1) {
     approvalUrl: `https://approval.invalid/app-${n}`
   })
   await api.waitForApproval(connection.connectionId)
-  const id = await api.register(connection.connectionId, phrase)
+  const { id, capabilities } = await api.register(
+    connection.connectionId,
+    phrase
+  )
   expect(typeof id).toBe('string')
+  // This fixture's writer has no inventory and no deletion.
+  expect(capabilities).toEqual({
+    inspectExisting: false,
+    deleteObject: false
+  })
   return { id, connection }
 }
 it('retains independently addressed accounts/apps and routes bytes/metadata to their native SDK owners', async () => {
   const f = fixture()
   const a = await install(f.api)
-  const b = await f.api.reconnect(
-    'https://deployment-2.invalid',
-    app(2),
-    new Uint8Array(32).fill(2)
-  )
+  const b = (
+    await f.api.reconnect(
+      'https://deployment-2.invalid',
+      app(2),
+      new Uint8Array(32).fill(2)
+    )
+  ).id
   expect(b).not.toBe(a.id)
   expect(await f.api.describe(a.id)).toMatchObject({
     principal: 'A',
@@ -197,8 +207,8 @@ it('keeps two pending connection handles independent and consumes each registrat
   const f = fixture()
   const a = await f.api.connect('https://one.invalid', app(1)),
     b = await f.api.connect('https://two.invalid', app(2))
-  const aid = await f.api.register(a.connectionId, 'A'),
-    bid = await f.api.register(b.connectionId, 'B')
+  const { id: aid } = await f.api.register(a.connectionId, 'A'),
+    { id: bid } = await f.api.register(b.connectionId, 'B')
   expect((await f.api.describe(aid)).principal).toBe('A')
   expect((await f.api.describe(bid)).principal).toBe('B')
   await expect(f.api.register(a.connectionId, 'again')).rejects.toThrow(
@@ -232,7 +242,7 @@ it('fixes existing-only intent before approval and allows only pre-dispatch phra
   await expect(
     f.api.register(c.connectionId, 'new', { existingOnly: true })
   ).rejects.toThrow('existing')
-  const id = await f.api.register(c.connectionId, 'existing', {
+  const { id } = await f.api.register(c.connectionId, 'existing', {
     existingOnly: true
   })
   expect((await f.api.describe(id)).principal).toBe('existing')

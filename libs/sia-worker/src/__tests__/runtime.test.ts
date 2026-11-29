@@ -36,7 +36,7 @@ it('routes object removal only through an addressed, registered worker session',
     serviceUrl: 'https://example.invalid'
   })
   await api.waitForApproval(connection.connectionId)
-  const session = await api.register(connection.connectionId, 'phrase')
+  const { id: session } = await api.register(connection.connectionId, 'phrase')
   await api.deleteObject(session, 'reviewed-current')
   expect(deleteObject).toHaveBeenCalledExactlyOnceWith('reviewed-current')
   await api.retire()
@@ -79,8 +79,8 @@ it('does not expose a writer before registration or overlap an approval operatio
   )
   approve()
   await approval
-  expect(typeof (await api.register(connection.connectionId, 'phrase'))).toBe(
-    'string'
-  )
+  expect(
+    typeof (await api.register(connection.connectionId, 'phrase')).id
+  ).toBe('string')
   expect(writer.writePacked).not.toHaveBeenCalled()
 })

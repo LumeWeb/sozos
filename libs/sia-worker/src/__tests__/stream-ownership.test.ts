@@ -39,7 +39,12 @@ function runtime(writer: SiaPackedWriter) {
   })
 }
 async function install(api: ReturnType<typeof runtime>) {
-  return api.reconnect('https://example.invalid', app, new Uint8Array(32))
+  const { id } = await api.reconnect(
+    'https://example.invalid',
+    app,
+    new Uint8Array(32)
+  )
+  return id
 }
 for (const reason of ['unknown', 'retired', 'busy'] as const)
   it(`settles incoming ${reason} stream ownership and includes deferred rejected cleanup in retirement`, async () => {

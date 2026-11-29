@@ -53,16 +53,18 @@ it('drains native pins and frees retained children before freeing their SDK', as
       reconnect: async () => owner
     }
   })
-  const sessionId = await api.reconnect(
-    'https://indexer.example.invalid',
-    {
-      id: new Uint8Array(32),
-      name: 'Controlled',
-      description: 'Native port',
-      serviceUrl: 'https://app.example.invalid'
-    },
-    new Uint8Array(32)
-  )
+  const sessionId = (
+    await api.reconnect(
+      'https://indexer.example.invalid',
+      {
+        id: new Uint8Array(32),
+        name: 'Controlled',
+        description: 'Native port',
+        serviceUrl: 'https://app.example.invalid'
+      },
+      new Uint8Array(32)
+    )
+  ).id
   const write = api.writePacked(
     sessionId,
     new ReadableStream({

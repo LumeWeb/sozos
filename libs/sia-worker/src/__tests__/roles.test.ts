@@ -48,16 +48,12 @@ it('allows source-only and destination-only reference capabilities without dummy
     description: 'controlled',
     serviceUrl: 'https://app.invalid'
   })
-  const source = await api.reconnect(
-    'https://same.invalid',
-    app(1),
-    new Uint8Array(32)
-  )
-  const destination = await api.reconnect(
-    'https://same.invalid',
-    app(2),
-    new Uint8Array(32)
-  )
+  const source = (
+    await api.reconnect('https://same.invalid', app(1), new Uint8Array(32))
+  ).id
+  const destination = (
+    await api.reconnect('https://same.invalid', app(2), new Uint8Array(32))
+  ).id
   const bindings = {
     source: await api.describe(source),
     destination: await api.describe(destination)

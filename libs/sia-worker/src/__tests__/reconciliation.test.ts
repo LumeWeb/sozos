@@ -82,16 +82,20 @@ it('keeps both library-owned SDKs and source objects alive through a destination
       }
     }
   })
-  const source = await api.reconnect(
-    'https://deployment.invalid',
-    app(1),
-    new Uint8Array(32)
-  )
-  const destination = await api.reconnect(
-    'https://deployment.invalid',
-    app(2),
-    new Uint8Array(32)
-  )
+  const source = (
+    await api.reconnect(
+      'https://deployment.invalid',
+      app(1),
+      new Uint8Array(32)
+    )
+  ).id
+  const destination = (
+    await api.reconnect(
+      'https://deployment.invalid',
+      app(2),
+      new Uint8Array(32)
+    )
+  ).id
   const bindings = {
     source: await api.describe(source),
     destination: await api.describe(destination)

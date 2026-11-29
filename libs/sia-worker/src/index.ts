@@ -54,12 +54,12 @@ export interface WorkerApi {
     connectionId: ConnectionId,
     phrase: string,
     options?: RegistrationOptions
-  ): Promise<SessionId>
+  ): Promise<SessionHandoff>
   reconnect(
     endpoint: string,
     appMeta: AppMetadata,
     appKey: Uint8Array
-  ): Promise<SessionId>
+  ): Promise<SessionHandoff>
   /** Receiver owns the incoming stream on every path, including rejection.
    * Receiver cancellation does not attest original transferred-producer completion.
    */
@@ -75,8 +75,6 @@ export interface WorkerApi {
     writes: readonly GroupedPackedWrite[],
     options: Parameters<WriteGroup>[1]
   ): Promise<readonly PackedWriteResult[]>
-  /** Which optional calls the session behind this address can answer. */
-  capabilities(sessionId: SessionId): Promise<SessionCapabilities>
   /** Fence admission; drain native operations and currently received stream cleanup.
    * Raw RPC users must separately own their original transferred producer's drain.
    */
@@ -86,6 +84,11 @@ export interface WorkerApi {
 export interface SessionCapabilities {
   inspectExisting: boolean
   deleteObject: boolean
+}
+/** A session's address and the calls it can answer, from the call that created it. */
+export interface SessionHandoff {
+  id: SessionId
+  capabilities: SessionCapabilities
 }
 export interface SiaTransport {
   initSia(): Promise<void>
@@ -250,9 +253,7 @@ export class BrowserSiaTransport implements SiaTransport {
       throw error
     }
   }
-  private async session(id: SessionId): Promise<SiaPackedWriter> {
-    const capabilities = await this.observe(this.api.capabilities(id))
-    this.assertOpen()
+  private session({ id, capabilities }: SessionHandoff): SiaPackedWriter {
     const facade: SiaPackedWriter = {
       describe: async () => {
         this.assertOpen()
@@ -422,14 +423,14 @@ export class BrowserSiaTransport implements SiaTransport {
     this.assertInteractiveIdle()
     flow.phase = 'registering'
     try {
-      const id = await this.observe(
+      const handoff = await this.observe(
         options
           ? this.api.register(flow.id, phrase, options)
           : this.api.register(flow.id, phrase)
       )
       this.assertOpen()
       if (this.flow === flow) this.flow = undefined
-      return this.session(id)
+      return this.session(handoff)
     } catch (error) {
       // Only explicit wire evidence proves the native attempt never started.
       if (isAdmissionRejected(error)) flow.phase = 'approved'
@@ -443,11 +444,11 @@ export class BrowserSiaTransport implements SiaTransport {
     appMeta: AppMetadata
   ): Promise<SiaPackedWriter> {
     this.assertOpen()
-    const id = await this.observe(
+    const handoff = await this.observe(
       this.api.reconnect(this.endpoint, appMeta, appKey)
     )
     this.assertOpen()
-    return this.session(id)
+    return this.session(handoff)
   }
   /** Join native retirement, addressed RPCs and original sources; never rollback or reclassify effects. */
   close(): Promise<void> {
