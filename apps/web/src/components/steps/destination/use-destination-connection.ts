@@ -110,6 +110,8 @@ export function useDestinationConnection() {
     )
       return
     const epoch = attemptEpoch.current
+    // A new set of words is not the set an earlier tick acknowledged.
+    if (chosen === AccountMode.Create) setSavedWords(false)
     dispatch({ kind: AttemptAction.Chose, mode: chosen })
     if (chosen === AccountMode.Create) {
       try {
