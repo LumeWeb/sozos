@@ -77,6 +77,42 @@ export interface ReviewChoices {
   chooseAll(decision: Decision): Promise<void>
 }
 
+/**
+ * The three lists one bulk answer saves.
+ *
+ * A bulk answer states the whole review, so it is the current lists with the one
+ * it is about filled — or, for `None`, emptied: "Undo all replacements" is the
+ * bulk way back out of a saved answer, and every other bulk press is the bulk way
+ * in.
+ */
+export function bulkLists(
+  decision: Decision,
+  current: {
+    skipped: string[]
+    versioned: string[]
+    replaced: string[]
+    unresolved: string[]
+  }
+): { skips: string[]; versions: string[]; replacements: string[] } {
+  const skips =
+    decision === Decision.Skip
+      ? [...new Set([...current.skipped, ...current.unresolved])]
+      : current.skipped
+  const versions = current.versioned
+  let replacements = current.replaced
+  if (decision === Decision.Replace)
+    replacements = [...new Set([...current.replaced, ...current.unresolved])]
+  else if (decision === Decision.None) replacements = []
+  return { skips, versions, replacements }
+}
+
+/** What the screen says after a bulk answer, in the tense of what it did. */
+function bulkSentence(decision: Decision): string {
+  if (decision === Decision.Skip) return 'Skip choices saved.'
+  if (decision === Decision.Replace) return 'Replacement choices saved.'
+  return 'Replacement choices cleared.'
+}
+
 const isSkipChoice = (plan: ByteTransferPlan, path: string) =>
   plan.items.some(
     (item) => item.selection.file.path === path && isCollisionSkip(item)
@@ -252,20 +288,15 @@ export function useReviewChoices({
 
   const chooseAll = useCallback(
     async (decision: Decision) => {
+      const lists = bulkLists(decision, {
+        skipped,
+        versioned,
+        replaced,
+        unresolved
+      })
       await run(
-        () =>
-          decide(
-            decision === Decision.Skip
-              ? [...new Set([...skipped, ...unresolved])]
-              : skipped,
-            versioned,
-            decision === Decision.Replace
-              ? [...new Set([...replaced, ...unresolved])]
-              : replaced
-          ),
-        decision === Decision.Skip
-          ? 'Skip choices saved.'
-          : 'Replacement choices saved.',
+        () => decide(lists.skips, lists.versions, lists.replacements),
+        bulkSentence(decision),
         activityFor(decision, unresolved.length)
       )
     },
