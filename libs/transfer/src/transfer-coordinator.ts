@@ -38,7 +38,8 @@ import {
   type GroupedWrite,
   type GroupedWriteOutcome,
   type ItemTimings,
-  NOT_COMMITTED
+  NOT_COMMITTED,
+  OUTCOME
 } from '@sozos/contracts'
 import { reviewedIntent, assertReviewedFiles } from './reviewed-intent'
 import { planWriteGroups } from './grouping'
@@ -77,7 +78,7 @@ interface Operation {
 /**
  * What one item's run amounted to, as the caller reads it.
  *
- * A projection of the item: `success` is `outcome.kind === 'committed'`, and the
+ * A projection of the item: `success` is `outcome.kind === OUTCOME.committed`, and the
  * rest is copied. Nothing stores it. The item is the durable record, and a result
  * written beside it would repeat the same fact.
  */
@@ -221,7 +222,7 @@ export function isRunnableItem(item: TransferItem): boolean {
   return (
     (prior === undefined && item.state === ItemState.Pending) ||
     (item.state === ItemState.Failed &&
-      item.outcome?.kind === 'known-not-committed' &&
+      item.outcome?.kind === OUTCOME.knownNotCommitted &&
       item.retryable === true)
   )
 }
@@ -275,7 +276,7 @@ function itemFingerprint(item: TransferItem): string {
     item.objectId ?? '',
     (item.acknowledgedObjectIds ?? []).join(','),
     item.outcome?.kind ?? '',
-    item.outcome?.kind === 'known-not-committed' ? item.outcome.reason : '',
+    item.outcome?.kind === OUTCOME.knownNotCommitted ? item.outcome.reason : '',
     item.retryable === undefined ? '' : String(item.retryable),
     item.error ?? '',
     item.receipt ? `${item.receipt.metadataId}:${item.receipt.contentHash}` : ''
@@ -674,7 +675,7 @@ export class TransferCoordinator {
             item.state !== ItemState.Completed &&
             !(
               item.state === ItemState.Skipped &&
-              item.outcome?.kind === 'known-not-committed' &&
+              item.outcome?.kind === OUTCOME.knownNotCommitted &&
               item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
               !item.attemptId
             )
@@ -731,12 +732,12 @@ export class TransferCoordinator {
       for (const item of plan.items) {
         const wasSkipped =
           item.state === ItemState.Skipped &&
-          item.outcome?.kind === 'known-not-committed' &&
+          item.outcome?.kind === OUTCOME.knownNotCommitted &&
           item.outcome.reason === NOT_COMMITTED.collisionSkipped
         const untouched =
           (item.state === ItemState.Pending ||
             (item.state === ItemState.Failed &&
-              item.outcome?.kind === 'known-not-committed' &&
+              item.outcome?.kind === OUTCOME.knownNotCommitted &&
               item.outcome.reason === NOT_COMMITTED.freshReviewRequired)) &&
           !item.attemptId &&
           !item.receipt &&
@@ -758,7 +759,7 @@ export class TransferCoordinator {
         } else if (chosen.has(item.selection.file.path) && untouched) {
           item.state = ItemState.Skipped
           item.outcome = {
-            kind: 'known-not-committed',
+            kind: OUTCOME.knownNotCommitted,
             reason: NOT_COMMITTED.collisionSkipped
           }
           item.retryable = false
@@ -851,7 +852,7 @@ export class TransferCoordinator {
         const untouched =
           (item.state === ItemState.Pending ||
             (item.state === ItemState.Failed &&
-              item.outcome?.kind === 'known-not-committed' &&
+              item.outcome?.kind === OUTCOME.knownNotCommitted &&
               item.outcome.reason === NOT_COMMITTED.freshReviewRequired)) &&
           !item.attemptId &&
           !item.receipt &&
@@ -989,7 +990,7 @@ export class TransferCoordinator {
         const untouched =
           (item.state === ItemState.Pending ||
             (item.state === ItemState.Failed &&
-              item.outcome?.kind === 'known-not-committed' &&
+              item.outcome?.kind === OUTCOME.knownNotCommitted &&
               item.outcome.reason === NOT_COMMITTED.freshReviewRequired)) &&
           !item.attemptId &&
           !item.receipt &&
@@ -1123,7 +1124,7 @@ export class TransferCoordinator {
         const untouched =
           (item.state === ItemState.Pending ||
             (item.state === ItemState.Failed &&
-              item.outcome?.kind === 'known-not-committed' &&
+              item.outcome?.kind === OUTCOME.knownNotCommitted &&
               item.outcome.reason === NOT_COMMITTED.freshReviewRequired)) &&
           !item.attemptId &&
           !item.receipt &&
@@ -1711,7 +1712,7 @@ export class TransferCoordinator {
         held.assertHeld()
         for (const item of plan.items) {
           if (outcome(item) === 'unknown') {
-            item.outcome = { kind: 'unknown' }
+            item.outcome = { kind: OUTCOME.unknown }
             item.state = ItemState.Failed
             item.retryable = false
             item.error ??=
@@ -1789,7 +1790,7 @@ export class TransferCoordinator {
     item.error = messageOf(error)
     item.retryable = false
     item.outcome = {
-      kind: 'known-not-committed',
+      kind: OUTCOME.knownNotCommitted,
       reason: NOT_COMMITTED.freshReviewRequired
     }
     await this.#save(plan, ExecutionStatus.Running, held)
@@ -1823,7 +1824,7 @@ export class TransferCoordinator {
       )
         item.receipt = structuredClone(result.receipt)
       item.state = ItemState.Completed
-      item.outcome = { kind: 'committed' }
+      item.outcome = { kind: OUTCOME.committed }
       item.retryable = false
       return
     }
@@ -1835,10 +1836,10 @@ export class TransferCoordinator {
     item.error = result.error ?? 'Unknown write error'
     item.outcome = known
       ? {
-          kind: 'known-not-committed',
+          kind: OUTCOME.knownNotCommitted,
           reason: NOT_COMMITTED.destinationRejected
         }
-      : { kind: 'unknown' }
+      : { kind: OUTCOME.unknown }
     item.retryable =
       known &&
       result.retryable === true &&
@@ -1894,7 +1895,7 @@ export class TransferCoordinator {
       for (const item of prepared) {
         item.state = ItemState.Failed
         item.outcome = {
-          kind: 'known-not-committed',
+          kind: OUTCOME.knownNotCommitted,
           reason: NOT_COMMITTED.interrupted
         }
         item.error = 'The import stopped before this file was read.'
@@ -1946,7 +1947,7 @@ export class TransferCoordinator {
           item.state = ItemState.Failed
           item.error = staged.refused
           item.outcome = {
-            kind: 'known-not-committed',
+            kind: OUTCOME.knownNotCommitted,
             reason: NOT_COMMITTED.freshReviewRequired
           }
           item.retryable = false
@@ -2006,7 +2007,7 @@ export class TransferCoordinator {
       for (const item of prepared) {
         item.state = ItemState.Failed
         item.error = messageOf(error)
-        item.outcome = { kind: 'unknown' }
+        item.outcome = { kind: OUTCOME.unknown }
         item.retryable = false
         this.#readBytes.delete(item.id)
         results.push({
@@ -2030,7 +2031,7 @@ export class TransferCoordinator {
       for (const item of prepared) {
         item.state = ItemState.Failed
         item.error = 'The destination returned an incomplete group result.'
-        item.outcome = { kind: 'unknown' }
+        item.outcome = { kind: OUTCOME.unknown }
         item.retryable = false
         results.push({
           item: structuredClone(item),
@@ -2082,7 +2083,7 @@ export class TransferCoordinator {
     } catch (error) {
       for (const item of prepared) {
         item.state = ItemState.Failed
-        item.outcome = { kind: 'unknown' }
+        item.outcome = { kind: OUTCOME.unknown }
         item.retryable = false
       }
       const failure = new Error(
@@ -2099,12 +2100,12 @@ export class TransferCoordinator {
     }
     this.#publish(plan, ExecutionStatus.Running)
     for (const item of prepared) {
-      if (item.outcome?.kind === 'unknown') halt = true
+      if (item.outcome?.kind === OUTCOME.unknown) halt = true
       // A destination refusal that committed nothing is safe to retry alone.
       if (item.retryable && !halt) retry.push(item)
       results.push({
         item: structuredClone(item),
-        success: item.outcome?.kind === 'committed',
+        success: item.outcome?.kind === OUTCOME.committed,
         error: item.error,
         objectId: item.objectId
       })
@@ -2213,7 +2214,7 @@ export class TransferCoordinator {
           )
             item.receipt = structuredClone(result.receipt)
           item.state = ItemState.Completed
-          item.outcome = { kind: 'committed' }
+          item.outcome = { kind: OUTCOME.committed }
           item.retryable = false
         } else {
           const known =
@@ -2224,10 +2225,10 @@ export class TransferCoordinator {
           item.error = result.error ?? 'Unknown write error'
           item.outcome = known
             ? {
-                kind: 'known-not-committed',
+                kind: OUTCOME.knownNotCommitted,
                 reason: NOT_COMMITTED.destinationRejected
               }
-            : { kind: 'unknown' }
+            : { kind: OUTCOME.unknown }
           item.retryable =
             known &&
             result.retryable === true &&
@@ -2237,9 +2238,9 @@ export class TransferCoordinator {
         item.state = ItemState.Failed
         item.error = messageOf(error)
         item.outcome = wrote
-          ? { kind: 'unknown' }
+          ? { kind: OUTCOME.unknown }
           : {
-              kind: 'known-not-committed',
+              kind: OUTCOME.knownNotCommitted,
               reason: this.#stopped
                 ? NOT_COMMITTED.interrupted
                 : NOT_COMMITTED.sourceReadFailed
@@ -2256,7 +2257,7 @@ export class TransferCoordinator {
         // The existing durable intent survives: a speculative terminal record does not
         // overwrite it, and no second destination write is admitted.
         item.state = ItemState.Failed
-        item.outcome = { kind: 'unknown' }
+        item.outcome = { kind: OUTCOME.unknown }
         item.retryable = false
         const failure = new Error(
           `Couldn’t save the upload result: ${messageOf(error)}. The outcome is unknown. Check your Sia app before another upload.`,
@@ -2375,7 +2376,7 @@ export class TransferCoordinator {
         if (result) settled.set(step.item.id, result)
         else if (step.item.outcome)
           settled.set(step.item.id, this.#itemResult(step.item))
-        if (step.item.outcome?.kind === 'unknown') halted = true
+        if (step.item.outcome?.kind === OUTCOME.unknown) halted = true
         return
       }
       const groupResult = await this.#runGroup(
@@ -2401,7 +2402,7 @@ export class TransferCoordinator {
       const result = await this.#runItem(plan, item, operation, held)
       if (result) settled.set(item.id, result)
       else if (item.outcome) settled.set(item.id, this.#itemResult(item))
-      if (item.outcome?.kind === 'unknown') halted = true
+      if (item.outcome?.kind === OUTCOME.unknown) halted = true
     }
     /* oxlint-enable no-await-in-loop */
     results.push(
@@ -2414,7 +2415,7 @@ export class TransferCoordinator {
   #itemResult(item: TransferItem): TransferItemResult {
     return {
       item: structuredClone(item),
-      success: item.outcome?.kind === 'committed',
+      success: item.outcome?.kind === OUTCOME.committed,
       error: item.error,
       objectId: item.objectId
     }
@@ -2463,7 +2464,7 @@ export class TransferCoordinator {
         const work = this.#runItem(plan, item, operation, held).then(
           (result) => {
             if (result) collected.push(result)
-            if (result?.item.outcome?.kind === 'unknown') halted = true
+            if (result?.item.outcome?.kind === OUTCOME.unknown) halted = true
           }
         )
         inFlight.set(work, item)
