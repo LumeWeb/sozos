@@ -11,6 +11,7 @@ catalog:
   # `concat`. Maintained by the OpenPGP.js org, ESM, no runtime dependencies and
   # no Node builtins, so it bundles for the browser.
   '@openpgp/web-stream-tools': ^0.3.1
+  '@lumeweb/sia-testing': 0.0.3
   '@noble/hashes': 1.8.0
   '@playwright/test': 1.65.1
   playwright: 1.65.1
@@ -65,3 +66,8 @@ onlyBuiltDependencies:
 # Twelve hours. A package published minutes ago is more often an accidental
 # release than an urgent one, and this repository installs on the public path.
 minimumReleaseAge: 720
+
+# The Sia packages are published from this project's own vendor and a release is
+# taken the moment it is cut.
+minimumReleaseAgeExclude:
+  - '@lumeweb/*'

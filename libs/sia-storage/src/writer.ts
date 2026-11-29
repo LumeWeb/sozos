@@ -1,0 +1,582 @@
+/** Executes packed writes in the SDK owner's runtime and returns only serializable results. */
+import { Buffer } from 'buffer'
+import { sha256 } from '@noble/hashes/sha256'
+import { assertSiaMetadataDraft, encodeFileMetadata } from './metadata'
+import { SIA_OPTIMAL_DATA_BYTES } from './geometry'
+import {
+  isAdmissionRejected,
+  messageOf,
+  type SiaPackedWriter,
+  type PackedWriteResult,
+  type PackedMetadataDraft,
+  type SendingProgress
+} from '@sozos/contracts'
+
+interface WritableObject {
+  id(): string
+  updateMetadata(metadata: Buffer): void
+  free?(): void
+}
+
+export interface UploadSdkOptions {
+  dataShards: number
+  parityShards: number
+  maxBufferedSlabs?: number
+  /** Where send progress goes; the SDK receives a wrapped version. */
+  onSending?(progress: SendingProgress): void
+}
+
+interface ShardUpload {
+  slabIndex: number
+  shardIndex: number
+}
+
+/**
+ * Counts the SDK's shard uploads into "parts of the block".
+ *
+ * A shard can be retried against another host, so the same (slab, part) arrives
+ * twice; deduplication keeps the count increasing. The
+ * total is derived from the payload, because the SDK pads a trailing slab: the
+ * person is watching a block being sent, not bytes being written. A slab whose
+ * every part has arrived is one block the hosts have all of, and shards arrive out
+ * of order across the commit, so that is counted per slab rather than by dividing
+ * the part count.
+ */
+function sendingTracker(options: UploadSdkOptions, payloadBytes: number) {
+  const sink = options.onSending
+  if (!sink) return undefined
+  const started = Date.now()
+  const seen = new Set<string>()
+  const perSlab = options.dataShards + options.parityShards
+  const slabParts = new Map<number, Set<number>>()
+  const slabs = Math.max(1, Math.ceil(payloadBytes / SIA_OPTIMAL_DATA_BYTES))
+  const totalParts = slabs * perSlab
+  let blocksSent = 0
+  return (shard: ShardUpload): void => {
+    const key = `${shard.slabIndex}:${shard.shardIndex}`
+    if (seen.has(key)) return
+    seen.add(key)
+    const arrived = slabParts.get(shard.slabIndex) ?? new Set<number>()
+    arrived.add(shard.shardIndex)
+    slabParts.set(shard.slabIndex, arrived)
+    if (arrived.size === perSlab) blocksSent += 1
+    sink({
+      parts: seen.size,
+      totalParts,
+      blocksSent: Math.min(blocksSent, slabs),
+      bytes: payloadBytes,
+      totalBytes: payloadBytes,
+      elapsedMs: Date.now() - started
+    })
+  }
+}
+
+export interface PackedSdkPort<Object extends WritableObject> {
+  uploadPacked(
+    options: UploadSdkOptions & {
+      /** Attached by this writer from `onSending`, so callers only ever see parts. */
+      onShardUploaded?: (shard: ShardUpload) => void
+    }
+  ): {
+    add(data: ReadableStream<Uint8Array>): Promise<number | bigint>
+    /** Finalize consumes the WASM upload handle, including when it rejects. */
+    finalize(): Promise<Object[]>
+    cancel?(): void
+    free?(): void
+  }
+  updateObjectMetadata(object: Object): Promise<void>
+  pinObject(object: Object): Promise<void>
+}
+
+export interface OwnedPackedWriter extends SiaPackedWriter {
+  /** One packed upload for several objects; present because this writer packs. */
+  writeGroup: NonNullable<SiaPackedWriter['writeGroup']>
+  /** Release local handles after borrows drain; remote objects stay. */
+  dispose(): void
+}
+
+/**
+ * Forwards exactly the bytes a source produces while hashing and counting them,
+ * and refuses to forward more than the reviewed size.
+ *
+ * The SDK registers no object for a failed `add`, and buffered-but-uncommitted
+ * bytes are dropped, so a source that fails part-way is a per-object failure.
+ * `failure()` is what tells the caller that.
+ */
+function observeSource(data: ReadableStream<Uint8Array>, size: number) {
+  const hash = sha256.create()
+  const reader = data.getReader()
+  let consumed = 0
+  let eof = false
+  let readError: unknown
+  let stopped = false
+  let pendingPull: Promise<void> | undefined
+  let settlement: Promise<void> | undefined
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const settle = (reason: unknown): Promise<void> => {
+    if (eof) return Promise.resolve()
+    // Only called after setup/add has settled, or when native explicitly
+    // cancels its stream. Cancel unblocks a pending read before releasing.
+    settlement ??= (async () => {
+      stopped = true
+      controller.error(reason)
+      const cancellation = reader.cancel(reason)
+      try {
+        await cancellation
+      } finally {
+        await pendingPull
+        reader.releaseLock()
+      }
+    })()
+    return settlement
+  }
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(value) {
+        controller = value
+      },
+      pull(value) {
+        pendingPull = (async () => {
+          try {
+            const chunk = await reader.read()
+            if (stopped) return
+            if (chunk.done) {
+              eof = true
+              reader.releaseLock()
+              value.close()
+            } else {
+              if (chunk.value.byteLength > size - consumed)
+                throw new Error('Sia Storage stream exceeds reviewed size')
+              hash.update(chunk.value)
+              consumed += chunk.value.byteLength
+              value.enqueue(chunk.value)
+            }
+          } catch (error) {
+            readError = error
+            if (!stopped) value.error(error)
+          }
+        })()
+        return pendingPull
+      },
+      cancel(reason) {
+        return settle(reason)
+      }
+    },
+    { highWaterMark: 0 }
+  )
+  return {
+    stream,
+    settle,
+    failure: () => readError,
+    consumed: () => consumed,
+    ended: () => eof,
+    digest: () =>
+      `sha256:${hash.digest().reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '')}` as const
+  }
+}
+
+function matchedCount(added: number | bigint, consumed: number): boolean {
+  return typeof added === 'bigint'
+    ? added === BigInt(consumed)
+    : added === consumed
+}
+
+export function createPackedWriter<Object extends WritableObject>(
+  sdk: PackedSdkPort<Object>
+): OwnedPackedWriter {
+  const objects = new Set<Object>()
+  const uploads = new Set<ReturnType<typeof sdk.uploadPacked>>()
+  let active = 0
+  let disposed = false
+
+  /**
+   * Ports that refuse `onShardUploaded`.
+   *
+   * The option is typed by the installed SDK but only exists from a certain
+   * build; a port that validates its options rejects it before anything is sent.
+   * Progress is an observation, so a refusal costs the observation only. The port is
+   * remembered, so the attempt is made once.
+   */
+  const withoutProgress = new WeakSet<PackedSdkPort<Object>>()
+
+  function openUpload(options: UploadSdkOptions, payloadBytes: number) {
+    // The sink belongs to this app; the SDK sees only shard reports.
+    const { onSending: _sink, ...sdkOptions } = options
+    const shards = withoutProgress.has(sdk)
+      ? undefined
+      : sendingTracker(options, payloadBytes)
+    if (!shards) return sdk.uploadPacked(sdkOptions)
+    try {
+      return sdk.uploadPacked({ ...sdkOptions, onShardUploaded: shards })
+    } catch (error) {
+      // Thrown by the constructor, before a byte is read: safe to open again.
+      if (!(error instanceof Error)) throw error
+      if (
+        !/unsupported packed configuration|invalid-input/i.test(error.message)
+      )
+        throw error
+      withoutProgress.add(sdk)
+      return sdk.uploadPacked(sdkOptions)
+    }
+  }
+
+  /** Validates a reviewed draft, or returns the reason it cannot be written. */
+  function preflight(metadata: PackedMetadataDraft): string | undefined {
+    if (!Number.isSafeInteger(metadata.size) || metadata.size <= 0)
+      return 'Unsupported Sia Storage file size'
+    try {
+      assertSiaMetadataDraft(metadata)
+      return undefined
+    } catch (error) {
+      return messageOf(error)
+    }
+  }
+
+  async function complete(
+    object: Object,
+    metadata: PackedMetadataDraft,
+    contentHash: `sha256:${string}`
+  ): Promise<void> {
+    const completed = encodeFileMetadata({ ...metadata, hash: contentHash })
+    object.updateMetadata(Buffer.from(completed))
+    await sdk.updateObjectMetadata(object)
+    await sdk.pinObject(object)
+  }
+
+  // Wall-clock per step, measured where the work happens. Rounded to whole
+  // milliseconds: sub-millisecond noise is below what a person acts on.
+  const clock = () =>
+    typeof performance === 'object' ? performance.now() : Date.now()
+  const since = (start: number) => Math.max(0, Math.round(clock() - start))
+  return {
+    async writePacked(data, metadata, options): Promise<PackedWriteResult> {
+      const ids: string[] = []
+      const snapshot = { ...metadata }
+      let settleSource = async (_reason: unknown): Promise<void> => {}
+      active++
+      try {
+        if (disposed) throw new Error('Packed writer is disposed')
+        const rejection = preflight(snapshot)
+        if (rejection) throw new Error(rejection)
+        const source = observeSource(data, snapshot.size)
+        settleSource = source.settle
+        const upload = openUpload(options, snapshot.size)
+        uploads.add(upload)
+        const addStart = clock()
+        const added = await upload.add(source.stream)
+        const addMs = since(addStart)
+        uploads.delete(upload)
+        const sealStart = clock()
+        const originals = await upload.finalize()
+        const sealMs = since(sealStart)
+        for (const object of originals) objects.add(object)
+        for (const object of originals) ids.push(object.id())
+        if (originals.length !== 1)
+          throw new Error(
+            `Expected one packed object, received ${originals.length}`
+          )
+        const object = originals[0]!
+        if (
+          source.failure() ||
+          !source.ended() ||
+          source.consumed() !== snapshot.size ||
+          !matchedCount(added, source.consumed())
+        )
+          throw new Error(
+            'Sia Storage stream did not completely match the reviewed size'
+          )
+        const contentHash = source.digest()
+        const pinStart = clock()
+        await complete(object, snapshot, contentHash)
+        const pinMs = since(pinStart)
+        return {
+          success: true,
+          objectId: ids[0]!,
+          contentHash,
+          timings: { addMs, sealMs, pinMs }
+        }
+      } catch (error) {
+        // Cancellation is best effort: never replace the original failure or IDs.
+        await settleSource(error).catch(() => {})
+        // A refused admission never began: nothing was sent to any host.
+        if (isAdmissionRejected(error))
+          return {
+            success: false,
+            effect: 'not-committed',
+            retryable: true,
+            acknowledgedObjectIds: [],
+            error: messageOf(error)
+          }
+        // Native finalize has no declared partial-object error contract. Never infer
+        // ownership from error fields or retry an uncertain write automatically.
+        return {
+          success: false,
+          retryable: false,
+          acknowledgedObjectIds: ids,
+          error: messageOf(error)
+        }
+      } finally {
+        active--
+      }
+    },
+
+    /**
+     * One packed upload for several objects.
+     *
+     * A group is one commit: a failed finalize leaves no object for anyone in it,
+     * and the SDK declares no partial-object contract, so the caller treats the whole
+     * group as uncertain. Failures that stay per object are the ones the SDK declares
+     * (a source that fails mid-add registers no object), plus per-object metadata and
+     * pin failures after finalize.
+     */
+    async writeGroup(writes, options): Promise<readonly PackedWriteResult[]> {
+      active++
+      const outcomes: (PackedWriteResult | undefined)[] = writes.map(
+        () => undefined
+      )
+      const sources: ReturnType<typeof observeSource>[] = []
+      const started = new Set<number>()
+      const addMs = new Map<number, number>()
+      const seal = { ms: undefined as number | undefined }
+      const decided = (index: number, result: PackedWriteResult) => {
+        outcomes[index] = {
+          ...result,
+          timings: {
+            ...(addMs.has(index) ? { addMs: addMs.get(index)! } : {}),
+            ...(seal.ms === undefined ? {} : { sealMs: seal.ms }),
+            ...(result.timings?.pinMs === undefined
+              ? {}
+              : { pinMs: result.timings.pinMs })
+          }
+        }
+      }
+      // A refused admission never began, so nothing was sent. Anything else that
+      // escapes from here has no declared contract, so it stays uncertain.
+      const refuse = (error: unknown): PackedWriteResult =>
+        isAdmissionRejected(error)
+          ? {
+              success: false,
+              effect: 'not-committed',
+              retryable: true,
+              acknowledgedObjectIds: [],
+              error: messageOf(error)
+            }
+          : {
+              success: false,
+              retryable: false,
+              acknowledgedObjectIds: [],
+              error: messageOf(error)
+            }
+      let atCommit = false
+      try {
+        if (disposed) throw new Error('Packed writer is disposed')
+        // Reviewed drafts are checked before anything is sent. A draft the
+        // destination cannot encode is that object's failure, not the group's.
+        const pending: number[] = []
+        for (const [index, write] of writes.entries()) {
+          const rejection = preflight(write.metadata)
+          if (rejection)
+            decided(index, {
+              success: false,
+              effect: 'not-committed',
+              retryable: false,
+              acknowledgedObjectIds: [],
+              error: rejection
+            })
+          else pending.push(index)
+        }
+        if (!pending.length) return writes.map((_, index) => outcomes[index]!)
+
+        const payload = pending.reduce(
+          (total, index) => total + writes[index]!.metadata.size,
+          0
+        )
+        const upload = openUpload(options, payload)
+        uploads.add(upload)
+        // Finalize consumes the handle, including when it rejects. Until it is called
+        // the buffers are still this writer's to release.
+        let committed = false
+        const accepted: {
+          index: number
+          source: ReturnType<typeof observeSource>
+        }[] = []
+        try {
+          for (const index of pending) {
+            const write = writes[index]!
+            const source = observeSource(write.data, write.metadata.size)
+            sources.push(source)
+            started.add(index)
+            let consumed: number | bigint
+            const addStart = clock()
+            try {
+              // Serial by design: one upload, sources added in the order reviewed.
+              // oxlint-disable-next-line no-await-in-loop
+              consumed = await upload.add(source.stream)
+            } catch (error) {
+              // The SDK registers no object for a failed add, and drops the bytes
+              // it had buffered but not committed. That is this object's failure;
+              // the packer is still usable, so the rest of the group continues.
+              if (!source.failure()) throw error
+              const failure =
+                source.failure() instanceof Error
+                  ? (source.failure() as Error).message
+                  : String(source.failure())
+              // The source cannot be read again, so it is released here rather than
+              // left locked for the rest of the group.
+              // oxlint-disable-next-line no-await-in-loop
+              await source.settle(failure).catch(() => {})
+              decided(index, {
+                success: false,
+                effect: 'not-committed',
+                retryable: true,
+                acknowledgedObjectIds: [],
+                error: failure
+              })
+              continue
+            }
+            if (
+              source.failure() ||
+              !source.ended() ||
+              source.consumed() !== write.metadata.size ||
+              !matchedCount(consumed, source.consumed())
+            ) {
+              const mismatch =
+                'Sia Storage stream did not completely match the reviewed size'
+              // oxlint-disable-next-line no-await-in-loop
+              await source.settle(mismatch).catch(() => {})
+              decided(index, {
+                success: false,
+                effect: 'not-committed',
+                retryable: true,
+                acknowledgedObjectIds: [],
+                error: mismatch
+              })
+              continue
+            }
+            addMs.set(index, since(addStart))
+            accepted.push({ index, source })
+          }
+          // Finalize is the commit. Once it is called, a failure is nobody's
+          // individual outcome: no file can be pointed to, so it leaves this
+          // function as a failed commit and the caller reports the block.
+          // Nothing was accepted, so there is nothing to seal: every item
+          // already has its own refusal and no commit exists to fail.
+          if (!accepted.length)
+            return writes.map((_, index) => outcomes[index]!)
+          atCommit = true
+          let originals: Object[]
+          const sealStart = clock()
+          committed = true
+          try {
+            originals = await upload.finalize()
+            seal.ms = since(sealStart)
+          } catch (error) {
+            seal.ms = since(sealStart)
+            for (const source of sources) {
+              // oxlint-disable-next-line no-await-in-loop
+              await source.settle(error).catch(() => {})
+            }
+            throw error
+          }
+          for (const object of originals) objects.add(object)
+          if (originals.length !== accepted.length)
+            throw new Error(
+              `Expected ${accepted.length} packed objects, received ${originals.length}`
+            )
+          for (const [position, entry] of accepted.entries()) {
+            const object = originals[position]!
+            const { index, source } = entry
+            const contentHash = source.digest()
+            const pinStart = clock()
+            try {
+              // oxlint-disable-next-line no-await-in-loop
+              await complete(object, writes[index]!.metadata, contentHash)
+              decided(index, {
+                success: true,
+                objectId: object.id(),
+                contentHash,
+                timings: { pinMs: since(pinStart) }
+              })
+            } catch (error) {
+              // The object exists and is sealed; only its metadata or pin failed.
+              // Record the ID so nobody can mistake this for a write that never
+              // happened.
+              decided(index, {
+                success: false,
+                retryable: false,
+                acknowledgedObjectIds: [object.id()],
+                timings: { pinMs: since(pinStart) },
+                error: messageOf(error)
+              })
+            }
+          }
+        } finally {
+          if (!committed) {
+            try {
+              upload.cancel?.()
+            } catch {
+              /* Releasing is best effort; the group's outcome is already decided. */
+            }
+            try {
+              upload.free?.()
+            } catch {
+              /* Releasing is best effort; the group's outcome is already decided. */
+            }
+          }
+          uploads.delete(upload)
+        }
+        return writes.map((_, index) => outcomes[index]!)
+      } catch (error) {
+        // Nothing reached a commit point: refusing the group as a whole is the
+        // only answer the SDK supports, so no per-object outcome is invented. Every source
+        // is released, including the ones this group never reached.
+        for (const source of sources) {
+          // oxlint-disable-next-line no-await-in-loop
+          await source.settle(error).catch(() => {})
+        }
+        for (const [index, write] of writes.entries()) {
+          if (started.has(index)) continue
+          // oxlint-disable-next-line no-await-in-loop
+          await write.data.cancel(error).catch(() => {})
+        }
+        // A failure after the commit point is the commit's, not per file: the
+        // caller must be able to report it as one block.
+        if (atCommit) throw error
+        const result = refuse(error)
+        return writes.map((_, index) => outcomes[index] ?? result)
+      } finally {
+        active--
+      }
+    },
+
+    dispose() {
+      if (active) throw new Error('Packed writer is busy')
+      if (disposed) return
+      disposed = true
+      const errors: unknown[] = []
+      for (const upload of uploads) {
+        try {
+          upload.cancel?.()
+        } catch (error) {
+          errors.push(error)
+        }
+        try {
+          upload.free?.()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+      for (const object of objects) {
+        try {
+          object.free?.()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+      uploads.clear()
+      objects.clear()
+      if (errors.length)
+        throw new AggregateError(errors, 'Native child cleanup failed')
+    }
+  }
+}
