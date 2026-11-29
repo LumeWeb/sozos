@@ -100,6 +100,7 @@ function thumbnailDraft(
   metadata: FileMetadata,
   original: { metadataId: string; contentHash: `sha256:${string}` },
   size: 64 | 512,
+  bytes: number,
   path: string
 ): PackedMetadataDraft | string {
   if (
@@ -109,6 +110,9 @@ function thumbnailDraft(
     return 'Missing committed original identity'
   const draft = {
     ...metadata,
+    // The destination checks the stream against this length, so it is the length the
+    // caller reviewed rather than the one the metadata came with.
+    size: bytes as FileMetadata['size'],
     id: crypto.randomUUID(),
     kind: 'thumb' as const,
     thumbForId: original.metadataId,
@@ -542,14 +546,21 @@ export class SiaStorageWriter implements FileWriter {
         })
         continue
       }
-      const prepared = this.logicalIds.get(write.metadata)
+      // An identity the caller already assigned is the one the object carries: a
+      // derivative's preview is named before the group is built, and a receipt that
+      // reported a different id would name a metadata record nothing holds.
+      const assigned = (write.metadata as { id?: string }).id?.trim()
+      const prepared = assigned
+        ? undefined
+        : this.logicalIds.get(write.metadata)
       const unchanged =
         prepared?.path === write.path &&
         (Object.keys(snapshot) as (keyof FileMetadata)[]).every((field) =>
           Object.is(prepared.snapshot[field], snapshot[field])
         )
-      const id = unchanged ? prepared.id : crypto.randomUUID()
-      this.logicalIds.set(write.metadata, { path: write.path, snapshot, id })
+      const id = assigned || (unchanged ? prepared!.id : crypto.randomUUID())
+      if (!assigned)
+        this.logicalIds.set(write.metadata, { path: write.path, snapshot, id })
       usable.push({ write, draft: { ...snapshot, id } })
     }
 
@@ -660,6 +671,7 @@ export class SiaStorageWriter implements FileWriter {
         write.metadata,
         write.original,
         write.thumbSize,
+        write.size,
         write.path
       )
       if (!Number.isSafeInteger(write.size) || write.size <= 0) {
@@ -724,7 +736,7 @@ export class SiaStorageWriter implements FileWriter {
         error: 'SDK not initialized',
         path
       }
-    const built = thumbnailDraft(metadata, original, size, path)
+    const built = thumbnailDraft(metadata, original, size, metadata.size, path)
     if (typeof built === 'string')
       return {
         success: false,

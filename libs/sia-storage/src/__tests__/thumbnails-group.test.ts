@@ -64,6 +64,42 @@ function fixture(options: { finalizeFails?: boolean } = {}) {
   return { target, uploadPacked, published }
 }
 
+it('receipts the metadata id the committed object carries', async () => {
+  const f = fixture()
+  const outcomes = await f.target.writeThumbnails!([
+    {
+      id: 'photo:64',
+      path: '/Previews/photo/64.png',
+      size: 5,
+      metadata: file,
+      original,
+      thumbSize: 64,
+      open: async () => bytes()
+    }
+  ])
+  const written = decodeFileMetadata(f.published[0]!.metadata)
+  expect(outcomes[0]!.result.receipt?.metadataId).toBe(written.id)
+})
+
+it('writes the reviewed preview length, not the length its metadata claims', async () => {
+  const f = fixture()
+  const metadata = { ...file, size: 9 as FileMetadata['size'] }
+  const outcomes = await f.target.writeThumbnails!([
+    {
+      id: 'photo:64',
+      path: '/Previews/photo/64.png',
+      size: 5,
+      metadata,
+      original,
+      thumbSize: 64,
+      open: async () => bytes()
+    }
+  ])
+  // The stream is five bytes and the destination checks it against the draft.
+  expect(outcomes[0]!.result.success).toBe(true)
+  expect(decodeFileMetadata(f.published[0]!.metadata).size).toBe(5)
+})
+
 it('sends every size of one image in a single commit', async () => {
   const f = fixture()
   const outcomes = await f.target.writeThumbnails!([
