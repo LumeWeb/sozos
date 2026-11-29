@@ -16,17 +16,20 @@ import { SavedImports } from '@/components/steps/SavedImports'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 
-const { resume, refresh, failConfirmations } = vi.hoisted(() => ({
-  resume: vi.fn(async (_id?: string) => {}),
-  refresh: vi.fn(),
-  failConfirmations: { value: false }
-}))
+const { resume, refresh, failConfirmations, transferActive } = vi.hoisted(
+  () => ({
+    resume: vi.fn(async (_id?: string) => {}),
+    refresh: vi.fn(),
+    failConfirmations: { value: false },
+    transferActive: { value: false }
+  })
+)
 
 vi.mock('@/context', () => ({
   useMigration: () => ({
     beginResume: resume,
     refreshSavedImports: refresh,
-    engine: null,
+    engine: transferActive.value ? { isActive: () => true } : null,
     isExecuting: false
   })
 }))
@@ -57,6 +60,7 @@ afterEach(async () => {
   resume.mockClear()
   refresh.mockClear()
   failConfirmations.value = false
+  transferActive.value = false
   await (await createTransferStorage('test')).clear()
 })
 
@@ -188,6 +192,27 @@ it('offers a distinct, confirmed cancellation only for an unstarted saved import
     .not.toBeInTheDocument()
   expect(await storage.hasItem('transfer:other')).toBe(true)
   expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('answers a press made while a transfer is running', async () => {
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, checkpoint('draft', 'paused'))
+  transferActive.value = true
+  await render(
+    <MemoryRouter>
+      <SavedImports />
+    </MemoryRouter>
+  )
+  await page.getByRole('button', { name: 'Cancel draft' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Cancel saved import' }).click()
+
+  await expect
+    .element(dialog.getByRole('alert'))
+    .toHaveTextContent(
+      'A transfer is running. Wait for it to finish, then try again.'
+    )
+  expect(await storage.hasItem('transfer:draft')).toBe(true)
 })
 
 it('forgets a finished record by hand when the automatic pass could not run', async () => {

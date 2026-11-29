@@ -37,6 +37,10 @@ import {
  * re-reads under the job lease in `lib/saved-imports`, so this list does not decide
  * whether a record may go.
  */
+/** What a press hears while a copy is under way: it cannot start or remove one. */
+const TRANSFER_RUNNING =
+  'A transfer is running. Wait for it to finish, then try again.'
+
 /** What a failed press says: the thrown sentence, or what the press was for. */
 function actionError(cause: unknown, action: RowAction): string {
   if (cause instanceof Error) return cause.message
@@ -107,7 +111,13 @@ export function SavedImports() {
   // One press, one shape: a resume opens the record, a removal goes under the
   // lease that owns it, and every failure says which of the two it was.
   async function perform(action: RowAction, row: SavedImportRow) {
-    if (busy || isExecuting || engine?.isActive()) return
+    if (busy) return
+    // The confirm button is not disabled by either, so the press is answered
+    // rather than dropped: a run holds the records this screen would touch.
+    if (isExecuting || engine?.isActive()) {
+      setPress({ running: false, answer: TRANSFER_RUNNING })
+      return
+    }
     setPress({ running: true, answer: '' })
     try {
       if (action === 'resume') {
