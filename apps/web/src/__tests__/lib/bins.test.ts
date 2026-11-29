@@ -22,7 +22,10 @@ const file = (id: string, size: number, path = `/${id}`): FileResource => ({
 const item = (
   id: string,
   size: number,
-  conflict?: { action: 'add-version'; observedIds: string[] }
+  conflict?: {
+    action: 'add-version' | 'overwrite-current'
+    observedIds: string[]
+  }
 ): TransferItem =>
   ({
     id,
@@ -35,7 +38,9 @@ const item = (
     }
   }) as TransferItem
 
-const layout = (items: TransferItem[]) => binLayout(items)
+// The screens ask the destination for this and pass the answer in.
+const layout = (items: TransferItem[], groupedReplacements = true) =>
+  binLayout(items, groupedReplacements)
 
 it('fills a bin by bytes, not by counting files', () => {
   // Small files take as many as fill the slabs they share, with no round number.
@@ -79,14 +84,32 @@ it('keeps unshareable items out of bins', () => {
     observedIds: ['a']
   })
   const rows = layout([item('plain', 1_000), version])
-  expect(shareable(version)).toBe(false)
+  expect(shareable(version, true)).toBe(false)
   expect(
     rows.some((row) => 'single' in row && row.single.id === 'version')
   ).toBe(true)
 })
 
+it('keeps a replacement out of a shared block where the delete cannot wait', () => {
+  // The replacement is its own commit there, so counting it in a bin would report a
+  // block that never carries it.
+  const replaced = item('replaced', 1_000, {
+    action: 'overwrite-current',
+    observedIds: ['a']
+  })
+  expect(shareable(replaced, false)).toBe(false)
+  expect(shareable(replaced, true)).toBe(true)
+  const alone = layout([item('plain', 1_000), replaced], false)
+  expect(
+    alone.some((row) => 'single' in row && row.single.id === 'replaced')
+  ).toBe(true)
+  // Where the destination can split the upload from the delete, it shares the bin.
+  const shared = layout([item('plain', 1_000), replaced], true)
+  expect(shared).toHaveLength(1)
+})
+
 it('keeps a zero-byte file out of packing, where it would have no size to add', () => {
-  expect(shareable(item('empty', 0))).toBe(false)
+  expect(shareable(item('empty', 0), true)).toBe(false)
 })
 
 it('the safety valve is a ceiling on files, not the packing rule', () => {

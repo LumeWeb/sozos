@@ -1,4 +1,7 @@
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import {
+  SIA_OPTIMAL_DATA_BYTES,
+  type SiaStorageWriter
+} from '@sozos/sia-storage'
 import { planWriteGroups } from '@sozos/transfer'
 import type { FileTransferItem, TransferItem } from '@sozos/contracts'
 
@@ -33,6 +36,21 @@ export interface Bin {
 }
 
 /**
+ * Whether this destination can put a reviewed replacement in a shared commit.
+ *
+ * The coordinator builds its grouped-replacement pair from these members, so this
+ * asks the same question in the same order: a grouped upload needs `writeGroup`, and
+ * a delete that waits for the copy it belongs to needs both halves of `overwrite`.
+ */
+export function groupsReplacements(writer: SiaStorageWriter | null): boolean {
+  return (
+    !!writer?.writeGroup &&
+    !!writer.overwrite?.stageReplacement &&
+    !!writer.overwrite?.removeReplaced
+  )
+}
+
+/**
  * An item that may share a commit.
  *
  * Mirrors the coordinator's rule: a plain file copy, plus a reviewed replacement
@@ -40,14 +58,21 @@ export interface Bin {
  * conditional replacements keep their own commit because their contract is more
  * than an upload.
  */
-export function shareable(item: TransferItem): item is FileTransferItem {
+export function shareable(
+  item: TransferItem,
+  groupedReplacements: boolean
+): item is FileTransferItem {
   if (item.selection.kind !== 'file') return false
   // A zero-byte or nonsensical size cannot be packed, and the grouping contract
   // refuses it; such a file keeps its own commit.
   const { size } = item.selection.file
   if (size <= 0 || !Number.isSafeInteger(size)) return false
   const action = item.selection.conflict?.action
-  return !action || action === 'overwrite-current'
+  if (!action) return true
+  // A replacement shares its commit only where the delete can wait for it. Elsewhere
+  // the replacement is a commit of its own, and saying otherwise would count it in a
+  // bin whose block never carries it.
+  return action === 'overwrite-current' && groupedReplacements
 }
 
 /**
@@ -58,9 +83,12 @@ export function shareable(item: TransferItem): item is FileTransferItem {
  * which is also what the executor does.
  */
 export function binLayout(
-  items: readonly TransferItem[]
+  items: readonly TransferItem[],
+  groupedReplacements: boolean
 ): ({ bin: Bin } | { single: TransferItem })[] {
-  const shareableItems = items.filter(shareable)
+  const shareableItems = items.filter((item) =>
+    shareable(item, groupedReplacements)
+  )
   const byId = new Map(shareableItems.map((item) => [item.id, item] as const))
   const bins = new Map<string, Bin>()
   const planned = planWriteGroups(
