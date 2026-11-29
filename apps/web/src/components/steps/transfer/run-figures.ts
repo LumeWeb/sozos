@@ -133,9 +133,45 @@ export function runPhase(facts: {
   if (!hasSnapshot) return RunPhase.Nothing
   if (facts.originalsComplete)
     return facts.previewIncomplete ? RunPhase.Previews : RunPhase.Complete
-  if (counts.pending > 0) return RunPhase.Interrupted
   if (counts.unknown > 0) return RunPhase.Checking
+  if (counts.pending > 0) return RunPhase.Interrupted
   return RunPhase.Unconfirmed
+}
+
+/**
+ * Whether the run has ended: nothing is copying, and no control in the card can
+ * move it. A pause is not an end — the engine that paused it is still holding the
+ * job, and Continue is the press that ends the pause.
+ */
+export function isStopped(phase: RunPhase): boolean {
+  switch (phase) {
+    case RunPhase.Nothing:
+    case RunPhase.Preparing:
+    case RunPhase.Running:
+    case RunPhase.Pausing:
+    case RunPhase.Paused:
+      return false
+    case RunPhase.Interrupted:
+    case RunPhase.Checking:
+    case RunPhase.Unconfirmed:
+    case RunPhase.Previews:
+    case RunPhase.Complete:
+      return true
+  }
+}
+
+/** The one line under the title that says what keeping the tab open buys. */
+export function leadFor(phase: RunPhase): string | undefined {
+  if (phase === RunPhase.Previews)
+    return 'Keep this tab open while image previews are made.'
+  // Pausing counts: the file already streaming is still arriving until it lands.
+  if (
+    phase === RunPhase.Preparing ||
+    phase === RunPhase.Running ||
+    phase === RunPhase.Pausing
+  )
+    return 'Keep this tab open while your files are copied.'
+  return undefined
 }
 
 /** What the preview half of a finished import says, worst answer first. */

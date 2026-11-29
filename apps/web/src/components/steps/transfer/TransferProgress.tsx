@@ -4,7 +4,13 @@ import { useImportRun, useMigration } from '@/context'
 import { ImportStage } from '../ImportStage'
 import { RunCard } from './RunCard'
 import { RunNotices } from './RunNotices'
-import { countPreviews, countRun, RunPhase, runPhase } from './run-figures'
+import {
+  countPreviews,
+  countRun,
+  leadFor,
+  RunPhase,
+  runPhase
+} from './run-figures'
 import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 
 /**
@@ -22,14 +28,6 @@ import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
  * makes counting copies the right measure, and `isExecuting` distinguishes a run
  * in progress from one that is paused.
  */
-/** The one line under the title that says what keeping the tab open buys. */
-function leadFor(phase: RunPhase): string | undefined {
-  if (phase === RunPhase.Nothing) return undefined
-  if (phase === RunPhase.Previews)
-    return 'Keep this tab open while image previews are made.'
-  return 'Keep this tab open while your files are copied.'
-}
-
 export function TransferProgress() {
   const {
     migrationError,
