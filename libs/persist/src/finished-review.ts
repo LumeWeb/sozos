@@ -1,5 +1,6 @@
 import {
   ItemState,
+  OUTCOME,
   type TransferCheckpoint,
   NOT_COMMITTED
 } from '@sozos/contracts'
@@ -32,7 +33,7 @@ export async function isFinishedReview(
       (item) =>
         item.state === ItemState.Completed ||
         (item.state === ItemState.Skipped &&
-          item.outcome?.kind === 'known-not-committed' &&
+          item.outcome?.kind === OUTCOME.knownNotCommitted &&
           item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
           !item.attemptId)
     )
