@@ -7,6 +7,7 @@
 import {
   ExecutionStatus,
   ItemState as State,
+  OUTCOME,
   PlanMechanism as Mechanism,
   Placement as Place,
   SelectionKind as Select,
@@ -64,10 +65,10 @@ function validOutcome(item: Record<string, unknown>) {
   if (item.outcome === undefined) return true
   if (!record(item.outcome)) return false
   const v = item.outcome
-  if (v.kind === 'committed') return item.state === State.Completed
-  if (v.kind === 'unknown')
+  if (v.kind === OUTCOME.committed) return item.state === State.Completed
+  if (v.kind === OUTCOME.unknown)
     return item.state === State.Failed || item.state === State.InProgress
-  if (v.kind === 'known-not-committed')
+  if (v.kind === OUTCOME.knownNotCommitted)
     return (
       (item.state === State.Failed || item.state === State.Skipped) &&
       text(v.reason) &&
@@ -106,7 +107,7 @@ function validItemCore(item: Record<string, unknown>): boolean {
       item.state !== State.Completed ||
       !text(item.objectId) ||
       !record(item.outcome) ||
-      item.outcome.kind !== 'committed' ||
+      item.outcome.kind !== OUTCOME.committed ||
       !exact(item.receipt, ['metadataId', 'contentHash']) ||
       !text(item.receipt.metadataId) ||
       typeof item.receipt.contentHash !== 'string' ||
@@ -126,7 +127,7 @@ function validItemCore(item: Record<string, unknown>): boolean {
     item.outcome !== undefined &&
     !exact(
       item.outcome,
-      record(item.outcome) && item.outcome.kind === 'known-not-committed'
+      record(item.outcome) && item.outcome.kind === OUTCOME.knownNotCommitted
         ? ['kind', 'reason']
         : ['kind']
     )
@@ -157,11 +158,11 @@ export function consistentRun(item: Record<string, unknown>): boolean {
   if (item.state === State.InProgress && !text(item.attemptId)) return false
   if (
     item.state === State.Completed &&
-    (kind !== 'committed' || item.retryable === true)
+    (kind !== OUTCOME.committed || item.retryable === true)
   )
     return false
   if (item.state === State.Failed && kind === undefined) return false
-  if (kind === 'unknown' && item.retryable === true) return false
+  if (kind === OUTCOME.unknown && item.retryable === true) return false
   return true
 }
 function byteShape(value: unknown): value is ByteTransferPlan {
@@ -468,16 +469,16 @@ export function parseTransferCheckpoint(
   )
     throw new Error('Invalid checkpoint envelope')
   const items: TransferItem[] = cp.plan.items
-  const committed = items.filter((i) => i.outcome?.kind === 'committed')
+  const committed = items.filter((i) => i.outcome?.kind === OUTCOME.committed)
   const terminal = items.every(
     (i) =>
-      i.outcome?.kind === 'committed' ||
-      i.outcome?.kind === 'known-not-committed' ||
+      i.outcome?.kind === OUTCOME.committed ||
+      i.outcome?.kind === OUTCOME.knownNotCommitted ||
       i.state === State.Skipped
   )
   const unknown = items.some(
     (i) =>
-      i.outcome?.kind === 'unknown' ||
+      i.outcome?.kind === OUTCOME.unknown ||
       (i.state === State.InProgress && i.attemptId)
   )
   if (
@@ -493,7 +494,7 @@ export function parseTransferCheckpoint(
           i.state !== State.Pending &&
           !(
             i.state === State.Skipped &&
-            i.outcome?.kind === 'known-not-committed' &&
+            i.outcome?.kind === OUTCOME.knownNotCommitted &&
             i.outcome.reason === NOT_COMMITTED.collisionSkipped &&
             i.attemptId === undefined &&
             i.receipt === undefined &&
@@ -510,7 +511,7 @@ export function parseTransferCheckpoint(
       (i) => i.state === State.Pending || i.state === State.InProgress
     ).length,
     unknownCount: items.filter(
-      (i) => i.state === State.Failed && i.outcome?.kind === 'unknown'
+      (i) => i.state === State.Failed && i.outcome?.kind === OUTCOME.unknown
     ).length,
     // A reference copy commits an object it pointed at, not bytes it sent.
     bytesTransferred: committed.reduce(
@@ -527,7 +528,8 @@ export function parseTransferCheckpoint(
     ) ||
     cp.lastCompletedIndex !==
       items.reduce(
-        (last, i, index) => (i.outcome?.kind === 'committed' ? index : last),
+        (last, i, index) =>
+          i.outcome?.kind === OUTCOME.committed ? index : last,
         -1
       )
   )

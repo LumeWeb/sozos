@@ -1,0 +1,26 @@
+{
+  "name": "@sozos/transfer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sozos/contracts": "workspace:*",
+    "@sozos/persist": "workspace:*",
+    "unstorage": "catalog:"
+  },
+  "devDependencies": {
+    "@sozos/sia-storage": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@sozos/dropbox": "workspace:*"
+  }
+}

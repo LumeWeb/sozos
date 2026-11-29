@@ -14,6 +14,7 @@ import {
   ItemState as State,
   messageOf,
   ExecutionStatus,
+  OUTCOME,
   type TransferCheckpoint,
   type TransferPlan,
   type TransferProgress
@@ -116,12 +117,15 @@ export function parseItemRecord(input: unknown): Record<string, unknown> {
     (input.outcome !== undefined &&
       (!exact(
         input.outcome,
-        record(input.outcome) && input.outcome.kind === 'known-not-committed'
+        record(input.outcome) &&
+          input.outcome.kind === OUTCOME.knownNotCommitted
           ? ['kind', 'reason']
           : ['kind']
       ) ||
-        !['committed', 'unknown', 'known-not-committed'].includes(
-          String((input.outcome as Record<string, unknown>).kind)
+        !Object.values(OUTCOME).includes(
+          String(
+            (input.outcome as Record<string, unknown>).kind
+          ) as (typeof OUTCOME)[keyof typeof OUTCOME]
         ))) ||
     !consistentRun(input)
   )
@@ -167,7 +171,7 @@ export async function writeStoredCheckpoint(
 
 function progressFor(plan: TransferPlan): TransferProgress {
   const committed = plan.items.filter(
-    (item) => item.outcome?.kind === 'committed'
+    (item) => item.outcome?.kind === OUTCOME.committed
   )
   return {
     completedCount: committed.length,
@@ -179,7 +183,8 @@ function progressFor(plan: TransferPlan): TransferProgress {
       (item) => item.state === State.Pending || item.state === State.InProgress
     ).length,
     unknownCount: plan.items.filter(
-      (item) => item.state === State.Failed && item.outcome?.kind === 'unknown'
+      (item) =>
+        item.state === State.Failed && item.outcome?.kind === OUTCOME.unknown
     ).length,
     bytesTransferred: committed.reduce(
       (total, item) =>
@@ -262,7 +267,7 @@ export async function readStoredCheckpoint(
     status,
     lastCompletedIndex: composedPlan.items.reduce(
       (last, item, index) =>
-        item.outcome?.kind === 'committed' ? index : last,
+        item.outcome?.kind === OUTCOME.committed ? index : last,
       -1
     ),
     savedAt: header.savedAt

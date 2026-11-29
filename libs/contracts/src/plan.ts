@@ -9,10 +9,16 @@ import type { TransferProgress } from './progress'
  * A retry may act on `known-not-committed`: the destination reported that the bytes
  * did not land. `unknown` means nobody can tell, so it schedules no retry.
  */
+export const OUTCOME = {
+  committed: 'committed',
+  knownNotCommitted: 'known-not-committed',
+  unknown: 'unknown'
+} as const
+
 export type ItemOutcome =
-  | { kind: 'committed' }
-  | { kind: 'known-not-committed'; reason: string }
-  | { kind: 'unknown' }
+  | { kind: typeof OUTCOME.committed }
+  | { kind: typeof OUTCOME.knownNotCommitted; reason: string }
+  | { kind: typeof OUTCOME.unknown }
 
 /**
  * Why an item did not commit.
@@ -161,7 +167,7 @@ export type TransferItem = FileTransferItem | ObjectTransferItem
 export function isCollisionSkip(item: TransferItemBase): boolean {
   return (
     item.state === ItemState.Skipped &&
-    item.outcome?.kind === 'known-not-committed' &&
+    item.outcome?.kind === OUTCOME.knownNotCommitted &&
     item.outcome.reason === NOT_COMMITTED.collisionSkipped
   )
 }
