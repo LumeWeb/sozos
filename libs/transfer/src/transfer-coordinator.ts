@@ -304,6 +304,8 @@ export class TransferCoordinator {
   #savedItems = new Map<number, string>()
   /** The reviewed intent of the job this coordinator is running, and its id. */
   #runIntent?: { id: string; intent: string }
+  /** The job whose live progress the maps below hold. One transfer runs at a time. */
+  #progressJob: string | undefined
   /** Binding re-checks are periodic, not per file. */
   #lastVerifyAt = 0
   #itemsSinceVerify = 0
@@ -375,6 +377,10 @@ export class TransferCoordinator {
     this.#stopped = true
     this.#paused = false
   }
+  /** Whether this coordinator's live progress describes this plan. */
+  #owns(plan: TransferPlan): boolean {
+    return this.#progressJob === plan.id
+  }
   #view(
     plan: TransferPlan,
     state: ExecutionStatus,
@@ -400,7 +406,7 @@ export class TransferCoordinator {
         unknownCount: plan.items.filter(
           (i) => i.state === ItemState.Failed && outcome(i) === 'unknown'
         ).length,
-        ...(this.#sendingBlocks.size
+        ...(this.#owns(plan) && this.#sendingBlocks.size
           ? {
               sending: [...this.#sendingBlocks.values()][0],
               ...(this.#sendingBlocks.size > 1
@@ -408,7 +414,7 @@ export class TransferCoordinator {
                 : {})
             }
           : {}),
-        ...(this.#timings.size
+        ...(this.#owns(plan) && this.#timings.size
           ? { timings: Object.fromEntries(this.#timings) }
           : {}),
         bytesTransferred:
@@ -534,8 +540,13 @@ export class TransferCoordinator {
   ) {
     const view = this.#view(plan, state, durable, warning)
     if (blockFailure) this.#blockFailure = blockFailure
-    if (this.#blockFailure) view.progress.blockFailure = this.#blockFailure
-    if (state === ExecutionStatus.Running && this.#readBytes.size)
+    // Only the transfer being executed reports its block and its reads here. A review
+    // prepared beside it describes nothing yet, and a person reading it would be told
+    // about files they did not select.
+    const owns = this.#owns(plan)
+    if (owns && this.#blockFailure)
+      view.progress.blockFailure = this.#blockFailure
+    if (owns && state === ExecutionStatus.Running && this.#readBytes.size)
       view.progress.reading = Object.fromEntries(this.#readBytes)
     this.#snapshot = this.#freezeView(view)
     for (const listener of this.#listeners) {
@@ -1180,6 +1191,7 @@ export class TransferCoordinator {
    * files it never touched.
    */
   #beginJob() {
+    this.#progressJob = undefined
     this.#frozenItems.clear()
     this.#blockFailure = undefined
     this.#clearSending()
@@ -1667,6 +1679,7 @@ export class TransferCoordinator {
     this.#paused = false
     this.#stopped = false
     this.#beginJob()
+    this.#progressJob = reviewed.id
     let executionPlan: TransferPlan | undefined
     try {
       return await this.lease.withExclusive(reviewed.id, async (held) => {

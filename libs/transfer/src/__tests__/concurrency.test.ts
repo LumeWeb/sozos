@@ -169,6 +169,36 @@ it('prepares another review without taking the running transfer’s timings away
   ).toHaveLength(2)
 })
 
+it('publishes a prepared review without the running transfer’s progress', async () => {
+  const f = await fixture(2, 2)
+  const gates: (() => void)[] = []
+  Object.assign(f.target, {
+    writeFile: vi.fn(
+      async (path: string, data?: ReadableStream<Uint8Array>) => {
+        await new Response(data).arrayBuffer()
+        // The first file settles and the second waits, so the run holds a timing of
+        // its own while the review is prepared.
+        if (path === '/a1') await new Promise<void>((r) => gates.push(r))
+        return { success: true as const, path, objectId: `object:${path}` }
+      }
+    )
+  })
+  const running = f.engine.executeBytes(f.plan, f.source, f.target)
+  // oxlint-disable-next-line no-await-in-loop
+  while (gates.length < 1) await delay(5)
+  const preparing = await f.engine.prepareBytes(f.source, f.target, f.files)
+  const snapshot = f.engine.getSnapshot()!
+  expect(snapshot.plan.id).toBe(preparing.id)
+  // The review has settled nothing: another transfer's timing, bar or block does not
+  // describe it, and a person reviewing it would be reading about files they did not
+  // select.
+  expect(snapshot.progress.timings).toBeUndefined()
+  expect(snapshot.progress.sending).toBeUndefined()
+  expect(snapshot.progress.blockFailure).toBeUndefined()
+  for (const release of gates) release()
+  await running
+})
+
 it('runs exactly the lane count it was given, without a hidden ceiling', async () => {
   // The caller derives lanes from the device and the destination's cost per
   // upload. A clamp here would silently shrink a considered number.
