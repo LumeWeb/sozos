@@ -11,6 +11,7 @@ catalog:
   # `concat`. Maintained by the OpenPGP.js org, ESM, no runtime dependencies and
   # no Node builtins, so it bundles for the browser.
   '@openpgp/web-stream-tools': ^0.3.1
+  '@lumeweb/sia-app-access': 0.0.2
   '@lumeweb/sia-testing': 0.0.3
   '@noble/hashes': 1.8.0
   '@playwright/test': 1.65.1

@@ -9,6 +9,9 @@ catalogs:
     '@azure/msal-browser':
       specifier: ^5.29.1
       version: 5.30.0
+    '@lumeweb/sia-app-access':
+      specifier: 0.0.2
+      version: 0.0.2
     '@lumeweb/sia-testing':
       specifier: 0.0.3
       version: 0.0.3
@@ -18,12 +21,18 @@ catalogs:
     '@openpgp/web-stream-tools':
       specifier: ^0.3.1
       version: 0.3.1
+    '@siafoundation/sia-storage':
+      specifier: 0.2.0
+      version: 0.2.0
     '@types/node':
       specifier: ^26.1.0
       version: 26.6.11
     buffer:
       specifier: ^6.0.3
       version: 6.0.3
+    comlink:
+      specifier: ^4.4.2
+      version: 4.4.2
     file-type:
       specifier: 22.3.0
       version: 22.3.0
@@ -225,7 +234,7 @@ importers:
     devDependencies:
       '@lumeweb/sia-testing':
         specifier: 'catalog:'
-        version: 0.0.3(vitest@5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11)))
+        version: 0.0.3(@siafoundation/sia-storage@0.2.0)(vitest@5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11)))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -238,6 +247,37 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+
+  libs/sia-worker:
+    dependencies:
+      '@lumeweb/sia-app-access':
+        specifier: 'catalog:'
+        version: 0.0.2(@siafoundation/sia-storage@0.2.0)(unstorage@1.17.6)
+      '@siafoundation/sia-storage':
+        specifier: 'catalog:'
+        version: 0.2.0
+      '@sozos/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@sozos/sia-storage':
+        specifier: workspace:*
+        version: link:../sia-storage
+      comlink:
+        specifier: 'catalog:'
+        version: 4.4.2
+    devDependencies:
+      '@lumeweb/sia-testing':
+        specifier: 'catalog:'
+        version: 0.0.3(@siafoundation/sia-storage@0.2.0)(vitest@5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11)))
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11))
 
   libs/transfer:
     dependencies:
@@ -354,6 +394,26 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
+  '@lumeweb/sia-app-access@0.0.2':
+    resolution: {integrity: sha512-y9zwVNnJdaLkLK77tnjlLb9rpR89I1/LT5vYa+oevh+Oe+qS5A08SVhWtfVAagKFzTkE412F0hvEIVumksto0Q==}
+    peerDependencies:
+      '@siafoundation/sia-storage': 0.2.0
+      react: ^19.0.0
+      unstorage: ^1.17.5
+      zustand: ^5.0.14
+    peerDependenciesMeta:
+      '@siafoundation/sia-storage':
+        optional: true
+      react:
+        optional: true
+      unstorage:
+        optional: true
+      zustand:
+        optional: true
+
+  '@lumeweb/sia-session@0.0.2':
+    resolution: {integrity: sha512-L0TiUba8YaaqFOeSweEOcprNzMwcf5qBeizFVvLLlUjSxvWzXSHVetDX0Wju2LX5uwLGDZmlriHN9a4sPEFa5A==}
+
   '@lumeweb/sia-testing@0.0.3':
     resolution: {integrity: sha512-3cYlJposPEY8wO4F45U+fSadHaIgCxOTbHw15ovIC9Jx40CIYQOJOqBGTGz13M0S1KyR0YhPqb/jMUM+eISEVw==}
     peerDependencies:
@@ -371,6 +431,10 @@ packages:
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
+
+  '@noble/hashes@2.4.0':
+    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
+    engines: {node: '>= 20.19.0'}
 
   '@openpgp/web-stream-tools@0.3.1':
     resolution: {integrity: sha512-EV+VQ4Dr8b+JmlGnc74FLgx7EhLyydOr4j6s6Hp+2scQh6sLQMs2h+1oEYUIslXcQPicWKG5ZQx+/dua0dgPWA==}
@@ -613,6 +677,35 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
+  '@siafoundation/sia-storage-darwin-arm64@0.2.0':
+    resolution: {integrity: sha512-Ln8SHF4WyfC564WPwWXeuPvSzPdXJ0Z5Mck76SOisl/WvAj9EnFDXnvcY5QjpPFPP3KVn21Lr9UMMtGpj8fshw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@siafoundation/sia-storage-darwin-x64@0.2.0':
+    resolution: {integrity: sha512-M4ob5dEvkhuoerFIx6iiCZdizRcpcZPQwy664Ol9u8Rzo3Ryo26zDpcYepJQ281aiEf6dldLlRCR5NE+PCXCMw==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@siafoundation/sia-storage-linux-arm64-gnu@0.2.0':
+    resolution: {integrity: sha512-4/v4oeAafhxzTH7uz6Jkm5ZCeDt1KBiHjYqdNAhPRIclhqOmUKD1DzbyOEgvkba4XfKbkEUkzJN9IMprrmvQmg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@siafoundation/sia-storage-linux-x64-gnu@0.2.0':
+    resolution: {integrity: sha512-ZW+Q9cIgHZfIiLFKecAZ+kcu6Bn3fNahkALLZxsCTlE/4CL27mlqjeXJJGuz3ghh98HGbfmjl7a+7cI88bOF6g==}
+    cpu: [x64]
+    os: [linux]
+
+  '@siafoundation/sia-storage-win32-x64-msvc@0.2.0':
+    resolution: {integrity: sha512-79zSiWp5DOyeVLU6E+nyhfe4YbmolgtUSdZvnOnxVvX0ryh1zmYVqVFrIlPkn7rcBYFCJuasfqwGwwBbmXUwYg==}
+    cpu: [x64]
+    os: [win32]
+
+  '@siafoundation/sia-storage@0.2.0':
+    resolution: {integrity: sha512-LTl0+h+f8zhYjZNYzz/aYcSmIiUkWMRMcdGcAEo3MdIUaqsSBpVsUb/mYq/4kDXSI+YL+GgQ/4TEaAFhrBcv2w==}
+    hasBin: true
+
   '@tokenizer/inflate@0.6.1':
     resolution: {integrity: sha512-EuqSyHdOXN61cc5/rsW6uUn1TJZJGZr56jlkUbsLwVJ6uHgvwQyFkYfOCf+zzPFAYjftPk1WeJnEhpLVvzbm1A==}
     engines: {node: '>=18'}
@@ -700,6 +793,9 @@ packages:
   chokidar@5.0.0:
     resolution: {integrity: sha512-TQMmc3w+5AxjpL8iIiwebF73dRDF4fBIieAqGn9RGCWaEVwQ6Fb2cGe31Yns0RRIzii5goJ1Y7xbMwo1TxMplw==}
     engines: {node: '>= 20.19.0'}
+
+  comlink@4.4.2:
+    resolution: {integrity: sha512-OxGdvBmJuNKSCMO4NTl1L47VRp6xn2wG4F/2hYzB6tiCb709otOxtEYCSvK80PtjODfXXZu8ds+Nw5kVCjqd2g==}
 
   cookie-es@1.2.3:
     resolution: {integrity: sha512-lXVyvUvrNXblMqzIRrxHb57UUVmqsSWlxqt3XIjCkUP0wDAf6uicO6KMbEgYrMNtEvWgWHwe42CKxPu9MYAnWw==}
@@ -885,6 +981,10 @@ packages:
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
 
+  nanoevents@9.1.0:
+    resolution: {integrity: sha512-Jd0fILWG44a9luj8v5kED4WI+zfkkgwKyRQKItTtlPfEsh7Lznfi1kr8/iZ+XAIss4Qq5GqRB0qtWbaz9ceO/A==}
+    engines: {node: ^18.0.0 || >=20.0.0}
+
   nanoid@3.3.20:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
@@ -963,6 +1063,9 @@ packages:
   require-from-string@2.0.2:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
     engines: {node: '>=0.10.0'}
+
+  robot3@1.4.0:
+    resolution: {integrity: sha512-M7m12+Sx8SVgw72OMKcB9Eq6S0SKgj48sGRWHqFcND8+GDQBr7cZAdMlTWokcP6sslIdSW7hEYLjr17OJ+nh3w==}
 
   rolldown@1.3.4:
     resolution: {integrity: sha512-p2rq4bfBmF0M6yaR8+A89fbkBQynZI2fxUW4G07eq9kpctAkpo7q5BZ4X4Mo4XZ7HHROu33cX9PeopUFN6u+2Q==}
@@ -1292,11 +1395,27 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lumeweb/sia-testing@0.0.3(vitest@5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11)))':
+  '@lumeweb/sia-app-access@0.0.2(@siafoundation/sia-storage@0.2.0)(unstorage@1.17.6)':
+    dependencies:
+      '@lumeweb/sia-session': 0.0.2
+      '@noble/hashes': 2.4.0
+      robot3: 1.4.0
     optionalDependencies:
+      '@siafoundation/sia-storage': 0.2.0
+      unstorage: 1.17.6
+
+  '@lumeweb/sia-session@0.0.2':
+    dependencies:
+      nanoevents: 9.1.0
+
+  '@lumeweb/sia-testing@0.0.3(@siafoundation/sia-storage@0.2.0)(vitest@5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11)))':
+    optionalDependencies:
+      '@siafoundation/sia-storage': 0.2.0
       vitest: 5.1.2(@types/node@26.6.11)(jsdom@29.1.1(@noble/hashes@1.8.0))(vite@8.4.0(@types/node@26.6.11))
 
   '@noble/hashes@1.8.0': {}
+
+  '@noble/hashes@2.4.0': {}
 
   '@openpgp/web-stream-tools@0.3.1(@types/node@26.6.11)(typescript@6.0.3)':
     optionalDependencies:
@@ -1414,6 +1533,29 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
+  '@siafoundation/sia-storage-darwin-arm64@0.2.0':
+    optional: true
+
+  '@siafoundation/sia-storage-darwin-x64@0.2.0':
+    optional: true
+
+  '@siafoundation/sia-storage-linux-arm64-gnu@0.2.0':
+    optional: true
+
+  '@siafoundation/sia-storage-linux-x64-gnu@0.2.0':
+    optional: true
+
+  '@siafoundation/sia-storage-win32-x64-msvc@0.2.0':
+    optional: true
+
+  '@siafoundation/sia-storage@0.2.0':
+    optionalDependencies:
+      '@siafoundation/sia-storage-darwin-arm64': 0.2.0
+      '@siafoundation/sia-storage-darwin-x64': 0.2.0
+      '@siafoundation/sia-storage-linux-arm64-gnu': 0.2.0
+      '@siafoundation/sia-storage-linux-x64-gnu': 0.2.0
+      '@siafoundation/sia-storage-win32-x64-msvc': 0.2.0
+
   '@tokenizer/inflate@0.6.1':
     dependencies:
       debug: 4.4.3
@@ -1489,6 +1631,8 @@ snapshots:
   chokidar@5.0.0:
     dependencies:
       readdirp: 5.1.1
+
+  comlink@4.4.2: {}
 
   cookie-es@1.2.3: {}
 
@@ -1657,6 +1801,8 @@ snapshots:
 
   ms@2.1.3: {}
 
+  nanoevents@9.1.0: {}
+
   nanoid@3.3.20: {}
 
   napi-windows-process-start-time@0.1.0:
@@ -1723,6 +1869,8 @@ snapshots:
   readdirp@5.1.1: {}
 
   require-from-string@2.0.2: {}
+
+  robot3@1.4.0: {}
 
   rolldown@1.3.4:
     dependencies:
