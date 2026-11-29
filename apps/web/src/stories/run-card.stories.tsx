@@ -85,6 +85,7 @@ function card(
     rate: progress.transferRate,
     previews: countPreviews([]),
     slabBytes: SIA_OPTIMAL_DATA_BYTES,
+    groupedReplacements: true,
     items,
     isExecuting: true,
     pausing: false,

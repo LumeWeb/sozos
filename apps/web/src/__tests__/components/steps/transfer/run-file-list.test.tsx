@@ -93,6 +93,7 @@ it('swaps the bar for the block itself once the destination has the file', async
       progress={progress}
       previewStates={{}}
       slabBytes={40 * 1024 * 1024}
+      groupedReplacements
     />
   )
   // The read is over, so its bar is gone: the group's region shows the write as
@@ -144,6 +145,7 @@ it('gives a copying file its own read bar and still lists the files that wait', 
       progress={progress}
       previewStates={{}}
       slabBytes={40 * 1024 * 1024}
+      groupedReplacements
     />
   )
 
@@ -189,6 +191,7 @@ it("states a group's blocks inside the group, and no blocks for the run", async 
       progress={null}
       previewStates={{}}
       slabBytes={40 * 1024 * 1024}
+      groupedReplacements
     />
   )
   const group = page
