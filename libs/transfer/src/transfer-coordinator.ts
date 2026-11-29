@@ -477,6 +477,53 @@ export class TransferCoordinator {
     this.#sendingBlocks.delete(key)
     this.#sendingPublished.delete(key)
   }
+  /**
+   * Frozen snapshots, sharing the entries that did not change.
+   *
+   * A publish happens per settled file and per read report, so copying the whole plan
+   * each time costs the plan's size per file. Entries are frozen once and reused while
+   * their content is unchanged: the arrays are new, the entries behind them are not.
+   */
+  #frozenItems = new Map<string, { key: string; item: TransferItem }>()
+  #itemKey(item: TransferItem): string {
+    return JSON.stringify([
+      item.state,
+      item.outcome,
+      item.error,
+      item.objectId,
+      item.acknowledgedObjectIds,
+      item.retryable,
+      item.retryCount,
+      item.attemptId,
+      item.receipt
+    ])
+  }
+  #frozenPlan<T extends TransferPlan>(plan: T): T {
+    const items = plan.items.map((item) => {
+      const key = this.#itemKey(item)
+      const cached = this.#frozenItems.get(item.id)
+      if (cached?.key === key) return cached.item
+      const frozen = freeze(structuredClone(item))
+      this.#frozenItems.set(item.id, { key, item: frozen })
+      return frozen
+    })
+    // The plan's own fields are small values; only the entries are worth caching.
+    const shell = Object.fromEntries(
+      Object.entries(plan).filter(([field]) => field !== 'items')
+    )
+    return freeze({
+      ...structuredClone(shell),
+      items
+    }) as T
+  }
+  #freezeView(view: TransferSnapshot): TransferSnapshot {
+    const { plan, progress, ...rest } = view
+    return freeze({
+      ...structuredClone(rest),
+      plan: this.#frozenPlan(plan),
+      progress: freeze(structuredClone(progress))
+    })
+  }
   #publish(
     plan: TransferPlan,
     state: ExecutionStatus,
@@ -489,7 +536,7 @@ export class TransferCoordinator {
     if (this.#blockFailure) view.progress.blockFailure = this.#blockFailure
     if (state === ExecutionStatus.Running && this.#readBytes.size)
       view.progress.reading = Object.fromEntries(this.#readBytes)
-    this.#snapshot = freeze(structuredClone(view))
+    this.#snapshot = this.#freezeView(view)
     for (const listener of this.#listeners) {
       try {
         void Promise.resolve(listener(this.#snapshot)).catch(() => {})
@@ -1128,6 +1175,7 @@ export class TransferCoordinator {
    * files it never touched.
    */
   #beginJob() {
+    this.#frozenItems.clear()
     this.#blockFailure = undefined
     this.#clearSending()
     this.#timings.clear()

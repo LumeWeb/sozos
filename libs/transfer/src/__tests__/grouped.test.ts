@@ -345,6 +345,28 @@ it('settles the members it had prepared when an interrupt stops the group', asyn
   expect(states.filter((state) => state === 'pending')).toHaveLength(2)
 })
 
+it('keeps the entries a snapshot did not change instead of copying the plan again', async () => {
+  const f = await fixture(3)
+  const snapshots: NonNullable<ReturnType<typeof f.engine.getSnapshot>>[] = []
+  f.engine.subscribe((snapshot) => {
+    snapshots.push(snapshot)
+  })
+  await f.engine.executeBytes(f.plan, f.source, f.target)
+  // Every publish would otherwise deep-copy every entry: a plan of a thousand files
+  // pays for a thousand copies once per settled file.
+  expect(snapshots.length).toBeGreaterThan(2)
+  const first = snapshots[0]!
+  const last = snapshots[snapshots.length - 1]!
+  expect(last.plan.items[0]).not.toBe(first.plan.items[0])
+  const unchanged = snapshots.find(
+    (snapshot) =>
+      snapshot.plan.items[2]!.state === 'pending' &&
+      snapshot !== first &&
+      snapshot.plan.items[2] === first.plan.items[2]
+  )
+  expect(unchanged).toBeDefined()
+})
+
 it('retries a copy the destination refused without committing, and only that one', async () => {
   const f = await fixture(3)
   f.target.writeGroup.mockImplementationOnce(
