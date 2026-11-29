@@ -219,6 +219,38 @@ it('waits on every folder box while one folder is being read', async () => {
   ).toBe('true')
 })
 
+it('draws a folder once when the drive answers a loop', async () => {
+  // A listing admits A -> B and B -> A, because neither child repeats its own
+  // folder. Following the loop again would never return.
+  const a = folder('a', '/a')
+  const b = folder('b', '/b')
+  await render(
+    <FileList
+      items={
+        new Map<string, ResourceEntry[]>([
+          ['root', [a]],
+          ['a', [b]],
+          ['b', [a]]
+        ])
+      }
+      rootId="root"
+      expandedIds={new Set(['a', 'b'])}
+      loadingIds={new Set()}
+      selection={selection()}
+      onExpand={() => {}}
+    />
+  )
+  const drawn = page
+    .getByRole('group', { name: 'Files in your drive' })
+    .element()
+    .querySelectorAll('[data-slot="folder-row"]')
+  expect(
+    [...drawn].map((row) =>
+      row.querySelector('button')?.getAttribute('aria-label')
+    )
+  ).toEqual(['Close a', 'Close b'])
+})
+
 it('waits for a whole-drive walk before taking a row press', async () => {
   // The walk ends by writing the selection it collected, so a press made during it
   // would be undone without a word.
