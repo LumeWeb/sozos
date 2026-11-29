@@ -1,0 +1,296 @@
+import { useCallback, useState } from 'react'
+import {
+  Decision,
+  isCollisionSkip,
+  messageOf,
+  type ByteTransferPlan,
+  type FileWriter,
+  type ObservedDestinationFile
+} from '@sozos/contracts'
+import type { TransferCoordinator } from '@sozos/transfer'
+
+/**
+ * What to do about a file the destination already holds.
+ *
+ * Three answers, and only three: leave it alone, replace it, or keep it and add
+ * the new copy as another version. None of them writes anything: a choice is
+ * saved intent, and the import still has to be confirmed. Every press here
+ * therefore returns a fresh plan and touches no file, and the buttons stay
+ * disabled while a previous choice is still being saved: two choices saved out
+ * of order would describe a review nobody made.
+ *
+ * The choice is held on the plan item, which a resumed import reads, so this hook
+ * may be discarded on any render. An item with a prior outcome is not offered a
+ * button that would rewrite it.
+ */
+
+/**
+ * What a save is doing, in one sentence a person can read while they wait.
+ *
+ * Saving a choice is a round trip to the destination (a replacement re-reads
+ * what is there before it can name it), so the press has a duration and the
+ * screen has to say what it is. A disabled button with no sentence is what a
+ * person reads as a frozen app.
+ */
+/** The noun a decision's sentence uses; `None` is a press that clears them. */
+const DECISION_WORD: Record<Decision, string> = {
+  [Decision.None]: 'clearing',
+  [Decision.Skip]: 'skip',
+  [Decision.Replace]: 'replacement',
+  [Decision.Version]: 'version'
+}
+
+/** Whether the last press worked, and what it said. */
+export enum ChoiceTone {
+  Ok = 'ok',
+  Error = 'error'
+}
+
+export interface ChoiceResult {
+  tone: ChoiceTone
+  message: string
+}
+
+export interface ChoiceActivity {
+  title: string
+  detail: string
+}
+
+export interface ReviewChoices {
+  /** Paths the destination holds and nobody has decided about yet. */
+  unresolved: string[]
+  skipped: string[]
+  replaced: string[]
+  versioned: string[]
+  /** A saved replacement no longer matches what the destination shows. */
+  stale: string[]
+  capabilities: { replace: boolean; version: boolean }
+  /** What the last press is doing, or null when nothing is being saved. */
+  activity: ChoiceActivity | null
+  /** `activity !== null`, named for the buttons that only need the yes or no. */
+  busy: boolean
+  /** What the last press's round trip answered: what it saved, or why it failed. */
+  result: ChoiceResult | null
+  decisionFor(path: string): Decision
+  choose(path: string, decision: Decision): Promise<void>
+  /** The same answer for every undecided path. */
+  chooseAll(decision: Decision): Promise<void>
+}
+
+const isSkipChoice = (plan: ByteTransferPlan, path: string) =>
+  plan.items.some(
+    (item) => item.selection.file.path === path && isCollisionSkip(item)
+  )
+
+export function useReviewChoices({
+  plan,
+  coordinator,
+  writer,
+  observed,
+  onPlan
+}: {
+  plan: ByteTransferPlan | null
+  coordinator: TransferCoordinator | null
+  writer: FileWriter | null
+  /** What the destination reported holding, from the latest check. */
+  observed: readonly ObservedDestinationFile[]
+  onPlan: (plan: ByteTransferPlan) => void
+}): ReviewChoices {
+  const [activity, setActivity] = useState<ChoiceActivity | null>(null)
+  const busy = activity !== null
+  const [result, setResult] = useState<ChoiceResult | null>(null)
+  const capabilities = {
+    replace: !!writer?.overwrite,
+    version: !!writer?.versions
+  }
+  const paths = plan?.items.map((item) => item.selection.file.path) ?? []
+  const skipped = plan ? paths.filter((path) => isSkipChoice(plan, path)) : []
+  const actionOf = (path: string) =>
+    plan?.items.find((item) => item.selection.file.path === path)?.selection
+      .conflict?.action
+  const replaced = paths.filter((path) => {
+    const action = actionOf(path)
+    return action === 'overwrite-current' || action === 'replace-if-current'
+  })
+  const versioned = paths.filter((path) => actionOf(path) === 'add-version')
+  const existing = [...new Set(observed.map((file) => file.path))].filter(
+    (path) => paths.includes(path)
+  )
+  const unresolved = existing.filter(
+    (path) =>
+      !skipped.includes(path) &&
+      !replaced.includes(path) &&
+      !versioned.includes(path)
+  )
+  // A reviewed replacement whose file the destination no longer shows cannot be
+  // carried out as written: the destination would be asked to replace something
+  // nobody looked at.
+  const stale = replaced.filter(
+    (path) => !observed.some((file) => file.path === path)
+  )
+
+  const idsFor = (path: string) =>
+    observed.filter((file) => file.path === path).map((file) => file.id)
+
+  /**
+   * Save one complete answer.
+   *
+   * Every press sends the whole picture (skips, versions and replacements), so
+   * the coordinator reads one complete review, with nothing left unstated. A list is only sent when the destination can carry it out, and a
+   * path with no observation at the destination is refused before anything is
+   * saved: a replacement needs an id somebody saw.
+   */
+  const decide = useCallback(
+    async (
+      nextSkips: string[],
+      nextVersions: string[],
+      nextReplacements: string[]
+    ) => {
+      if (!plan || !coordinator) return plan
+      const replacementChoices = nextReplacements.map((path) => ({
+        path,
+        observedId: idsFor(path)[0] ?? ''
+      }))
+      if (replacementChoices.some((choice) => !choice.observedId))
+        throw new Error('Check the destination again before replacing a file')
+      const versionChoices = nextVersions.map((path) => ({
+        path,
+        observedIds: idsFor(path)
+      }))
+      if (versionChoices.some((choice) => !choice.observedIds.length))
+        throw new Error('Check the destination again before adding a version')
+      let next = await coordinator.setCollisionSkips(plan, nextSkips)
+      if (versionChoices.length || versioned.length) {
+        if (!writer?.versions)
+          throw new Error(
+            'This destination can’t add another version of a file'
+          )
+        next = await coordinator.setCollisionVersionAdds(
+          next,
+          writer,
+          versionChoices
+        )
+      }
+      if (replacementChoices.length || replaced.length) {
+        if (!writer?.overwrite)
+          throw new Error('This destination can’t replace an existing file')
+        next = await coordinator.setCollisionOverwrites(
+          next,
+          writer,
+          replacementChoices
+        )
+      }
+      return next
+    },
+    [coordinator, observed, plan, replaced, versioned, writer]
+  )
+
+  const run = useCallback(
+    async (
+      work: () => Promise<ByteTransferPlan | null>,
+      said: string,
+      doing: ChoiceActivity
+    ) => {
+      if (busy) return
+      setActivity(doing)
+      setResult(null)
+      try {
+        const next = await work()
+        if (next) onPlan(next)
+        setResult({
+          tone: ChoiceTone.Ok,
+          message: `${said} Nothing was copied.`
+        })
+      } catch (cause) {
+        setResult({ tone: ChoiceTone.Error, message: messageOf(cause) })
+      } finally {
+        setActivity(null)
+      }
+    },
+    [busy, onPlan]
+  )
+
+  /** One sentence for one answer, used by the single row and by the bulk press. */
+  const activityFor = (decision: Decision, count: number): ChoiceActivity => {
+    const what = DECISION_WORD[decision]
+    const choices = count === 1 ? 'choice' : 'choices'
+    if (decision === Decision.None || count === 0)
+      return {
+        title: `Clearing your choice`,
+        detail: 'Updating the saved review choices in this browser.'
+      }
+    return {
+      title: `Saving ${what} ${choices}`,
+      detail: `Saving ${count} ${what} ${choices} in this browser. Nothing is copied yet.`
+    }
+  }
+
+  const choose = useCallback(
+    async (path: string, decision: Decision) => {
+      const add = (list: string[]) =>
+        decision === Decision.None
+          ? list.filter((entry) => entry !== path)
+          : [...new Set([...list, path])]
+      const nextSkips = decision === Decision.Skip ? add(skipped) : skipped
+      const nextVersions =
+        decision === Decision.Version ? add(versioned) : versioned
+      const nextReplacements =
+        decision === Decision.Replace ? add(replaced) : replaced
+      const changed =
+        nextSkips.length -
+        skipped.length +
+        (nextVersions.length - versioned.length) +
+        (nextReplacements.length - replaced.length)
+      await run(
+        () => decide(nextSkips, nextVersions, nextReplacements),
+        decision === Decision.None ? 'Choice cleared.' : 'Choice saved.',
+        activityFor(decision, Math.max(0, changed))
+      )
+    },
+    [activityFor, decide, replaced, run, skipped, versioned]
+  )
+
+  const chooseAll = useCallback(
+    async (decision: Decision) => {
+      await run(
+        () =>
+          decide(
+            decision === Decision.Skip
+              ? [...new Set([...skipped, ...unresolved])]
+              : skipped,
+            versioned,
+            decision === Decision.Replace
+              ? [...new Set([...replaced, ...unresolved])]
+              : replaced
+          ),
+        decision === Decision.Skip
+          ? 'Skip choices saved.'
+          : 'Replacement choices saved.',
+        activityFor(decision, unresolved.length)
+      )
+    },
+    [activityFor, decide, replaced, run, skipped, unresolved, versioned]
+  )
+
+  const decisionFor = (path: string): Decision => {
+    if (skipped.includes(path)) return Decision.Skip
+    if (replaced.includes(path)) return Decision.Replace
+    if (versioned.includes(path)) return Decision.Version
+    return Decision.None
+  }
+
+  return {
+    unresolved,
+    skipped,
+    replaced,
+    versioned,
+    stale,
+    capabilities,
+    activity,
+    busy,
+    result,
+    decisionFor,
+    choose,
+    chooseAll
+  }
+}
