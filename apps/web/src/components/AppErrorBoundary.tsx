@@ -15,7 +15,9 @@ interface AppErrorBoundaryState {
  * and the state it recovered into would be untested.
  *
  * It sits outside the router, so it must not use it: the reload and the way back
- * are a browser call and an anchor.
+ * are a browser call and an anchor. The anchor clears the failure before the
+ * hash changes, because a boundary that keeps its `cause` keeps its fallback,
+ * and nothing below it is mounted to react to the router.
  */
 export class AppErrorBoundary extends Component<
   { children: ReactNode },
@@ -50,6 +52,11 @@ export class AppErrorBoundary extends Component<
             <a
               className={buttonVariants({ variant: 'plain', size: 'app' })}
               href="#/"
+              onClick={(event) => {
+                event.preventDefault()
+                window.location.hash = '#/'
+                this.setState({ cause: null })
+              }}
             >
               Start again
             </a>

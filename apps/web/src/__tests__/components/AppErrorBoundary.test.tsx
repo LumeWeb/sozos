@@ -41,3 +41,31 @@ it('leaves a way back to the start of the wizard, which cannot have broken', asy
   expect(back.getAttribute('href')).toBe('#/')
   reported.mockRestore()
 })
+
+it('brings the screen back when the way back is taken', async () => {
+  const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+  // The screen stops failing before the click, so what the assertion sees is the
+  // boundary rendering its children again rather than the router answering.
+  let failing = true
+  function Screen() {
+    if (failing) throw new Error('the screen broke')
+    return <p>the start of the wizard</p>
+  }
+  await render(
+    <AppErrorBoundary>
+      <Screen />
+    </AppErrorBoundary>
+  )
+  await expect
+    .element(page.getByRole('heading', { name: /something broke/i }))
+    .toBeVisible()
+
+  failing = false
+  await page.getByRole('link', { name: /start again/i }).click()
+
+  await expect.element(page.getByText('the start of the wizard')).toBeVisible()
+  await expect
+    .poll(() => page.getByRole('heading', { name: /something broke/i }).query())
+    .toBeNull()
+  reported.mockRestore()
+})
