@@ -10,6 +10,15 @@ import {
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** The answer `/me/drive/root` gives: the root item, as Graph reports it. */
+function rootResponse(): Response {
+  return jsonResponse({
+    id: 'root',
+    folder: { childCount: 0 },
+    parentReference: { driveId: 'drive' }
+  })
+}
+
 describe('OneDriveProvider', () => {
   let provider: OneDriveProvider
   let fetchMock: Mock<typeof globalThis.fetch>
@@ -105,7 +114,7 @@ describe('OneDriveProvider', () => {
   describe('listFolder', () => {
     it('refuses to follow a page link outside Graph, which would carry the token with it', async () => {
       provider.restoreSession(createTestSession())
-      fetchMock.mockResolvedValueOnce(
+      fetchMock.mockResolvedValueOnce(rootResponse()).mockResolvedValueOnce(
         jsonResponse({
           value: [],
           '@odata.nextLink': 'https://attacker.invalid/steal?page=2'
@@ -115,8 +124,11 @@ describe('OneDriveProvider', () => {
       await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
         /untrusted page URL/i
       )
-      // One request: the second address was never sent anything.
-      expect(fetchMock).toHaveBeenCalledTimes(1)
+      // The root answer, then one page: the second address was never sent anything.
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(
+        fetchMock.mock.calls.map(([input]) => String(input))
+      ).not.toContain(expect.stringContaining('attacker.invalid'))
     })
 
     it('refuses a listing whose page link repeats instead of paging forever', async () => {
@@ -124,6 +136,7 @@ describe('OneDriveProvider', () => {
       const repeated =
         'https://graph.microsoft.com/v1.0/me/drive/items/root/children?page=2'
       fetchMock
+        .mockResolvedValueOnce(rootResponse())
         .mockResolvedValueOnce(
           jsonResponse({ value: [], '@odata.nextLink': repeated })
         )
@@ -134,7 +147,7 @@ describe('OneDriveProvider', () => {
       await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
         /cursor did not advance/i
       )
-      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
     })
 
     it('yields items from a single page', async () => {
@@ -157,6 +170,7 @@ describe('OneDriveProvider', () => {
         }
       ]
 
+      fetchMock.mockResolvedValueOnce(rootResponse())
       fetchMock.mockResolvedValueOnce(jsonResponse({ value: items }))
 
       const result = await collectItems(provider.listFolder('root'))
@@ -190,7 +204,9 @@ describe('OneDriveProvider', () => {
           lastModifiedDateTime: '2025-01-15T10:30:00Z'
         }
       ]
-      fetchMock.mockResolvedValueOnce(jsonResponse({ value: items }))
+      fetchMock
+        .mockResolvedValueOnce(rootResponse())
+        .mockResolvedValueOnce(jsonResponse({ value: items }))
       const unsupported: string[] = []
 
       const result = await collectItems(
@@ -233,6 +249,7 @@ describe('OneDriveProvider', () => {
         ]
       }
 
+      fetchMock.mockResolvedValueOnce(rootResponse())
       fetchMock.mockResolvedValueOnce(jsonResponse(page1))
       fetchMock.mockResolvedValueOnce(jsonResponse(page2))
 
@@ -241,15 +258,16 @@ describe('OneDriveProvider', () => {
       expect(result).toHaveLength(2)
       expect((result[0] as FileResource).name).toBe('a.txt')
       expect((result[1] as FileResource).name).toBe('b.txt')
-      expect(fetchMock).toHaveBeenCalledTimes(2)
+      // The root answer, then one request per page.
+      expect(fetchMock).toHaveBeenCalledTimes(3)
     })
 
     it('throws on API error', async () => {
       provider.restoreSession(createTestSession())
 
-      fetchMock.mockResolvedValueOnce(
-        new Response('Forbidden', { status: 403 })
-      )
+      fetchMock
+        .mockResolvedValueOnce(rootResponse())
+        .mockResolvedValueOnce(new Response('Forbidden', { status: 403 }))
 
       await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
         'OneDrive listFolder failed: 403'
@@ -533,7 +551,7 @@ it('uses reviewed ancestry instead of Graph prefixes and preserves both hash obs
           {
             id: 'f',
             name: 'same.bin',
-            parentReference: { path: '/drive/root:/ignored' },
+            parentReference: { id: 'selected', path: '/drive/root:/ignored' },
             size: 1,
             file: { hashes: { sha1Hash: 'RAW1', quickXorHash: 'RAW2' } }
           }
@@ -589,7 +607,16 @@ it('rejects a self-referential folder instead of admitting a traversal cycle', a
   const provider = new OneDriveProvider({
     clientId: 'test',
     fetch: vi.fn(async () =>
-      jsonResponse({ value: [{ id: 'selected', name: 'again', folder: {} }] })
+      jsonResponse({
+        value: [
+          {
+            id: 'selected',
+            name: 'again',
+            folder: {},
+            parentReference: { id: 'outer' }
+          }
+        ]
+      })
     )
   })
   provider.restoreSession(createTestSession())
@@ -604,7 +631,15 @@ it('preserves duplicate basenames in distinct reviewed folders, with no required
     clientId: 'test',
     fetch: vi.fn(async () =>
       jsonResponse({
-        value: [{ id: `file-${++sequence}`, name: 'same', size: 0, file: {} }]
+        value: [
+          {
+            id: `file-${++sequence}`,
+            name: 'same',
+            size: 0,
+            file: {},
+            parentReference: { id: 'listed' }
+          }
+        ]
       })
     )
   })
@@ -893,20 +928,34 @@ for (const remoteFirst of [true, false])
       id: 'shortcut',
       name: 'Coffre-fort personnel',
       folder: {},
-      remoteItem: { id: 'elsewhere' }
+      remoteItem: { id: 'elsewhere' },
+      parentReference: { id: 'root' }
     }
     const local = [
-      { id: 'file', name: 'Local.txt', file: {}, size: 1 },
-      { id: 'folder', name: 'Local folder', folder: {} }
+      {
+        id: 'file',
+        name: 'Local.txt',
+        file: {},
+        size: 1,
+        parentReference: { id: 'root' }
+      },
+      {
+        id: 'folder',
+        name: 'Local folder',
+        folder: {},
+        parentReference: { id: 'root' }
+      }
     ]
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const provider = new OneDriveProvider({
       clientId: 'test',
-      fetch: vi.fn(async () =>
-        jsonResponse({
+      fetch: vi.fn(async (input) => {
+        const url = new Request(input).url
+        if (url.includes('/me/drive/root?')) return rootResponse()
+        return jsonResponse({
           value: remoteFirst ? [remote, ...local] : [...local, remote]
         })
-      )
+      })
     })
     provider.restoreSession(createTestSession())
     try {
@@ -1010,14 +1059,26 @@ it('does not turn an ordinary local path-integrity failure into an unsupported-e
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const provider = new OneDriveProvider({
     clientId: 'test',
-    fetch: vi.fn(async () =>
-      jsonResponse({
+    fetch: vi.fn(async (input) => {
+      const url = new Request(input).url
+      if (url.includes('/me/drive/root?')) return rootResponse()
+      return jsonResponse({
         value: [
-          { id: 'remote', name: 'shortcut', remoteItem: {} },
-          { id: 'local', name: '../bad', file: {} }
+          {
+            id: 'remote',
+            name: 'shortcut',
+            remoteItem: {},
+            parentReference: { id: 'root' }
+          },
+          {
+            id: 'local',
+            name: '../bad',
+            file: {},
+            parentReference: { id: 'root' }
+          }
         ]
       })
-    )
+    })
   })
   provider.restoreSession(createTestSession())
   try {
@@ -1028,4 +1089,137 @@ it('does not turn an ordinary local path-integrity failure into an unsupported-e
   } finally {
     warning.mockRestore()
   }
+})
+
+it('refuses an item the answer gives no parent for', async () => {
+  const fetch = vi.fn(async (input) => {
+    const url = new Request(input).url
+    if (url.includes('/me/drive/root?')) return rootResponse()
+    return jsonResponse({
+      value: [{ id: 'stray', name: 'Stray.txt', file: {} }]
+    })
+  })
+  const provider = new OneDriveProvider({ clientId: 'test', fetch })
+  provider.restoreSession(createTestSession())
+  await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
+    'no parent in the response'
+  )
+})
+
+it('names a file with no parent instead of reporting a cycle', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'test',
+    fetch: vi.fn(async () =>
+      jsonResponse({ id: 'orphan', name: 'Orphan.txt', file: {}, size: 4 })
+    )
+  })
+  provider.restoreSession(createTestSession())
+  await expect(provider.getMetadata('orphan', '', 'root')).rejects.toThrow(
+    'no parent in the response'
+  )
+})
+
+it('refuses a root listing whose child names a parent that is not the root', async () => {
+  const fetch = vi.fn(async (input) => {
+    const url = new Request(input).url
+    if (url.includes('/me/drive/root?'))
+      return jsonResponse({
+        id: 'real-root',
+        folder: {},
+        parentReference: { driveId: 'drive' }
+      })
+    return jsonResponse({
+      value: [
+        {
+          id: 'stray',
+          name: 'Stray.txt',
+          file: {},
+          // The value a missing parent used to be defaulted to.
+          parentReference: { id: 'root' }
+        }
+      ]
+    })
+  })
+  const provider = new OneDriveProvider({ clientId: 'test', fetch })
+  provider.restoreSession(createTestSession())
+  await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
+    'unexpected parent'
+  )
+})
+
+it('describes the root child that reports the root id it was given', async () => {
+  const fetch = vi.fn(async (input) => {
+    const url = new Request(input).url
+    if (url.includes('/me/drive/root?'))
+      return jsonResponse({
+        id: 'real-root',
+        folder: {},
+        parentReference: { driveId: 'drive' }
+      })
+    return jsonResponse({
+      value: [
+        {
+          id: 'file',
+          name: 'Root.txt',
+          file: {},
+          size: 1,
+          parentReference: { id: 'real-root' }
+        }
+      ]
+    })
+  })
+  const provider = new OneDriveProvider({ clientId: 'test', fetch })
+  provider.restoreSession(createTestSession())
+  const [entry] = await collectItems(provider.listFolder('root'))
+  expect(entry).toMatchObject({
+    id: 'file',
+    path: '/Root.txt',
+    parentId: 'root'
+  })
+})
+
+it('reads a folder once for the hits a search resolves in it', async () => {
+  let folderReads = 0
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new Request(input).url
+    if (url.includes('/me/drive/root?'))
+      return jsonResponse({
+        id: 'real-root',
+        folder: {},
+        parentReference: { driveId: 'drive' }
+      })
+    if (url.includes('/search('))
+      return jsonResponse({
+        value: [
+          { id: 'a', name: 'a.txt', file: {}, size: 1 },
+          { id: 'b', name: 'b.txt', file: {}, size: 1 }
+        ]
+      })
+    if (url.includes('/items/clips?')) {
+      folderReads += 1
+      return jsonResponse({
+        id: 'clips',
+        name: 'clips',
+        folder: {},
+        parentReference: { id: 'real-root' }
+      })
+    }
+    if (url.endsWith('/items/a') || url.endsWith('/items/b'))
+      return jsonResponse({
+        id: url.endsWith('/items/a') ? 'a' : 'b',
+        name: url.endsWith('/items/a') ? 'a.txt' : 'b.txt',
+        file: {},
+        size: 1,
+        parentReference: { id: 'clips' }
+      })
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  const provider = new OneDriveProvider({ clientId: 'test', fetch })
+  provider.restoreSession(createTestSession())
+  const found = await collectItems(provider.searchFiles('txt'))
+  expect(found.map((entry) => entry.path)).toEqual([
+    '/clips/a.txt',
+    '/clips/b.txt'
+  ])
+  expect(folderReads).toBe(1)
 })

@@ -9,6 +9,9 @@ import {
   checkListingChild,
   currentAncestorPath
 } from '@sozos/contracts'
+/** The folder answers an ancestry walk reads: id, name and the parent it reports. */
+type AncestryRow = { id: string; name: string; parentId: string }
+
 import type {
   AuthSession,
   ByteSize,
@@ -110,6 +113,8 @@ function isInteractionInProgress(cause: unknown): boolean {
 export const MSAL_INTERACTION_KEY = 'msal.interaction.status'
 /** Prefix of MSAL's keys, which hold the account cache and not the app's session. */
 const MSAL_KEY_PREFIX = 'msal'
+/** MSAL's list of cached accounts, which carries no client id of its own. */
+const MSAL_ACCOUNT_KEYS = 'msal.account.keys'
 
 export function forgetMsalInteraction(
   store: Storage | undefined = safeSessionStorage()
@@ -128,18 +133,78 @@ export function forgetMsalInteraction(
  * cache survived, the next "Connect" would restore the account without asking.
  */
 export function forgetMsalCache(
-  store: Storage | undefined = safeSessionStorage()
+  store: Storage | undefined = safeSessionStorage(),
+  clientId?: string
 ): void {
   try {
     if (!store) return
-    const doomed: string[] = []
+    const keys: string[] = []
     for (let index = 0; index < store.length; index++) {
       const key = store.key(index)
-      if (
-        key &&
-        (key === MSAL_KEY_PREFIX || key.startsWith(`${MSAL_KEY_PREFIX}.`))
+      if (key) keys.push(key)
+    }
+    // MSAL keys carry the client id, so a disconnect clears this app's tokens and
+    // leaves another connection's alone. The index and an account's own record carry
+    // no client id and are handled below.
+    const owned = (key: string) =>
+      key === MSAL_KEY_PREFIX ||
+      (key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
+        (clientId === undefined || key.includes(clientId)))
+    const doomed = new Set(keys.filter(owned))
+    const dropAdvertisement = (): void => {
+      const advertised = store.getItem(MSAL_ACCOUNT_KEYS)
+      if (clientId === undefined) {
+        doomed.add(MSAL_ACCOUNT_KEYS)
+        return
+      }
+      if (!advertised) return
+      const listed: unknown = JSON.parse(advertised)
+      if (!Array.isArray(listed))
+        throw new Error('MSAL account advertisement is not a list')
+      // The advertisement lists every account the tab has, including one another
+      // connection still holds. An entry goes only when nothing keyed by it survives:
+      // two connections can hold one Microsoft account, and the account's own record,
+      // keyed without a client id, is shared between them.
+      // A connection's own key starts with its client id; an account's record starts
+      // with the account id, so it never counts as a reason to keep the entry.
+      const survives = (id: string) =>
+        keys.some(
+          (key) =>
+            !doomed.has(key) &&
+            key !== MSAL_ACCOUNT_KEYS &&
+            key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
+            !key.startsWith(`${MSAL_KEY_PREFIX}.${id}`) &&
+            key.includes(id)
+        )
+      const removed = (id: string) =>
+        !survives(id) && [...doomed].some((key) => key.includes(id))
+      const kept = listed.filter((id) => typeof id !== 'string' || !removed(id))
+      for (const id of listed)
+        if (typeof id === 'string' && removed(id))
+          for (const key of keys)
+            if (
+              !doomed.has(key) &&
+              key.startsWith(`${MSAL_KEY_PREFIX}.`) &&
+              key.includes(id)
+            )
+              doomed.add(key)
+      if (kept.length === 0) doomed.add(MSAL_ACCOUNT_KEYS)
+      else store.setItem(MSAL_ACCOUNT_KEYS, JSON.stringify(kept))
+    }
+    // The removal comes first: a cache that cannot be rewritten is still a cache that
+    // must not outlive the disconnect.
+    try {
+      dropAdvertisement()
+    } catch {
+      // The index cannot be read, so it cannot be pruned. Another connection's entries
+      // are what it would be advertising, and they are still there.
+      const otherConnection = keys.some(
+        (key) =>
+          !doomed.has(key) &&
+          key !== MSAL_ACCOUNT_KEYS &&
+          key.startsWith(`${MSAL_KEY_PREFIX}.`)
       )
-        doomed.push(key)
+      if (!otherConnection) doomed.add(MSAL_ACCOUNT_KEYS)
     }
     for (const key of doomed) store.removeItem(key)
   } catch {
@@ -205,6 +270,8 @@ export class OneDriveProvider implements CloudProvider {
   #accountRestore: Promise<void> | null = null
   #homeRoot: { token: string; id: string } | null = null
   #signIn: Promise<AuthSession> | null = null
+  /** Bumped whenever the session is replaced or cleared. */
+  #sessionEpoch = 0
 
   constructor(config: OneDriveConfig) {
     this.#clientId = config.clientId
@@ -230,14 +297,20 @@ export class OneDriveProvider implements CloudProvider {
 
   /** Disconnect: the session, the home root and MSAL's cache are all cleared. */
   disconnect(): void {
+    this.#sessionEpoch += 1
     this.#msalAccount = null
+    this.#sessionAccountId = null
     this.#homeRoot = null
     this.#session = null
-    forgetMsalCache()
+    forgetMsalCache(safeSessionStorage(), this.#clientId)
   }
 
   restoreSession(session: AuthSession): void {
+    this.#sessionEpoch += 1
     this.#msalAccount = null
+    // A session handed in names no account; the one an earlier sign-in named belongs to
+    // a session this call replaced.
+    this.#sessionAccountId = null
     this.#session = session
     this.#homeRoot = null
     // MSAL's cached account is what makes a reload silent; without it the
@@ -291,6 +364,14 @@ export class OneDriveProvider implements CloudProvider {
     return this.#msal
   }
 
+  /**
+   * The MSAL identity this session belongs to, learned from the answer that made it.
+   *
+   * A restored session carries no identity, so a cached account cannot be matched
+   * against it; the session's own refresh path is used instead of adopting one.
+   */
+  #sessionAccountId: string | null = null
+
   #sessionFrom(result: AuthenticationResult): AuthSession {
     const expiry = result.expiresOn?.getTime()
     if (
@@ -303,6 +384,7 @@ export class OneDriveProvider implements CloudProvider {
       throw new Error(
         'OneDrive couldn’t confirm your read-only connection. Reconnect OneDrive.'
       )
+    this.#sessionAccountId = result.account.homeAccountId
     return {
       accessToken: result.accessToken,
       expiresAt: expiry!,
@@ -381,6 +463,8 @@ export class OneDriveProvider implements CloudProvider {
       `${GRAPH_BASE}/me/drive/root/search(q='${encodeURIComponent(escaped)}')`
     const pages = new Set<string>()
     const ids = new Set<string>()
+    // Hits in one folder resolve that folder once between them.
+    const folders = new Map<string, AncestryRow>()
     while (url) {
       if (signal?.aborted) return
       if (!url.startsWith(`${GRAPH_BASE}/me/drive/root/search(`))
@@ -407,7 +491,7 @@ export class OneDriveProvider implements CloudProvider {
         ids.add(item.id)
         if (item.folder || isUnreadablePackage(item)) continue
         // oxlint-disable-next-line no-await-in-loop
-        const resolved = await this.getMetadata(item.id, '', 'root')
+        const resolved = await this.#describe(item.id, '', 'root', folders)
         if (resolved.id !== item.id)
           throw new Error('OneDrive search identity changed')
         if (signal?.aborted) return
@@ -427,6 +511,9 @@ export class OneDriveProvider implements CloudProvider {
     if (!this.#session) {
       throw new Error('Not authenticated — call authenticate() first')
     }
+    // Every child of the root is checked against the root's own id, so it is read once
+    // before the walk rather than per child.
+    const rootId = folderId === 'root' ? await this.#homeRootId() : null
 
     let url: string | null = `${GRAPH_BASE}/me/drive/items/${folderId}/children`
     // A page link is an address this client will send its bearer token to, so it
@@ -466,9 +553,10 @@ export class OneDriveProvider implements CloudProvider {
           continue
         }
         const child = this.#mapDriveItem(item, relativeDirectory)
-        if (folderId === 'root' && child.parentId !== 'root') {
-          // oxlint-disable-next-line no-await-in-loop
-          const rootId = await this.#homeRootId()
+        if (rootId !== null) {
+          // A child of the root reports the root's real item id, and a missing parent is
+          // already refused by the mapping. Anything else is a listing the answer does
+          // not support.
           if (child.parentId !== rootId || child.id === rootId)
             throw new Error('OneDrive root listing has an unexpected parent')
           child.parentId = 'root'
@@ -591,6 +679,21 @@ export class OneDriveProvider implements CloudProvider {
     relativeDirectory = '',
     selectedRootId?: string
   ): Promise<FileResource> {
+    return this.#describe(fileId, relativeDirectory, selectedRootId, new Map())
+  }
+
+  /**
+   * Describes one file, resolving its ancestry against the folder answers in `folders`.
+   *
+   * A search describes many files that share folders, and a walk remembers the folders it
+   * has already verified, so a search passes one map for all of its hits.
+   */
+  async #describe(
+    fileId: string,
+    relativeDirectory: string,
+    selectedRootId: string | undefined,
+    folders: Map<string, AncestryRow>
+  ): Promise<FileResource> {
     if (!this.#session) {
       throw new Error('Not authenticated — call authenticate() first')
     }
@@ -614,6 +717,13 @@ export class OneDriveProvider implements CloudProvider {
         'OneNote notebooks cannot be downloaded from OneDrive and have no export'
       )
 
+    if (item.remoteItem !== undefined)
+      throw new Error('Unsupported OneDrive remote namespace item')
+    // An item with no parent in the answer cannot be placed. Saying so here names the
+    // file; an empty parent travels into the ancestor walk and returns as a cycle,
+    // which is a different complaint about a different thing.
+    if (!item.parentReference?.id)
+      throw new Error('OneDrive item has no parent in the response')
     const file = this.#mapDriveItem(item, relativeDirectory) as FileResource
     if (selectedRootId !== undefined) {
       const homeId =
@@ -627,30 +737,52 @@ export class OneDriveProvider implements CloudProvider {
         file,
         selectedRootId,
         async (id) => {
-          const answer = await this.#client.get(
-            `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(id)}?$select=id,name,folder,parentReference,remoteItem`
-          )
-          if (!answer.ok)
-            throw new Error('OneDrive ancestry could not be verified')
-          const folder = await answer.json<DriveItem>()
-          if (!folder.folder || folder.remoteItem !== undefined)
-            throw new Error('OneDrive ancestry is not a supported folder')
-          return {
-            id: folder.id,
-            name: folder.name,
-            parentId: normalizeParent(folder.parentReference?.id ?? '')
-          }
+          const row = await this.#folderRow(id, folders)
+          return { ...row, parentId: normalizeParent(row.parentId) }
         }
       )
     }
     return file
   }
 
+  async #folderRow(
+    id: string,
+    folders: Map<string, AncestryRow>
+  ): Promise<AncestryRow> {
+    const known = folders.get(id)
+    if (known) return known
+    const answer = await this.#client.get(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(id)}?$select=id,name,folder,parentReference,remoteItem`
+    )
+    if (!answer.ok) throw new Error('OneDrive ancestry could not be verified')
+    const folder = await answer.json<DriveItem>()
+    if (!folder.folder || folder.remoteItem !== undefined)
+      throw new Error('OneDrive ancestry is not a supported folder')
+    const row = {
+      id: folder.id,
+      name: folder.name,
+      parentId: folder.parentReference?.id ?? ''
+    }
+    folders.set(id, row)
+    return row
+  }
+
   async #restoreCachedAccount(): Promise<void> {
+    const epoch = this.#sessionEpoch
     try {
       const client = await this.#browserClient()
-      const [account] = client.getAllAccounts()
-      if (account) this.#msalAccount = account
+      const accounts = client.getAllAccounts()
+      if (epoch !== this.#sessionEpoch) return
+      // A session names its account from the answer that made it. Without one, the
+      // cache is the tab's own history rather than this session's, so it is adopted only
+      // when the session has no token of its own to renew with.
+      const known = this.#sessionAccountId
+      if (known) {
+        const own = accounts.find((entry) => entry.homeAccountId === known)
+        if (own) this.#msalAccount = own
+      } else if (!this.#session?.refreshToken && accounts.length === 1) {
+        this.#msalAccount = accounts[0]!
+      }
     } catch {
       // No usable cache: the session's own token is the only one available.
     }
@@ -658,6 +790,8 @@ export class OneDriveProvider implements CloudProvider {
 
   async refreshAuth(): Promise<AuthSession> {
     await this.#accountRestore
+    // A disconnected provider has no session for an account to belong to.
+    if (!this.#msalAccount && this.#session) await this.#restoreCachedAccount()
     if (this.#msalAccount) {
       const account = this.#msalAccount
       let result: AuthenticationResult
@@ -681,6 +815,7 @@ export class OneDriveProvider implements CloudProvider {
           'Your OneDrive account changed. Reconnect OneDrive before continuing.'
         )
       const session = this.#sessionFrom(result)
+      this.#sessionEpoch += 1
       this.#session = session
       return session
     }
@@ -724,7 +859,9 @@ export class OneDriveProvider implements CloudProvider {
   #mapDriveItem(item: DriveItem, relativeDirectory = ''): ResourceEntry {
     if (item.remoteItem !== undefined)
       throw new Error('Unsupported OneDrive remote namespace item')
-    const parentId = item.parentReference?.id ?? 'root'
+    const parentId = item.parentReference?.id
+    if (!parentId)
+      throw new Error('OneDrive item has no parent in the response')
     const path = reviewedChildPath(relativeDirectory, item.name)
 
     if (isFolder(item)) {

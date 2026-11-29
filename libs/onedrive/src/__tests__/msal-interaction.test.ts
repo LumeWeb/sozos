@@ -7,9 +7,11 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
   MSAL_INTERACTION_KEY,
+  OneDriveProvider,
   forgetMsalCache,
   forgetMsalInteraction
 } from '..'
+import { createTestSession } from '@sozos/cloud/testing'
 
 /** The tab's storage, in memory, so the test does not depend on the runtime's. */
 function memoryStorage(): Storage {
@@ -98,4 +100,106 @@ it('leaves unrelated tab storage alone when there is no MSAL cache', () => {
   sessionStorage.setItem('sozos.image-previews', 'on')
   forgetMsalCache(sessionStorage)
   expect(sessionStorage.getItem('sozos.image-previews')).toBe('on')
+})
+
+it('clears only the entries that belong to one client', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.other-client.account.keys', '["someone"]')
+  sessionStorage.setItem('msal.this-client.account.keys', '["home"]')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(sessionStorage.getItem('msal.other-client.account.keys')).toBe(
+    '["someone"]'
+  )
+  expect(sessionStorage.getItem('msal.this-client.account.keys')).toBeNull()
+})
+
+it('keeps advertising an account another connection still holds', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home","work"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.work', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  // The advertisement is what makes the other connection's session renewable, so it
+  // stays as long as the entries it points at do.
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('["work"]')
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
+it('removes the account record, which carries no client id', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  // MSAL's record of the account itself: keyed by the home id, no client id in it.
+  sessionStorage.setItem('msal.home-login.windows.net-tenant', '{"idToken":{}}')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(
+    sessionStorage.getItem('msal.home-login.windows.net-tenant')
+  ).toBeNull()
+})
+
+it('keeps a record two connections share for one account', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.home-login.windows.net-tenant', '{"idToken":{}}')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.home', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  // The account is still connected elsewhere, so its record and its advertisement stay.
+  expect(
+    sessionStorage.getItem('msal.home-login.windows.net-tenant')
+  ).not.toBeNull()
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('["home"]')
+  expect(sessionStorage.getItem('msal.other-client.accesstoken.home')).toBe(
+    'token'
+  )
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
+it('removes the tokens even when the advertisement cannot be read', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', 'not json')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
+it('clears the account advertisement with the last account it lists', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  expect(sessionStorage.getItem('msal.account.keys')).toBeNull()
+})
+
+it('disconnects one connection without clearing another', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.home', 'other-token')
+  const provider = new OneDriveProvider({
+    clientId: 'this-client',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  provider.restoreSession(createTestSession())
+  provider.disconnect()
+  // The provider passes its own client id, which is what keeps the other connection
+  // signed in.
+  expect(sessionStorage.getItem('msal.other-client.accesstoken.home')).toBe(
+    'other-token'
+  )
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
+it('keeps the account list when another connection still needs it', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', 'not json')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.work', 'other-token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  // The list cannot be pruned, and the other connection's account is still in the tab.
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('not json')
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+  expect(sessionStorage.getItem('msal.other-client.accesstoken.work')).toBe(
+    'other-token'
+  )
 })

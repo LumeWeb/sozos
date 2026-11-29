@@ -3,6 +3,7 @@ import { OneDriveProvider } from '..'
 
 const msal = vi.hoisted(() => ({
   create: vi.fn(),
+  initialize: vi.fn(),
   loginPopup: vi.fn(),
   acquireTokenSilent: vi.fn(),
   getAllAccounts: vi.fn()
@@ -13,7 +14,7 @@ vi.mock('@azure/msal-browser', () => ({
       msal.create(config)
     }
     initialize() {
-      return Promise.resolve()
+      return msal.initialize()
     }
     loginPopup(request: unknown) {
       return msal.loginPopup(request)
@@ -35,6 +36,7 @@ const result = (token: string, id = 'personal-account') => ({
 })
 
 beforeEach(() => {
+  msal.initialize.mockResolvedValue(undefined)
   msal.getAllAccounts.mockReturnValue([])
   msal.loginPopup.mockResolvedValue(result('first'))
   msal.acquireTokenSilent.mockResolvedValue(result('renewed'))
@@ -191,4 +193,88 @@ it('renews a restored session from the cached account, without a popup', async (
     scopes: ['Files.Read', 'User.Read']
   })
   expect(msal.loginPopup).not.toHaveBeenCalled()
+})
+
+it('adopts no cached account for a restored session that names none', async () => {
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'refreshed',
+          expires_in: 3600,
+          scope: 'Files.Read User.Read'
+        })
+      )
+  )
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html',
+    fetch
+  })
+  msal.getAllAccounts.mockReturnValue([
+    account,
+    { ...account, homeAccountId: 'other-home', username: 'other@example.com' }
+  ])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    refreshToken: 'tab-refresh',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  expect((await provider.refreshAuth()).accessToken).toBe('refreshed')
+  expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
+})
+
+it('drops a cached account adopted after the session it was started for', async () => {
+  let release!: () => void
+  msal.initialize.mockReturnValue(
+    new Promise<void>((resolve) => {
+      release = resolve
+    })
+  )
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  msal.getAllAccounts.mockReturnValue([account])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    refreshToken: 'tab-refresh',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  provider.disconnect()
+  release()
+  await expect(provider.refreshAuth()).rejects.toThrow('Reconnect OneDrive')
+  expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
+})
+
+it('does not renew a restored session as the account an earlier sign-in named', async () => {
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'refreshed',
+          expires_in: 3600,
+          scope: 'Files.Read User.Read'
+        })
+      )
+  )
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html',
+    fetch
+  })
+  // A sign-in names its account, then the application hands in another session.
+  await provider.authenticate()
+  msal.getAllAccounts.mockReturnValue([account])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    refreshToken: 'tab-refresh',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  expect((await provider.refreshAuth()).accessToken).toBe('refreshed')
+  // The cached account belongs to the session the restore replaced.
+  expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
 })
