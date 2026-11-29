@@ -1,0 +1,549 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { createStorage, type Storage } from 'unstorage'
+import memoryDriver from 'unstorage/drivers/memory'
+import { readStoredCheckpoint } from '@sozos/persist'
+import type { FileResource, EndpointBinding } from '@sozos/contracts'
+import type { ReferenceCopyClient } from '@sozos/contracts'
+import { TransferCoordinator } from '../transfer-coordinator'
+import type { FileReader, FileWriter } from '@sozos/contracts'
+import { createTestLease } from './test-lease'
+const stores: Storage[] = []
+afterEach(async () => {
+  await Promise.all(stores.splice(0).map((s) => s.dispose()))
+})
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+function fixture() {
+  const storage = createStorage({ driver: memoryDriver() })
+  stores.push(storage)
+  const lease = createTestLease()
+  const leasing = vi.spyOn(lease, 'withExclusive')
+  const jobs = new TransferCoordinator(storage, lease)
+  const file: FileResource = {
+    id: 'file',
+    name: 'file.bin',
+    path: '/Folder/file.bin',
+    parentId: 'folder',
+    size: 3 as FileResource['size'],
+    mimeType: 'application/octet-stream',
+    modifiedTime: 7,
+    revision: 'reviewed-revision',
+    checksums: [
+      { algorithm: 'provider-specific', value: 'RAW', encoding: 'opaque' }
+    ]
+  }
+  const sourceBinding: EndpointBinding = {
+    adapter: 'source',
+    deployment: 'https://source.invalid',
+    principal: 'reader',
+    namespace: 'home',
+    root: 'chosen'
+  }
+  const destinationBinding: EndpointBinding = {
+    adapter: 'sink',
+    deployment: 'https://sink.invalid',
+    principal: 'writer',
+    namespace: 'app',
+    root: 'objects'
+  }
+  const application = {
+    id: new Uint8Array(32),
+    name: 'sink',
+    description: 'Controlled sink',
+    serviceUrl: 'https://sink.invalid'
+  }
+  const source = {
+    name: 'source',
+    describe: vi.fn(async (root: string) => ({ ...sourceBinding, root })),
+    getMetadata: vi.fn<FileReader['getMetadata']>(async () =>
+      structuredClone(file)
+    ),
+    readFile: vi.fn<FileReader['readFile']>(async () =>
+      new Blob([Uint8Array.of(1, 2, 3)]).stream()
+    )
+  } satisfies FileReader & { name: string }
+  const target = {
+    getAppMeta: () => application,
+    describe: vi.fn(async () => structuredClone(destinationBinding)),
+    writeFile: vi.fn<FileWriter['writeFile']>(async (path, data) => {
+      expect([
+        ...new Uint8Array(await new Response(data).arrayBuffer())
+      ]).toEqual([1, 2, 3])
+      return { success: true, path, objectId: 'stored' }
+    })
+  } satisfies FileWriter & { getAppMeta(): typeof application }
+  return {
+    storage,
+    lease,
+    leasing,
+    jobs,
+    file,
+    source,
+    target,
+    application,
+    sourceBinding,
+    destinationBinding
+  }
+}
+it('prepares and executes cloud work with only headless capabilities, retaining the durable attempt-before-write boundary', async () => {
+  const f = fixture()
+  const plan = await f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen')
+  expect(plan).toMatchObject({
+    mechanism: 'bytes',
+    source: { adapter: 'source' },
+    destination: { adapter: 'sink' },
+    itemCount: 1,
+    totalSize: 3
+  })
+  expect(plan.source).toEqual(f.sourceBinding)
+  expect(plan.destination).toEqual(f.destinationBinding)
+  expect(f.source.describe).toHaveBeenCalledWith('chosen')
+  expect(f.source.readFile).not.toHaveBeenCalled()
+  expect(f.target.writeFile).not.toHaveBeenCalled()
+  expect((await readStoredCheckpoint(f.storage, plan.id))!.status).toBe('ready')
+  const write = f.target.writeFile.getMockImplementation()!
+  f.target.writeFile.mockImplementation(async (...args) => {
+    const cp = (await readStoredCheckpoint(f.storage, plan.id))!
+    expect(cp.plan.items[0]).toMatchObject({
+      state: 'in_progress',
+      attemptId: expect.any(String)
+    })
+    return write(...args)
+  })
+  await f.jobs.executeBytes(plan, f.source, f.target)
+  expect(f.jobs.getSnapshot()).toMatchObject({
+    status: 'completed',
+    durable: true,
+    progress: { completedCount: 1, bytesTransferred: 3 }
+  })
+  expect(f.leasing.mock.calls.map(([id]) => id)).toEqual([plan.id, plan.id])
+  expect(f.source.getMetadata).toHaveBeenCalledExactlyOnceWith(
+    'file',
+    'Folder',
+    'chosen'
+  )
+  expect(f.target.writeFile).toHaveBeenCalledExactlyOnceWith(
+    '/Folder/file.bin',
+    expect.any(ReadableStream),
+    {
+      name: 'file.bin',
+      type: 'application/octet-stream',
+      size: 3,
+      directory: '/Folder',
+      createdAt: 7,
+      updatedAt: 7
+    }
+  )
+  expect('authenticate' in f.source).toBe(false)
+  expect('listFolder' in f.source).toBe(false)
+  expect('initialize' in f.target).toBe(false)
+  expect('finalize' in f.target).toBe(false)
+})
+it('persists a separately reviewed output and writes exactly its file fields', async () => {
+  const f = fixture()
+  const selected = { ...f.file, mimeType: null, modifiedTime: null }
+  f.source.getMetadata.mockResolvedValue(selected)
+  const project = vi.fn(async () => ({
+    name: selected.name,
+    type: 'image/png',
+    size: selected.size,
+    directory: '/Folder',
+    createdAt: 123,
+    updatedAt: 123,
+    typeBasis: 'signature' as const,
+    timeBasis: 'import-time' as const
+  }))
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    [selected],
+    'chosen',
+    project
+  )
+  expect(project).toHaveBeenCalledWith(selected, expect.any(Number))
+  expect((await readStoredCheckpoint(f.storage, plan.id))!.version).toBe(0)
+  expect(plan.items[0]!.selection).toMatchObject({
+    file: { mimeType: null, modifiedTime: null },
+    output: { type: 'image/png', typeBasis: 'signature' }
+  })
+  await f.jobs.executeBytes(plan, f.source, f.target)
+  expect(f.target.writeFile).toHaveBeenCalledExactlyOnceWith(
+    '/Folder/file.bin',
+    expect.any(ReadableStream),
+    {
+      name: 'file.bin',
+      type: 'image/png',
+      size: 3,
+      directory: '/Folder',
+      createdAt: 123,
+      updatedAt: 123
+    }
+  )
+})
+it('persists the Sia destination identity only after a successful v4 write', async () => {
+  const f = fixture()
+  const originalWrite = f.target.writeFile.getMockImplementation()!
+  const receipt = {
+    metadataId: 'original-metadata',
+    contentHash: `sha256:${'a'.repeat(64)}` as const
+  }
+  f.target.writeFile.mockImplementation(async (...args) => ({
+    ...(await originalWrite(...args)),
+    receipt
+  }))
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    [f.file],
+    'chosen',
+    async () => ({
+      name: f.file.name,
+      type: 'application/octet-stream',
+      size: f.file.size,
+      directory: '/Folder',
+      createdAt: 7,
+      updatedAt: 7,
+      typeBasis: 'reported',
+      timeBasis: 'source'
+    })
+  )
+  expect(
+    (await readStoredCheckpoint(f.storage, plan.id))!.plan.items[0]!.receipt
+  ).toBeUndefined()
+  await f.jobs.executeBytes(plan, f.source, f.target)
+  const durable = (await readStoredCheckpoint(f.storage, plan.id))!
+  expect(durable.plan.items[0]).toMatchObject({
+    objectId: 'stored',
+    outcome: { kind: 'committed' },
+    receipt
+  })
+})
+it('refuses changed v4 output without touching source bytes or destination', async () => {
+  const f = fixture()
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    [f.file],
+    'chosen',
+    async () => ({
+      name: f.file.name,
+      type: 'image/png',
+      size: f.file.size,
+      directory: '/Folder',
+      createdAt: 7,
+      updatedAt: 7,
+      typeBasis: 'signature',
+      timeBasis: 'source'
+    })
+  )
+  if (
+    plan.items[0]?.selection.kind !== 'file' ||
+    !plan.items[0]!.selection.output
+  )
+    throw new Error('Missing reviewed output fixture')
+  plan.items[0]!.selection.output.type = 'image/jpeg'
+  await expect(f.jobs.executeBytes(plan, f.source, f.target)).rejects.toThrow(
+    'Saved transfer changed'
+  )
+  expect(f.source.readFile).not.toHaveBeenCalled()
+  expect(f.target.writeFile).not.toHaveBeenCalled()
+})
+it('blocks a changed undated source revision before reading bytes', async () => {
+  const f = fixture()
+  const selected = { ...f.file, modifiedTime: null, mimeType: null }
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    [selected],
+    'chosen',
+    async () => ({
+      name: selected.name,
+      type: 'image/png',
+      size: selected.size,
+      directory: '/Folder',
+      createdAt: 123,
+      updatedAt: 123,
+      typeBasis: 'signature',
+      timeBasis: 'import-time'
+    })
+  )
+  f.source.getMetadata.mockResolvedValue({
+    ...selected,
+    revision: 'changed-since-review'
+  })
+  await f.jobs.executeBytes(plan, f.source, f.target)
+  expect(f.jobs.getSnapshot()?.progress).toMatchObject({
+    failedCount: 1,
+    completedCount: 0
+  })
+  expect(f.source.readFile).not.toHaveBeenCalled()
+  expect(f.target.writeFile).not.toHaveBeenCalled()
+})
+it('blocks an undated source without a revision or checksum before any write', async () => {
+  const f = fixture()
+  const selected = { ...f.file, modifiedTime: null }
+  delete selected.revision
+  delete selected.checksums
+  delete selected.hash
+  await expect(
+    f.jobs.prepareBytes(f.source, f.target, [selected], 'chosen', async () => ({
+      name: selected.name,
+      type: 'application/octet-stream',
+      size: selected.size,
+      directory: '/Folder',
+      createdAt: 123,
+      updatedAt: 123,
+      typeBasis: 'unknown',
+      timeBasis: 'import-time'
+    }))
+  ).rejects.toThrow('no original date or other reliable change information')
+  expect(f.source.readFile).not.toHaveBeenCalled()
+  expect(f.target.writeFile).not.toHaveBeenCalled()
+})
+it('captures selected files and names before awaiting authenticated observations', async () => {
+  const f = fixture()
+  const observation = deferred<EndpointBinding>()
+  f.source.describe.mockReturnValue(observation.promise)
+  const selected = [structuredClone(f.file)]
+  const preparing = f.jobs.prepareBytes(f.source, f.target, selected, 'chosen')
+  selected[0]!.checksums![0]!.value = 'mutated'
+  selected[0]!.revision = 'mutated'
+  selected[0]!.name = 'other.bin'
+  selected.push(structuredClone(f.file))
+  f.application.name = 'other-target'
+  f.source.name = 'other-source'
+  observation.resolve(f.sourceBinding)
+  const plan = await preparing
+  expect(plan.source.adapter).toBe('source')
+  expect(plan.destination.adapter).toBe('sink')
+  expect(plan.itemCount).toBe(1)
+  expect(plan.items[0]!.selection.file).toEqual(f.file)
+})
+it('detaches source and destination binding observations from client-owned objects', async () => {
+  const f = fixture()
+  const source = structuredClone(f.sourceBinding)
+  const destination = structuredClone(f.destinationBinding)
+  f.source.describe.mockResolvedValue(source)
+  f.target.describe.mockImplementation(async () => {
+    source.principal = 'changed-during-query'
+    return destination
+  })
+  const plan = await f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen')
+  destination.principal = 'changed-after-query'
+  expect(plan.source).toEqual(f.sourceBinding)
+  expect(plan.destination).toEqual(f.destinationBinding)
+  expect((await readStoredCheckpoint(f.storage, plan.id))!.plan).toMatchObject({
+    source: plan.source,
+    destination: plan.destination
+  })
+})
+it.each([false, true])(
+  'serializes destination observations and recovers its queue after failure=%s',
+  async (fails) => {
+    const f = fixture()
+    const first = deferred<EndpointBinding>()
+    let busy = false
+    let calls = 0
+    f.target.describe.mockImplementation(async () => {
+      if (busy) throw new Error('Overlapping native descriptor query')
+      busy = true
+      try {
+        return ++calls === 1
+          ? await first.promise
+          : { ...f.destinationBinding, principal: 'second' }
+      } finally {
+        busy = false
+      }
+    })
+    const a = f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen').then(
+      (plan) => plan,
+      (error: unknown) => error
+    )
+    const b = f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen')
+    try {
+      await vi.waitFor(() => expect(f.target.describe).toHaveBeenCalledTimes(1))
+      expect(f.source.readFile).not.toHaveBeenCalled()
+    } finally {
+      if (fails) first.reject(new Error('First observation failed'))
+      else first.resolve(f.destinationBinding)
+    }
+    if (fails)
+      expect(await a).toMatchObject({ message: 'First observation failed' })
+    else
+      expect(await a).toMatchObject({
+        destination: f.destinationBinding
+      })
+    expect((await b).destination.principal).toBe('second')
+    expect(f.target.describe).toHaveBeenCalledTimes(2)
+  }
+)
+it.each(['path', 'duplicate', 'size'] as const)(
+  'rejects invalid reviewed %s before endpoint queries or storage writes',
+  async (invalid) => {
+    const f = fixture()
+    const selected = [structuredClone(f.file)]
+    if (invalid === 'path') selected[0]!.path = '/escape/../file.bin'
+    if (invalid === 'duplicate') selected.push(structuredClone(f.file))
+    if (invalid === 'size') selected[0]!.size = -1 as FileResource['size']
+    await expect(
+      f.jobs.prepareBytes(f.source, f.target, selected)
+    ).rejects.toThrow(/reviewed|ambiguous/)
+    expect(f.source.describe).not.toHaveBeenCalled()
+    expect(f.target.describe).not.toHaveBeenCalled()
+    expect(f.leasing).not.toHaveBeenCalled()
+    expect(await f.storage.getKeys()).toEqual([])
+  }
+)
+it.each(['missing-source', 'missing-target', 'invalid'] as const)(
+  'refuses %s endpoint evidence without recording a job',
+  async (failure) => {
+    const f = fixture()
+    if (failure === 'invalid')
+      f.target.describe.mockResolvedValue({
+        ...f.destinationBinding,
+        namespace: ''
+      })
+    const source =
+      failure === 'missing-source' ? { name: f.source.name } : f.source
+    const target =
+      failure === 'missing-target'
+        ? { getAppMeta: f.target.getAppMeta }
+        : f.target
+    await expect(
+      f.jobs.prepareBytes(source as FileReader, target as FileWriter, [f.file])
+    ).rejects.toThrow(/binding/)
+    expect(f.leasing).not.toHaveBeenCalled()
+    expect(await f.storage.getKeys()).toEqual([])
+    expect(f.source.readFile).not.toHaveBeenCalled()
+    expect(f.target.writeFile).not.toHaveBeenCalled()
+  }
+)
+it('allocates distinct fresh jobs and rejects executing a cloud plan through the reference route', async () => {
+  const f = fixture()
+  const a = await f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen')
+  const before = await readStoredCheckpoint(f.storage, a.id)
+  const b = await f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen')
+  expect(a.id).not.toBe(b.id)
+  expect(await readStoredCheckpoint(f.storage, a.id)).toEqual(before)
+  const client: ReferenceCopyClient = {
+    describe: vi.fn(),
+    inspect: vi.fn(),
+    copy: vi.fn()
+  }
+  await expect(f.jobs.executeReference(a, client)).rejects.toThrow(
+    'reference mechanism'
+  )
+  expect(client.describe).not.toHaveBeenCalled()
+  expect(client.copy).not.toHaveBeenCalled()
+})
+it('measures a converted source before review so the plan carries a real length', async () => {
+  const f = fixture()
+  const document: FileResource = {
+    ...f.file,
+    name: 'Plan.docx',
+    path: '/Folder/Plan.docx',
+    size: (10 * 1024 * 1024) as FileResource['size'],
+    mimeType:
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    converted: {
+      from: 'application/vnd.google-apps.document',
+      label: 'Google Doc'
+    }
+  }
+  const measureFile = vi.fn(async () => 1_234 as FileResource['size'])
+
+  const plan = await f.jobs.prepareBytes(
+    { ...f.source, measureFile },
+    f.target,
+    [document],
+    'chosen'
+  )
+
+  expect(measureFile).toHaveBeenCalledWith('file', undefined)
+  expect(
+    plan.items[0]!.selection.kind === 'file' &&
+      plan.items[0]!.selection.file.size
+  ).toBe(1_234)
+  expect(plan.totalSize).toBe(1_234)
+  // The reviewed intent is what a resume reads back, so the measured length is
+  // what has to be stored.
+  const saved = (await readStoredCheckpoint(f.storage, plan.id))!
+  expect(
+    saved.plan.items[0]!.selection.kind === 'file' &&
+      saved.plan.items[0]!.selection.file.size
+  ).toBe(1_234)
+})
+
+it('writes the measured length even when the source only re-reads its bound', async () => {
+  const f = fixture()
+  const document: FileResource = {
+    ...f.file,
+    name: 'Plan.docx',
+    path: '/Folder/Plan.docx',
+    size: (10 * 1024 * 1024) as FileResource['size'],
+    mimeType:
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    converted: {
+      from: 'application/vnd.google-apps.document',
+      label: 'Google Doc'
+    }
+  }
+  // The source keeps reporting the bound: reading a document back does not
+  // produce its bytes again. The destination is promised the measured length.
+  f.source.getMetadata.mockImplementation(async () => structuredClone(document))
+  const plan = await f.jobs.prepareBytes(
+    { ...f.source, measureFile: async () => 3 as FileResource['size'] },
+    f.target,
+    [document],
+    'chosen'
+  )
+
+  await f.jobs.executeBytes(plan, f.source, f.target)
+
+  expect(f.target.writeFile).toHaveBeenCalledExactlyOnceWith(
+    '/Folder/Plan.docx',
+    expect.anything(),
+    expect.objectContaining({ size: 3 })
+  )
+  expect(f.jobs.getSnapshot()).toMatchObject({ status: 'completed' })
+})
+
+it('refuses to review a conversion its source cannot measure', async () => {
+  const f = fixture()
+  const document: FileResource = {
+    ...f.file,
+    converted: {
+      from: 'application/vnd.google-apps.document',
+      label: 'Google Doc'
+    }
+  }
+  await expect(
+    f.jobs.prepareBytes(f.source, f.target, [document])
+  ).rejects.toThrow(/cannot prepare its bytes/)
+  expect(await f.storage.getKeys()).toEqual([])
+})
+
+it('refuses a conversion that produced nothing', async () => {
+  const f = fixture()
+  const document: FileResource = {
+    ...f.file,
+    converted: {
+      from: 'application/vnd.google-apps.document',
+      label: 'Google Doc'
+    }
+  }
+  await expect(
+    f.jobs.prepareBytes(
+      { ...f.source, measureFile: async () => 0 as FileResource['size'] },
+      f.target,
+      [document]
+    )
+  ).rejects.toThrow(/produced no bytes/)
+})
