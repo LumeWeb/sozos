@@ -260,6 +260,22 @@ export function useSourceConnection() {
   }
 
   /**
+   * Leave this drive to sign into another one, keeping what this tab signed into.
+   *
+   * The selection goes, because it belongs to the drive being left; the stored
+   * sessions stay, because comparing two drives is not a request to sign out of
+   * either. Undoing a selection costs a walk, and a sign-in costs a password.
+   */
+  function switchDrive() {
+    if (busy || isResuming) return
+    closeSource()
+    setSelectedFiles([])
+    setTransferPlan(null)
+    setNotice(null)
+    setExpiredProvider(null)
+  }
+
+  /**
    * Drop the chosen drive but keep the Sia connection and any saved import.
    *
    * Every stored drive session goes, including ones this tab is no longer using:
@@ -448,6 +464,7 @@ export function useSourceConnection() {
     connect,
     continueSignIn,
     cancelSignIn,
+    switchDrive,
     disconnect,
     closeForm,
     answerSignIn,
