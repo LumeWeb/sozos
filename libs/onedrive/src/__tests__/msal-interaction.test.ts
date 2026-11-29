@@ -7,9 +7,11 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
   MSAL_INTERACTION_KEY,
+  OneDriveProvider,
   forgetMsalCache,
   forgetMsalInteraction
 } from '..'
+import { createTestSession } from '@sozos/cloud/testing'
 
 /** The tab's storage, in memory, so the test does not depend on the runtime's. */
 function memoryStorage(): Storage {
@@ -167,4 +169,37 @@ it('clears the account advertisement with the last account it lists', () => {
   sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
   forgetMsalCache(sessionStorage, 'this-client')
   expect(sessionStorage.getItem('msal.account.keys')).toBeNull()
+})
+
+it('disconnects one connection without clearing another', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', '["home"]')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.home', 'other-token')
+  const provider = new OneDriveProvider({
+    clientId: 'this-client',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  provider.restoreSession(createTestSession())
+  provider.disconnect()
+  // The provider passes its own client id, which is what keeps the other connection
+  // signed in.
+  expect(sessionStorage.getItem('msal.other-client.accesstoken.home')).toBe(
+    'other-token'
+  )
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+})
+
+it('keeps the account list when another connection still needs it', () => {
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  sessionStorage.setItem('msal.account.keys', 'not json')
+  sessionStorage.setItem('msal.this-client.accesstoken.home', 'token')
+  sessionStorage.setItem('msal.other-client.accesstoken.work', 'other-token')
+  forgetMsalCache(sessionStorage, 'this-client')
+  // The list cannot be pruned, and the other connection's account is still in the tab.
+  expect(sessionStorage.getItem('msal.account.keys')).toBe('not json')
+  expect(sessionStorage.getItem('msal.this-client.accesstoken.home')).toBeNull()
+  expect(sessionStorage.getItem('msal.other-client.accesstoken.work')).toBe(
+    'other-token'
+  )
 })

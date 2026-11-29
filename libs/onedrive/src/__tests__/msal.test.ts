@@ -248,3 +248,33 @@ it('drops a cached account adopted after the session it was started for', async 
   await expect(provider.refreshAuth()).rejects.toThrow('Reconnect OneDrive')
   expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
 })
+
+it('does not renew a restored session as the account an earlier sign-in named', async () => {
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'refreshed',
+          expires_in: 3600,
+          scope: 'Files.Read User.Read'
+        })
+      )
+  )
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html',
+    fetch
+  })
+  // A sign-in names its account, then the application hands in another session.
+  await provider.authenticate()
+  msal.getAllAccounts.mockReturnValue([account])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    refreshToken: 'tab-refresh',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  expect((await provider.refreshAuth()).accessToken).toBe('refreshed')
+  // The cached account belongs to the session the restore replaced.
+  expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
+})

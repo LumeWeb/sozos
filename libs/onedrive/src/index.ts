@@ -196,7 +196,15 @@ export function forgetMsalCache(
     try {
       dropAdvertisement()
     } catch {
-      doomed.add(MSAL_ACCOUNT_KEYS)
+      // The index cannot be read, so it cannot be pruned. Another connection's entries
+      // are what it would be advertising, and they are still there.
+      const otherConnection = keys.some(
+        (key) =>
+          !doomed.has(key) &&
+          key !== MSAL_ACCOUNT_KEYS &&
+          key.startsWith(`${MSAL_KEY_PREFIX}.`)
+      )
+      if (!otherConnection) doomed.add(MSAL_ACCOUNT_KEYS)
     }
     for (const key of doomed) store.removeItem(key)
   } catch {
@@ -291,6 +299,7 @@ export class OneDriveProvider implements CloudProvider {
   disconnect(): void {
     this.#sessionEpoch += 1
     this.#msalAccount = null
+    this.#sessionAccountId = null
     this.#homeRoot = null
     this.#session = null
     forgetMsalCache(safeSessionStorage(), this.#clientId)
@@ -299,6 +308,9 @@ export class OneDriveProvider implements CloudProvider {
   restoreSession(session: AuthSession): void {
     this.#sessionEpoch += 1
     this.#msalAccount = null
+    // A session handed in names no account; the one an earlier sign-in named belongs to
+    // a session this call replaced.
+    this.#sessionAccountId = null
     this.#session = session
     this.#homeRoot = null
     // MSAL's cached account is what makes a reload silent; without it the
@@ -761,14 +773,14 @@ export class OneDriveProvider implements CloudProvider {
       const client = await this.#browserClient()
       const accounts = client.getAllAccounts()
       if (epoch !== this.#sessionEpoch) return
-      // A tab can hold two accounts under one client id, and a restored session names
-      // neither, so nothing is adopted then. A session that does name one takes only
-      // that account; a single cached account is the tab's own reload.
+      // A session names its account from the answer that made it. Without one, the
+      // cache is the tab's own history rather than this session's, so it is adopted only
+      // when the session has no token of its own to renew with.
       const known = this.#sessionAccountId
       if (known) {
         const own = accounts.find((entry) => entry.homeAccountId === known)
         if (own) this.#msalAccount = own
-      } else if (accounts.length === 1) {
+      } else if (!this.#session?.refreshToken && accounts.length === 1) {
         this.#msalAccount = accounts[0]!
       }
     } catch {
