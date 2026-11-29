@@ -1,0 +1,61 @@
+import { Component, type ReactNode } from 'react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button, buttonVariants } from '@/components/ui/button'
+
+interface AppErrorBoundaryState {
+  cause: Error | null
+}
+
+/**
+ * The last place a screen can fail: a render that throws leaves a page behind.
+ *
+ * Error boundaries are class components, with no hook form. This one does as
+ * little as possible: it shows the message it caught and two ways
+ * out. Recovering state here would mean running a second app inside the first,
+ * and the state it recovered into would be untested.
+ *
+ * It sits outside the router, so it must not use it: the reload and the way back
+ * are a browser call and an anchor.
+ */
+export class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  AppErrorBoundaryState
+> {
+  override state: AppErrorBoundaryState = { cause: null }
+
+  static getDerivedStateFromError(cause: Error): AppErrorBoundaryState {
+    return { cause }
+  }
+
+  override render() {
+    const { cause } = this.state
+    if (!cause) return this.props.children
+    return (
+      <div className="mx-auto flex min-h-dvh w-full max-w-dialog flex-col justify-center p-6">
+        <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-card shadow-panel">
+          <h1 className="m-0 font-heading text-subtitle leading-display font-normal tracking-title">
+            Something broke on this screen.
+          </h1>
+          <p className="m-0 text-xs leading-body text-ink-medium">
+            Whatever you were doing stopped with it. Reload to try this screen
+            again, or go back to the start.
+          </p>
+          <Alert variant="note">
+            <AlertDescription>{cause.message}</AlertDescription>
+          </Alert>
+          <div className="flex flex-wrap gap-2.75">
+            <Button size="app" onClick={() => window.location.reload()}>
+              Reload
+            </Button>
+            <a
+              className={buttonVariants({ variant: 'plain', size: 'app' })}
+              href="#/"
+            >
+              Start again
+            </a>
+          </div>
+        </section>
+      </div>
+    )
+  }
+}
