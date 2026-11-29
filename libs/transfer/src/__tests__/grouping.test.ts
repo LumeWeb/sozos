@@ -73,10 +73,24 @@ it('groups only what is left, so a resume needs no stored grouping', () => {
 })
 
 it('rejects a size it cannot pack from instead of guessing', () => {
-  for (const size of [0, -1, Number.NaN, 1.5])
+  for (const size of [-1, Number.NaN, 1.5])
     expect(() =>
       planWriteGroups([file('/a', size)], { maxBytes: slab, maxItems: 256 })
     ).toThrow(/unusable/)
+})
+
+it('gives an empty file its own group instead of failing the plan', () => {
+  // A review admits a zero-byte file, so packing has to answer for one: the
+  // destination decides what an empty object means, and the rest of the plan is not
+  // held hostage to that answer.
+  const groups = planWriteGroups(
+    [file('/empty', 0), file('/b', 2 * MB), file('/c', 1 * MB)],
+    { maxBytes: slab, maxItems: 256 }
+  )
+  expect(groups.map((group) => group.items.map((item) => item.path))).toEqual([
+    ['/b', '/c'],
+    ['/empty']
+  ])
 })
 
 it('plans nothing for nothing', () => {

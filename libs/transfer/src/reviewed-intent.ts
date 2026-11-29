@@ -45,6 +45,23 @@ function normalized(value: unknown): unknown {
  * source's bound and the reviewed plan holds the measured length, so comparing those
  * two numbers reports an untouched selection as changed on every import.
  */
+function sameChecksums(left: FileResource, right: FileResource): boolean {
+  const one = (file: FileResource) => file.checksums ?? []
+  const a = one(left),
+    b = one(right)
+  // A checksum is the only change signal some sources give, so the three fields that
+  // make it a value are compared: an algorithm's output is not the same bytes in
+  // another encoding.
+  return (
+    a.length === b.length &&
+    a.every(
+      (checksum, index) =>
+        checksum.algorithm === b[index]!.algorithm &&
+        checksum.value === b[index]!.value &&
+        checksum.encoding === b[index]!.encoding
+    )
+  )
+}
 export function sameReviewedFile(
   left: FileResource,
   right: FileResource
@@ -60,6 +77,7 @@ export function sameReviewedFile(
     left.mimeType === right.mimeType &&
     left.revision === right.revision &&
     left.hash === right.hash &&
+    sameChecksums(left, right) &&
     left.converted?.from === right.converted?.from
   )
 }

@@ -67,8 +67,14 @@ export function planWriteGroups(
   const maxItems = Math.max(1, Math.floor(limits.maxItems))
   const open: WriteGroup[] = []
   for (const item of [...items].sort(bySizeThenPath)) {
-    if (item.size <= 0 || !Number.isSafeInteger(item.size))
+    if (!Number.isSafeInteger(item.size) || item.size < 0)
       throw new Error(`Reviewed size is unusable for ${item.path}`)
+    // A review admits an empty file. Nothing packs with it — there is no byte to
+    // account for — so it is its own group and the destination answers for it.
+    if (item.size === 0) {
+      open.push({ items: [item], bytes: 0 })
+      continue
+    }
     // The fullest group that can still take it: first fit over descending sizes.
     let best: WriteGroup | undefined
     for (const group of open) {

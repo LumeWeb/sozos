@@ -49,6 +49,41 @@ describe('sameReviewedFiles', () => {
     ).toBe(false)
   })
 
+  it('notices a checksum that changed, which can be the only signal a source gives', () => {
+    const checksums = [
+      { algorithm: 'sha256', value: 'aa', encoding: 'hex' as const }
+    ]
+    expect(
+      sameReviewedFiles(
+        [stored({ checksums })],
+        [
+          stored({
+            checksums: [{ algorithm: 'sha256', value: 'bb', encoding: 'hex' }]
+          })
+        ]
+      )
+    ).toBe(false)
+    // The encoding is part of the value: the same digits in base64 are other bytes.
+    expect(
+      sameReviewedFiles(
+        [stored({ checksums })],
+        [
+          stored({
+            checksums: [
+              { algorithm: 'sha256', value: 'aa', encoding: 'base64' }
+            ]
+          })
+        ]
+      )
+    ).toBe(false)
+    expect(
+      sameReviewedFiles(
+        [stored({ checksums })],
+        [stored({ checksums: [...checksums] })]
+      )
+    ).toBe(true)
+  })
+
   it('compares paths, not just ids, so a rename is a change', () => {
     expect(
       sameReviewedFiles([stored()], [stored({ path: '/moved.jpg' })])

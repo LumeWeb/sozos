@@ -20,12 +20,12 @@ const binding = {
   root: 'root'
 }
 
-function files(count: number, size = 10): FileResource[] {
+function files(count: number, size = 10, sizes?: number[]): FileResource[] {
   return Array.from({ length: count }, (_, index): FileResource => ({
     id: String(index),
     name: `a${index}.jpg`,
     path: `/Plants/a${index}.jpg`,
-    size: size as FileResource['size'],
+    size: (sizes?.[index] ?? size) as FileResource['size'],
     modifiedTime: 1,
     mimeType: 'image/jpeg',
     parentId: 'root'
@@ -39,6 +39,7 @@ async function fixture(
     maxBytes?: number
     maxItems?: number
     grouping?: boolean
+    sizes?: number[]
   } = {}
 ) {
   const storage = createStorage({ driver: memoryDriver() })
@@ -54,17 +55,18 @@ async function fixture(
           }
         }
   )
-  const selected = files(count, options.size)
+  const selected = files(count, options.size, options.sizes)
   const opened: string[] = []
   const source = {
     describe: vi.fn(async () => binding),
     getMetadata: vi.fn(async (id: string) =>
       selected.find((file) => file.id === id)!
     ),
-    readFile: vi.fn(async () => {
+    readFile: vi.fn(async (id: string) => {
+      const size = selected.find((file) => file.id === id)?.size ?? 10
       return new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(new Uint8Array(options.size ?? 10))
+          if (size > 0) controller.enqueue(new Uint8Array(size))
           controller.close()
         }
       })
@@ -120,6 +122,34 @@ it('commits every plain copy in one destination write and reads them one at a ti
     group.map((write) => `group:${write.path}`)
   )
   expect(f.opened).toEqual(group.map((write) => write.path))
+})
+
+it('answers for an empty file itself instead of failing the plan', async () => {
+  const f = await fixture(3, { sizes: [0, 10, 10] })
+  f.target.writeGroup.mockImplementation(
+    async (writes: readonly GroupedWrite[]) =>
+      writes.map((write) => ({
+        id: write.id,
+        result:
+          write.path === '/Plants/a0.jpg'
+            ? {
+                success: false,
+                path: write.path,
+                effect: 'not-committed' as const,
+                retryable: false,
+                error: 'Sia Storage does not support zero or invalid file sizes'
+              }
+            : {
+                success: true,
+                path: write.path,
+                objectId: `group:${write.path}`
+              }
+      }))
+  )
+  const results = await f.engine.executeBytes(f.plan, f.source, f.target)
+  // The other two are unaffected: an empty file is one item's answer.
+  expect(results.map((result) => result.success)).toEqual([false, true, true])
+  expect(results[0]!.error).toMatch(/zero or invalid file sizes/)
 })
 
 it('opens the next source only after the previous one settled', async () => {
