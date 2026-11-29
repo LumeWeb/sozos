@@ -1817,13 +1817,43 @@ export class TransferCoordinator {
     const retry: TransferItem[] = []
     const prepared: TransferItem[] = []
     const stagedMetadata = new Map<string, FileMetadata>()
+    /**
+     * Ends the group before its commit.
+     *
+     * A prepared member was marked in progress and never read, so it is known not to
+     * have been committed. Left in progress it would ask the person to reconcile data
+     * nothing touched, and the import could not resume.
+     */
+    const abandon = async () => {
+      for (const item of prepared) {
+        item.state = ItemState.Failed
+        item.outcome = {
+          kind: 'known-not-committed',
+          reason: NOT_COMMITTED.interrupted
+        }
+        item.error = 'The import stopped before this file was read.'
+        item.retryable = !this.#stopped
+        this.#readBytes.delete(item.id)
+        this.#itemStart.delete(item.id)
+        this.#readDone.delete(item.id)
+        results.push({
+          item: structuredClone(item),
+          success: false,
+          error: item.error,
+          objectId: item.objectId
+        })
+      }
+      prepared.length = 0
+      await this.#save(plan, ExecutionStatus.Running, held)
+      this.#publish(plan, ExecutionStatus.Running)
+      return { results, retry: [], halt: true }
+    }
     /* oxlint-disable no-await-in-loop -- a staged replacement is a sequence: each step's last write is the next step's precondition */
     for (const item of items) {
-      if (!(await this.#wait(plan, held)))
-        return { results, retry: prepared, halt: true }
+      if (!(await this.#wait(plan, held))) return abandon()
       held.assertHeld()
       if (held.lost.aborted) throw new Error('Transfer lease lost')
-      if (this.#stopped) return { results, retry: prepared, halt: true }
+      if (this.#stopped) return abandon()
       try {
         await this.#recheck(plan, item, operation, false)
       } catch (error) {
@@ -1878,8 +1908,7 @@ export class TransferCoordinator {
     }
     /* oxlint-enable no-await-in-loop */
     if (!prepared.length) return { results, retry, halt: false }
-    if (!(await this.#wait(plan, held)))
-      return { results, retry: prepared, halt: true }
+    if (!(await this.#wait(plan, held))) return abandon()
     held.assertHeld()
     let outcomes: readonly WriteResult[] | undefined
     this.#blockFailure = undefined

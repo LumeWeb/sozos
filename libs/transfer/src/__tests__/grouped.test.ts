@@ -4,6 +4,7 @@ import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
 import { TransferCoordinator } from '..'
 import { createTestLease } from './test-lease'
+import { delay } from '@sozos/contracts'
 import type {
   FileReader,
   FileResource,
@@ -315,6 +316,33 @@ it('treats a failed commit as uncertain for the whole group and admits nothing e
   await f.engine.executeBytes(next.plan, next.source, next.target)
   // Including the snapshots published before the next commit ran.
   expect(stale.filter((ids) => ids !== undefined)).toEqual([])
+})
+
+it('settles the members it had prepared when an interrupt stops the group', async () => {
+  const f = await fixture(3)
+  let paused = false
+  f.engine.subscribe((snapshot) => {
+    if (paused) return
+    if (snapshot.plan.items.some((item) => item.state === 'in_progress')) {
+      paused = true
+      f.engine.pause()
+    }
+  })
+  const running = f.engine.executeBytes(f.plan, f.source, f.target)
+  // The pause lands between preparing the members and the commit; the interrupt ends
+  // the wait, and the members were never read.
+  await delay(50)
+  f.engine.interrupt()
+  const results = await running
+  expect(f.target.writeGroup).not.toHaveBeenCalled()
+  // The members already prepared are settled as never committed; the rest are still
+  // pending, so the import can run again.
+  expect(results.map((result) => result.item.outcome)).toEqual([
+    { kind: 'known-not-committed', reason: 'interrupted' }
+  ])
+  const states = f.engine.getSnapshot()!.plan.items.map((item) => item.state)
+  expect(states).not.toContain('in_progress')
+  expect(states.filter((state) => state === 'pending')).toHaveLength(2)
 })
 
 it('retries a copy the destination refused without committing, and only that one', async () => {
