@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useRef } from 'react'
+import type { RefObject } from 'react'
+import type { SiaPackedWriter } from '@sozos/contracts'
+import type { SiaStorageWriter } from '@sozos/sia-storage'
+import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
+import { BrowserSiaTransport } from '@sozos/sia-worker'
+import { createTransferStorage } from '@sozos/persist'
+import { storageApplications } from '@/plugins'
+import { createTargetAccess } from '@/target-access'
+import { assertConnectionEndpoint, connectionEndpoint } from '@/provider-policy'
+import { AccountMode } from '@/target-registry'
+import { BIN_LIMITS } from '@/lib/bins'
+import { deviceLanes } from '@/lib/lanes'
+import type { RunSlice } from './run'
+import type { SelectionSlice } from './selection'
+import { useDestinationSession } from './sessions'
+import type { DestinationSession } from './sessions'
+
+/**
+ * The owned client: one transport, one storage and one engine per endpoint.
+ *
+ * Exported so the run and the review can await storage from the same ownership
+ * the destination holds, with one handle between them.
+ */
+export type DestinationClient = {
+  endpoint: string
+  transport: BrowserSiaTransport
+  storage: ReturnType<typeof createTransferStorage>
+  engine: Promise<TransferCoordinator>
+}
+
+export interface DestinationSlice {
+  destinationWriter: SiaStorageWriter | null
+  authenticatedSdk: SiaPackedWriter | null
+  engine: TransferCoordinator | null
+  client: RefObject<DestinationClient | null>
+  /** Opened whole, or closed whole. */
+  openDestination(session: DestinationSession): void
+  closeDestination(): void
+  generateRecoveryPhrase: (providerUrl?: string) => Promise<string>
+  beginTargetAccess: (
+    targetKey: string,
+    providerUrl: string,
+    mode: AccountMode
+  ) => Promise<string>
+  waitForTargetApproval: () => Promise<void>
+  completeTargetAccess: (phrase: string) => Promise<void>
+  cancelTargetAccess: () => Promise<void>
+  /** Drop a pending approval without closing the transport. */
+  forgetTargetAccess: () => void
+}
+
+/**
+ * The Sia side of the migration: the connection to the storage provider and
+ * the engine it owns.
+ *
+ * `selection` and `run` compose after this slice, so the provider hands them in as
+ * refs. They point at the slices the hooks return, and are read when a user action
+ * fires.
+ */
+export function useMigrationDestination(options: {
+  isResuming: boolean
+  selection: RefObject<SelectionSlice | null>
+  run: RefObject<RunSlice | null>
+}): DestinationSlice {
+  const { isResuming, selection, run } = options
+  const client = useRef<DestinationClient | null>(null)
+  const targetFlow = useRef<ReturnType<
+    typeof createTargetAccess<SiaStorageWriter>
+  > | null>(null)
+  const {
+    destination: session,
+    openDestination,
+    closeDestination
+  } = useDestinationSession()
+  // One session, projected for the readers that only need a part of it. Nothing
+  // may set these individually: a writer without its key cannot write.
+  const destinationWriter = session?.writer ?? null
+  const authenticatedSdk = session?.sdk ?? null
+  const engine = session?.engine ?? null
+
+  const getClient = useCallback((providerUrl?: string) => {
+    const endpoint =
+      providerUrl ??
+      import.meta.env.VITE_SIA_INDEXER_URL ??
+      'https://sia.storage'
+    if (client.current && client.current.endpoint !== endpoint)
+      throw new Error(
+        'Finish or cancel the current storage-provider connection before switching'
+      )
+    if (!client.current) {
+      const transport = new BrowserSiaTransport(endpoint)
+      const storage = createTransferStorage('browser')
+      client.current = {
+        endpoint,
+        transport,
+        storage,
+        // Lanes come from the device and from what one Sia upload costs. A stored plan
+        // cannot hold one path twice, so replacements and copies are equally
+        // independent.
+        engine: storage.then(
+          (store) =>
+            new TransferCoordinator(store, browserJobLease, {
+              // The same bins the status screen draws, from one definition.
+              // A bin is a byte budget (four slabs: rounding is per bin, not per
+              // file) and no meaningful file count, because small files fill the
+              // slabs they share.
+              grouping: BIN_LIMITS,
+              // Rails are the commits this device can hold, from the budget the
+              // destination writer reads too.
+              rails: deviceLanes().rails
+            })
+        )
+      }
+    }
+    return client.current
+  }, [])
+  const generateRecoveryPhrase = useCallback(
+    async (providerUrl?: string) => {
+      const owned = getClient(providerUrl)
+      await owned.engine
+      return owned.transport.generateRecoveryPhrase()
+    },
+    [getClient]
+  )
+  const beginTargetAccess = useCallback(
+    async (
+      targetKey: string,
+      providerUrl: string,
+      mode: AccountMode
+    ): Promise<string> => {
+      if (
+        run.current?.isRunning() ||
+        engine?.isActive() ||
+        targetFlow.current ||
+        destinationWriter
+      )
+        throw new Error(
+          'Finish or cancel the current destination connection first'
+        )
+      const plan = selection.current?.migrationPlan
+      // A saved import reconnects the account it was made against, whatever the
+      // screen last had chosen.
+      const endpoint = assertConnectionEndpoint(
+        connectionEndpoint({
+          resuming: isResuming,
+          savedDeployment: plan?.destination.deployment,
+          providerUrl
+        })
+      )
+      if (isResuming && mode !== AccountMode.Existing)
+        throw new Error('Reconnect the existing destination account to resume')
+      const target = storageApplications.get(targetKey)
+      if (!target) throw new Error('Choose a valid registered destination app')
+      if (isResuming && plan?.destination.adapter !== target.key)
+        throw new Error('Destination does not match the saved migration')
+      const flow = createTargetAccess(getClient(endpoint).transport, target)
+      targetFlow.current = flow
+      try {
+        return await flow.begin(mode)
+      } catch (error) {
+        if (targetFlow.current === flow) {
+          targetFlow.current = null
+          client.current = null
+        }
+        throw error
+      }
+    },
+    [engine, getClient, destinationWriter, isResuming, run, selection]
+  )
+
+  const waitForTargetApproval = useCallback(async () => {
+    if (!targetFlow.current)
+      throw new Error('No destination approval is pending')
+    await targetFlow.current.waitForApproval()
+  }, [])
+
+  const completeTargetAccess = useCallback(
+    async (phrase: string) => {
+      const flow = targetFlow.current
+      const owned = client.current
+      if (!flow || !owned) throw new Error('No destination approval is pending')
+      const approval = await flow.finish(phrase)
+      const readyEngine = await owned.engine
+      if (client.current !== owned || targetFlow.current !== flow)
+        throw new Error('Destination connection changed before completion')
+      targetFlow.current = null
+      openDestination({
+        writer: approval.writer,
+        sdk: approval.session,
+        engine: readyEngine
+      })
+    },
+    [openDestination]
+  )
+
+  const forgetTargetAccess = useCallback(() => {
+    targetFlow.current = null
+  }, [])
+
+  const cancelTargetAccess = useCallback(async () => {
+    if (run.current?.isRunning() || engine?.isActive())
+      throw new Error('Cannot disconnect while an import is in progress')
+    const flow = targetFlow.current
+    const owned = client.current
+    targetFlow.current = null
+    client.current = null
+    closeDestination()
+    run.current?.clearTransferJob()
+    if (owned) {
+      try {
+        if (flow) await flow.cancel()
+        else await owned.transport.close()
+      } catch (error) {
+        owned.transport.dispose()
+        throw error
+      }
+    }
+  }, [run, engine])
+
+  useEffect(
+    () => () => {
+      const owned = client.current
+      client.current = null
+      if (owned)
+        void owned.transport.close().catch(() => owned.transport.dispose())
+    },
+    []
+  )
+
+  return {
+    destinationWriter,
+    authenticatedSdk,
+    engine,
+    client,
+    openDestination,
+    closeDestination,
+    generateRecoveryPhrase,
+    beginTargetAccess,
+    waitForTargetApproval,
+    completeTargetAccess,
+    cancelTargetAccess,
+    forgetTargetAccess
+  }
+}

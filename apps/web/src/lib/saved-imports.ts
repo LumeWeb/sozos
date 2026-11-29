@@ -1,0 +1,590 @@
+import type { Storage } from 'unstorage'
+import {
+  ExecutionStatus,
+  ItemState,
+  messageOf,
+  type TransferCheckpoint,
+  NOT_COMMITTED
+} from '@sozos/contracts'
+import {
+  headerKey,
+  isFinishedReview,
+  itemPrefix,
+  planKey,
+  readStoredCheckpoint,
+  recordConfirmedCopies,
+  removeStoredCheckpoint,
+  type ConfirmedCopy
+} from '@sozos/persist'
+import { browserJobLease, itemOutcome } from '@sozos/transfer'
+import {
+  PreviewStatus,
+  previewStorage,
+  readPreviewStates
+} from './thumbnail-jobs'
+
+export type SavedImportRow = {
+  id: string
+  savedAt: number | null
+  status:
+    | 'completed'
+    | 'unfinished'
+    | 'previews-pending'
+    | 'needs-checking'
+    | 'unreadable'
+    | 'unreadable-previews'
+  source: string | null
+  fileCount: number | null
+  confirmed: number
+  canForget: boolean
+  canCancel: boolean
+  canResume: boolean
+  /** True only for a record this browser cannot parse, which it can remove. */
+  canDiscard: boolean
+  /** Why the record could not be read, so the row can say it. */
+  unreadableReason: string | null
+  /** Why cancelling is refused, so the row can name the real blocker. */
+  cancelBlock:
+    'unresolved-file' | 'preview-checking' | 'unreadable-preview' | null
+}
+
+async function terminal(
+  storage: Storage,
+  checkpoint: TransferCheckpoint
+): Promise<boolean> {
+  return (
+    checkpoint.plan.mechanism === 'bytes' &&
+    (checkpoint.status === ExecutionStatus.Completed ||
+      (await isFinishedReview(storage, checkpoint))) &&
+    checkpoint.plan.items.every(
+      (item) =>
+        (item.state === ItemState.Completed &&
+          itemOutcome(item) === 'committed') ||
+        (item.state === ItemState.Skipped &&
+          item.outcome?.kind === 'known-not-committed' &&
+          item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
+          !item.attemptId)
+    )
+  )
+}
+
+type Item = TransferCheckpoint['plan']['items'][number]
+
+/**
+ * Proof that this file needs no further checking. A recorded outcome settles a
+ * file either way: the destination confirmed the write or confirmed it did not
+ * land. A file with no outcome is settled only when it never recorded an
+ * attempt, since the coordinator persists the attempt id first.
+ */
+function settled(item: Item): boolean {
+  if (item.outcome?.kind === 'committed') return true
+  // The saved format only records this outcome without an object id, receipt or
+  // acknowledged removal, so it states that the write did not land.
+  if (item.outcome?.kind === 'known-not-committed') return true
+  return (
+    !item.attemptId &&
+    !item.objectId &&
+    !item.receipt &&
+    !item.acknowledgedObjectIds?.length &&
+    item.retryCount === 0 &&
+    (item.state === ItemState.Pending || item.state === ItemState.Skipped)
+  )
+}
+
+/**
+ * Cancelling deletes the local journal, so it needs proof that no unfinished file
+ * is unresolved. Requiring the whole job to be untouched would keep a partly
+ * finished import forever, because its finished files only carry resume and
+ * change hints. A held job lease rules out a live writer in another tab.
+ */
+function nothingUnresolved(checkpoint: TransferCheckpoint): boolean {
+  return (
+    checkpoint.plan.mechanism === 'bytes' &&
+    checkpoint.plan.items.every(settled)
+  )
+}
+
+/**
+ * Every root a preview record for this plan may carry.
+ *
+ * The current commit covers the import and is named by the plan; two older shapes
+ * named one item, and one size. All three are read, because a preview written by an
+ * older build is still a preview this record owns.
+ */
+function previewRoots(checkpoint: TransferCheckpoint): Set<string> {
+  const id = checkpoint.plan.id
+  return new Set([
+    `preview:${id}`,
+    ...checkpoint.plan.items.flatMap((item) => [
+      `preview:${id}:${item.id}`,
+      ...[64, 512].map((size) => `preview:${id}:${item.id}:${size}`)
+    ])
+  ])
+}
+
+/** What a stored record's row says: finished, or why it is not. */
+function savedStatus(
+  done: boolean,
+  someUnknown: boolean
+): SavedImportRow['status'] {
+  if (done) return 'completed'
+  return someUnknown ? 'needs-checking' : 'unfinished'
+}
+
+export async function listSavedImports(
+  storage: Storage
+): Promise<SavedImportRow[]> {
+  const allKeys = await storage.getKeys()
+  const keys = allKeys.filter((key) => key.startsWith('transfer:'))
+  const previewKeys = allKeys.filter((key) =>
+    key.startsWith('preview:transfer:')
+  )
+  let previewRecords: TransferCheckpoint[] | undefined
+  let unreadablePreview = false
+  async function linkedPreviews(checkpoint: TransferCheckpoint) {
+    if (!previewRecords) {
+      previewRecords = []
+      const separate = previewStorage(storage)
+      /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
+      for (const key of previewKeys) {
+        const childId = key.slice('preview:transfer:'.length)
+        try {
+          const child = await readStoredCheckpoint(separate, childId)
+          if (child) previewRecords.push(child)
+        } catch {
+          unreadablePreview = true
+        }
+      }
+      /* oxlint-enable no-await-in-loop */
+    }
+    const roots = previewRoots(checkpoint)
+    return previewRecords.filter((child) => roots.has(child.plan.source.root))
+  }
+  const rows: SavedImportRow[] = []
+  /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
+  for (const key of keys) {
+    const id = key.slice('transfer:'.length)
+    try {
+      const checkpoint = await readStoredCheckpoint(storage, id)
+      if (!checkpoint || checkpoint.plan.mechanism !== 'bytes')
+        throw new Error('Unsupported saved import')
+      const done = await terminal(storage, checkpoint)
+      let status: SavedImportRow['status'] = savedStatus(
+        done,
+        checkpoint.plan.items.some((item) => itemOutcome(item) === 'unknown')
+      )
+      const previewConsent =
+        done && (await storage.hasItem(`preview-consent:${id}`))
+      const children = await linkedPreviews(checkpoint)
+      let canCancel = !done
+      let cancelBlock: SavedImportRow['cancelBlock'] = null
+      if (canCancel && !nothingUnresolved(checkpoint)) {
+        canCancel = false
+        cancelBlock = 'unresolved-file'
+      }
+      if (canCancel) {
+        const unsafe = await Promise.all(
+          children.map(
+            async (child) =>
+              (await terminal(storage, child)) || nothingUnresolved(child)
+          )
+        )
+        if (unreadablePreview) {
+          canCancel = false
+          cancelBlock = 'unreadable-preview'
+        } else if (unsafe.some((safe) => !safe)) {
+          canCancel = false
+          cancelBlock = 'preview-checking'
+        }
+      }
+      if (done) {
+        if (unreadablePreview) status = 'unreadable-previews'
+        else if (
+          (
+            await Promise.all(children.map((child) => terminal(storage, child)))
+          ).some((safe) => !safe)
+        ) {
+          status = children.some((child) =>
+            child.plan.items.some(
+              (item) =>
+                itemOutcome(item) === 'unknown' ||
+                item.state === ItemState.InProgress
+            )
+          )
+            ? 'needs-checking'
+            : 'unreadable-previews'
+        }
+      }
+      if (status === ExecutionStatus.Completed && previewConsent) {
+        try {
+          const previews = await readPreviewStates(storage, checkpoint.plan)
+          const values = Object.values(previews).flatMap((sizes) =>
+            Object.values(sizes)
+          )
+          if (values.includes(PreviewStatus.NeedsChecking))
+            status = 'needs-checking'
+          else if (values.includes(PreviewStatus.Waiting))
+            status = 'previews-pending'
+        } catch {
+          status = 'unreadable-previews'
+        }
+      }
+      rows.push({
+        id,
+        savedAt: checkpoint.savedAt,
+        status,
+        source: checkpoint.plan.source.adapter,
+        fileCount: checkpoint.plan.items.length,
+        confirmed: checkpoint.plan.items.filter(
+          (item) => itemOutcome(item) === 'committed'
+        ).length,
+        canForget: status === ExecutionStatus.Completed,
+        canCancel,
+        cancelBlock,
+        canResume: !done
+          ? status === 'unfinished' || status === 'needs-checking'
+          : previewConsent &&
+            (status === 'previews-pending' || status === 'needs-checking'),
+        canDiscard: false,
+        unreadableReason: null
+      })
+    } catch (error) {
+      // Naming the reason makes an unreadable record
+      // actionable: it distinguishes a record from an older format from one
+      // whose data this build wrongly refuses.
+      rows.push({
+        id,
+        savedAt: null,
+        status: 'unreadable',
+        source: null,
+        fileCount: null,
+        confirmed: 0,
+        canForget: false,
+        canCancel: false,
+        cancelBlock: null,
+        canResume: false,
+        canDiscard: true,
+        unreadableReason: messageOf(error)
+      })
+    }
+  }
+  /* oxlint-enable no-await-in-loop */
+  return rows.sort(
+    (a, b) => (b.savedAt ?? -1) - (a.savedAt ?? -1) || a.id.localeCompare(b.id)
+  )
+}
+
+/**
+ * Remove a record this browser cannot parse.
+ *
+ * Something unreadable cannot prove it holds no unresolved write, so it cannot
+ * be cancelled or forgotten through the normal routes, and a row that
+ * refuses everything stays forever. This removes only the local record; it touches
+ * neither Sia nor the source account. It refuses as soon as the record
+ * reads again, so it cannot be used to skip the proof the other routes need.
+ */
+export async function discardUnreadableImport(
+  storage: Storage,
+  id: string
+): Promise<void> {
+  if (!id) throw new Error('Choose a saved import to remove')
+  await browserJobLease.withExclusive(id, async (held) => {
+    let reads = true
+    try {
+      await readStoredCheckpoint(storage, id)
+    } catch {
+      reads = false
+    }
+    if (reads)
+      throw new Error(
+        'This record can be read. Cancel it or forget it instead of removing it unread'
+      )
+    held.assertHeld()
+    const prefix = itemPrefix(id)
+    /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
+    for (const key of await storage.getKeys()) {
+      if (
+        key === headerKey(id) ||
+        key === planKey(id) ||
+        key.startsWith(prefix) ||
+        key === `preview-consent:${id}` ||
+        key === `review-finished:${id}` ||
+        key.startsWith(`preview-unavailable:${id}:`)
+      )
+        await storage.removeItem(key)
+    }
+    /* oxlint-enable no-await-in-loop */
+  })
+}
+
+type Removable =
+  { ok: true; children: string[] } | { ok: false; reason: string }
+
+/**
+ * What still stops this record from leaving the browser: unsettled previews, or
+ * preview evidence it cannot read. One definition, used both when a person asks
+ * to forget a record and when a finished import is compacted, so a background
+ * pass can never be more permissive than the person.
+ */
+async function removable(
+  storage: Storage,
+  checkpoint: TransferCheckpoint
+): Promise<Removable> {
+  const roots = previewRoots(checkpoint)
+  const separate = previewStorage(storage)
+  const children: string[] = []
+  /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
+  for (const key of (await storage.getKeys()).filter((entry) =>
+    entry.startsWith('preview:transfer:')
+  )) {
+    const childId = key.slice('preview:transfer:'.length)
+    let child: TransferCheckpoint | null
+    try {
+      child = await readStoredCheckpoint(separate, childId)
+    } catch (error) {
+      // Evidence that cannot be read cannot prove it holds no unresolved write.
+      return {
+        ok: false,
+        reason: messageOf(error)
+      }
+    }
+    if (!child || !roots.has(child.plan.source.root)) continue
+    if (!(await terminal(storage, child)))
+      return {
+        ok: false,
+        reason:
+          'A preview is unfinished or may have arrived. Check it before forgetting this import'
+      }
+    children.push(childId)
+  }
+  /* oxlint-enable no-await-in-loop */
+  if (
+    checkpoint.plan.mechanism === 'bytes' &&
+    (await storage.hasItem(`preview-consent:${checkpoint.jobId}`))
+  ) {
+    const previews = await readPreviewStates(storage, checkpoint.plan)
+    if (
+      Object.values(previews).some((sizes) =>
+        Object.values(sizes).some(
+          (state) => state === 'waiting' || state === 'needs-checking'
+        )
+      )
+    )
+      return {
+        ok: false,
+        reason:
+          'Some image previews still need checking before forgetting this import'
+      }
+  }
+  return { ok: true, children }
+}
+
+/**
+ * Remove a record's journal and its linked local evidence. The parent goes first: if
+ * cleanup is interrupted, the remaining derivatives are orphaned evidence.
+ */
+async function removeJournal(
+  storage: Storage,
+  checkpoint: TransferCheckpoint,
+  children: readonly string[]
+): Promise<void> {
+  const id = checkpoint.jobId
+  const separate = previewStorage(storage)
+  await removeStoredCheckpoint(storage, id)
+  /* oxlint-disable no-await-in-loop -- one preview read per child, so an unreadable one is marked */
+  for (const childId of children)
+    await removeStoredCheckpoint(separate, childId)
+  /* oxlint-enable no-await-in-loop */
+  /* oxlint-disable no-await-in-loop -- one preview read per item, so an unreadable one is marked */
+  for (const item of checkpoint.plan.items)
+    await storage.removeItem(`preview-unavailable:${id}:${item.id}`)
+  /* oxlint-enable no-await-in-loop */
+  await storage.removeItem(`preview-consent:${id}`)
+  await storage.removeItem(`review-finished:${id}`)
+}
+
+/** Cancel only work whose journal proves no unfinished file was ever written. */
+export async function cancelSavedImport(
+  storage: Storage,
+  id: string
+): Promise<void> {
+  if (!id) throw new Error('Choose a saved import to cancel')
+  await browserJobLease.withExclusive(id, async (held) => {
+    const checkpoint = await readStoredCheckpoint(storage, id)
+    if (!checkpoint || !nothingUnresolved(checkpoint))
+      throw new Error(
+        'A file in this import may have been written. Keep it to check the outcome before removing it'
+      )
+    if (await terminal(storage, checkpoint))
+      throw new Error(
+        'This import already finished. Forget the local record instead of cancelling it'
+      )
+    const roots = previewRoots(checkpoint)
+    const separate = previewStorage(storage)
+    const children: string[] = []
+    /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
+    for (const key of (await storage.getKeys()).filter((entry) =>
+      entry.startsWith('preview:transfer:')
+    )) {
+      const childId = key.slice('preview:transfer:'.length)
+      const child = await readStoredCheckpoint(separate, childId)
+      if (!child || !roots.has(child.plan.source.root)) continue
+      if (!(await terminal(storage, child)) && !nothingUnresolved(child))
+        throw new Error(
+          'This import has preview records that still need checking. Keep it to check the results before removing it'
+        )
+      children.push(childId)
+    }
+    /* oxlint-enable no-await-in-loop */
+    held.assertHeld()
+    await removeJournal(storage, checkpoint, children)
+  })
+}
+
+/** Only terminal browser records can be forgotten. Neither remote account is touched. */
+export async function forgetSavedImport(
+  storage: Storage,
+  id: string
+): Promise<void> {
+  if (!id) throw new Error('Choose a saved import to forget')
+  await browserJobLease.withExclusive(id, async (held) => {
+    // Re-read under the same per-job lock as writes. List state does not authorize deletion.
+    const checkpoint = await readStoredCheckpoint(storage, id)
+    if (!checkpoint || !(await terminal(storage, checkpoint)))
+      throw new Error(
+        'This saved import still needs checking or has files to import'
+      )
+    const check = await removable(storage, checkpoint)
+    if (!check.ok) throw new Error(check.reason)
+    held.assertHeld()
+    await removeJournal(storage, checkpoint, check.children)
+  })
+}
+
+/** The confirmation a finished import leaves behind once its journal is gone. */
+function confirmations(
+  checkpoint: TransferCheckpoint,
+  confirmedAt: number
+): ConfirmedCopy[] {
+  return checkpoint.plan.items.flatMap((item) => {
+    if (item.selection.kind !== 'file' || item.outcome?.kind !== 'committed')
+      return []
+    const file = item.selection.file
+    return [
+      {
+        fileId: file.id,
+        path: file.path,
+        size: file.size,
+        modifiedTime: file.modifiedTime,
+        revision: file.revision ?? null,
+        converted: !!file.converted,
+        confirmedAt
+      }
+    ]
+  })
+}
+
+/**
+ * The last compaction pass in this page.
+ *
+ * React mounts an effect twice and a refresh can land during startup, so two
+ * passes routinely start together. They must not race: the second would find the
+ * records the first is deleting and publish them as still here, and the screen
+ * would advertise an import that has already gone. Passes therefore queue.
+ */
+let lastPass: Promise<unknown> = Promise.resolve()
+
+/**
+ * Compact every finished import into the confirmations it earned, then remove
+ * the journal. Returns the ids that are still records afterwards, which is the
+ * only list a caller may publish.
+ *
+ * Compaction forgets and keeps the confirmations: it runs the same proof a person's
+ * forget must pass, so a background pass discards no record that could still be
+ * checked. Confirmations are written before anything is deleted, so
+ * an interrupted pass leaves the record in place and simply runs again. A job
+ * another pass or tab holds is not reported back as remaining: whoever holds the
+ * lock is already deciding its fate, and listing it again would tell a person
+ * about a record that is about to disappear.
+ */
+export function compactFinishedImports(storage: Storage): Promise<string[]> {
+  const pass = lastPass.then(
+    () => runPass(storage),
+    () => runPass(storage)
+  )
+  lastPass = pass.catch(() => {})
+  return pass
+}
+
+async function runPass(storage: Storage): Promise<string[]> {
+  const remaining: string[] = []
+  const keys = (await storage.getKeys()).filter((key) =>
+    key.startsWith('transfer:')
+  )
+  /* oxlint-disable no-await-in-loop -- one job at a time: each is re-read and deleted under its own lock */
+  for (const key of keys) {
+    const id = key.slice('transfer:'.length)
+    let seen: TransferCheckpoint | null
+    try {
+      seen = await readStoredCheckpoint(storage, id)
+    } catch {
+      // An unreadable record is not finished, and cannot prove that it is.
+      remaining.push(id)
+      continue
+    }
+    if (
+      !seen ||
+      seen.plan.mechanism !== 'bytes' ||
+      !(await terminal(storage, seen))
+    ) {
+      remaining.push(id)
+      continue
+    }
+    let removed = false
+    try {
+      await browserJobLease.withExclusive(id, async (held) => {
+        // Re-read under the same per-job lock as writes: the record this pass saw may
+        // be stale, and list state does not authorize deletion.
+        const checkpoint = await readStoredCheckpoint(storage, id)
+        if (!checkpoint || !(await terminal(storage, checkpoint))) return
+        const check = await removable(storage, checkpoint)
+        if (!check.ok) return
+        held.assertHeld()
+        const copies = confirmations(checkpoint, checkpoint.savedAt)
+        // Nothing was written, so there is nothing to remember: the record is removed,
+        // with no empty ledger left behind.
+        if (copies.length)
+          await recordConfirmedCopies(storage, {
+            source: checkpoint.plan.source,
+            destination: checkpoint.plan.destination,
+            copies
+          })
+        held.assertHeld()
+        await removeJournal(storage, checkpoint, check.children)
+        removed = true
+      })
+    } catch {
+      // A live writer or another tab's cleanup leaves the record for next time.
+      continue
+    }
+    if (!removed) remaining.push(id)
+  }
+  /* oxlint-enable no-await-in-loop */
+  return remaining
+}
+
+/** Which removal a row asked for, applied under the lease that owns it. */
+export async function removeSavedImport(
+  storage: Storage,
+  id: string,
+  action: 'cancel' | 'discard' | 'forget'
+): Promise<void> {
+  switch (action) {
+    case 'cancel':
+      return cancelSavedImport(storage, id)
+    case 'discard':
+      return discardUnreadableImport(storage, id)
+    case 'forget':
+      return forgetSavedImport(storage, id)
+  }
+}

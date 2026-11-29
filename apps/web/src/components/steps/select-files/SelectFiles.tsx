@@ -1,0 +1,185 @@
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { RefreshCwIcon } from 'lucide-react'
+import { Page } from '@/components/layout/Page'
+import { useMigration } from '@/context'
+import { cn } from '@/lib/utils'
+import { ReviewDialog } from '../review/ReviewDialog'
+import { BrowseToolbar, ContinueBar } from './SelectionControls'
+import { PickerBody } from './PickerBody'
+import { PickerHeading } from './PickerHeading'
+import { pickerView } from './picker-view'
+import { ROOT, useFolderListing } from './use-folder-listing'
+import { useFileSearch } from './use-file-search'
+import { SelectionTone, useFileSelection } from './use-file-selection'
+
+/**
+ * The picker: a drive, and a review that opens over it.
+ *
+ * This file is the screen: the heading, the order the reads happen in, and what
+ * is said while nothing can be read yet. What was read belongs to
+ * `use-folder-listing`, what is picked to `use-file-selection`, which of the
+ * eight bodies to show to `picker-view` and the rows to `PickerBody`, the two
+ * bars to `SelectionControls`, and the pause itself to the review. That leaves
+ * one decision here: when to read, and when to stop reading because someone is
+ * already looking at a review of what was read.
+ */
+
+export function SelectFiles({
+  reviewOnMount = false
+}: {
+  /** `/review` is the same picker with its pause already open. */
+  reviewOnMount?: boolean
+} = {}) {
+  const { sourceProvider, isResuming } = useMigration()
+  const navigate = useNavigate()
+  const selection = useFileSelection()
+  const listing = useFolderListing(sourceProvider, !isResuming)
+  const [search, setSearch] = useState('')
+  const searchResult = useFileSearch(sourceProvider, search)
+  const [reviewOpen, setReviewOpen] = useState(reviewOnMount)
+  const walked = useRef(false)
+  const rootItems = listing.items.get(ROOT.id)
+
+  // A saved import has nothing to browse and nothing to pick: opening the review
+  // of what remains is the only read it deserves.
+  useEffect(() => {
+    if (isResuming) setReviewOpen(true)
+  }, [isResuming])
+
+  // The first visit starts with everything importable already picked: the
+  // screen's question is what to leave out, and an empty list would ask it
+  // backwards. One walk, stated while it runs, and open to being overruled the
+  // moment someone touches a box.
+  useEffect(() => {
+    if (!sourceProvider || !rootItems || walked.current || isResuming) return
+    if (selection.selectedFiles.length) return
+    walked.current = true
+    void selection.selectEverything(rootItems)
+  }, [isResuming, rootItems, selection, sourceProvider])
+
+  // A saved import has nothing to browse: the review of what remains is the
+  // whole screen. Returning to the picker would invite a fresh selection over a
+  // plan, so closing the review leaves for the connection it came from.
+  if (isResuming)
+    return (
+      <Page aria-labelledby="picker-title">
+        <PickerHeading
+          kicker="Saved import"
+          title="Review what remains."
+          lead="This import is saved in this browser. Check the remaining files, then continue where it stopped."
+        />
+        {reviewOpen && (
+          <ReviewDialog
+            open
+            onOpenChange={(open) => {
+              setReviewOpen(open)
+              if (!open) void navigate('/connect')
+            }}
+          />
+        )}
+      </Page>
+    )
+
+  const query = search.trim()
+  const waiting =
+    selection.scanning ||
+    (!!sourceProvider &&
+      !selection.selectedFiles.length &&
+      !rootItems &&
+      !listing.rootError &&
+      selection.notice?.tone !== SelectionTone.Error)
+  return (
+    <Page aria-labelledby="picker-title">
+      <PickerHeading
+        kicker="Files from your cloud drive"
+        title="Choose files."
+        lead="Importable files are selected for review. Change your selection before copying."
+      />
+      {waiting && (
+        <div
+          data-slot="selection-walk"
+          role="status"
+          aria-label="Selecting files for review"
+          className="my-4 flex items-start gap-3 rounded-control border border-line-soft bg-panel-soft p-4.5 text-ink-strong"
+        >
+          <RefreshCwIcon
+            data-slot="scan-spinner"
+            className="mt-0.5 size-5 shrink-0 animate-scan-rotate motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <div>
+            <strong className="block text-sm leading-label">
+              Finding files to review…
+            </strong>
+            <p className="mt-1.25 text-xs leading-normal text-ink-medium">
+              {selection.scannedCount
+                ? `${selection.scannedCount} items checked so far.`
+                : 'Reading your drive. This may take a moment.'}
+            </p>
+            <p className="mt-1.25 text-xs leading-normal text-ink-medium">
+              Your selection will appear when this finishes. Nothing is being
+              copied.
+            </p>
+          </div>
+        </div>
+      )}
+      <div
+        data-slot="picker"
+        // While the walk reads the drive, the list reports and takes no clicks: it
+        // scrolls nowhere and says so by fading.
+        // The card beside it says the same thing in words; this is the half a
+        // person notices before they try the thing that would not work.
+        className={cn(
+          'min-h-85 rounded-xl border border-line-soft bg-card shadow-panel',
+          waiting && 'pointer-events-none opacity-45'
+        )}
+        aria-busy={waiting}
+      >
+        <div className="p-file-main">
+          <BrowseToolbar
+            selection={selection}
+            itemCount={rootItems?.length}
+            waiting={waiting}
+            search={search}
+            onSearch={setSearch}
+          />
+          {selection.notice && (
+            <p
+              role={
+                selection.notice.tone === SelectionTone.Error
+                  ? 'alert'
+                  : 'status'
+              }
+              className="text-xs leading-body text-ink-faint"
+            >
+              {selection.notice.message}
+            </p>
+          )}
+          <PickerBody
+            view={pickerView({
+              query,
+              search: searchResult,
+              rootError: listing.rootError,
+              root: rootItems
+            })}
+            selection={selection}
+            listing={listing}
+          />
+          <p className="text-xs leading-body text-ink-faint">
+            Online documents such as Google Docs are converted to an editable
+            file when you copy them. Empty files cannot be imported.
+          </p>
+        </div>
+      </div>
+      <ContinueBar
+        selection={selection}
+        waiting={waiting}
+        onReview={() => setReviewOpen(true)}
+      />
+      {/* Mounted only when asked for: the review runs a destination check, so it
+          must not start while someone is still picking files. */}
+      {reviewOpen && <ReviewDialog open onOpenChange={setReviewOpen} />}
+    </Page>
+  )
+}

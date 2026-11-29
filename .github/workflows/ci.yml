@@ -23,4 +23,9 @@ jobs:
       - run: pnpm fmt:check
       - run: pnpm lint
       - run: pnpm check-types
+      # The component tests render in Chromium, so the browser arrives with the
+      # first app whose vitest config asks for it. `playwright` is that app's
+      # dependency, so the install runs where it is declared.
+      - run: pnpm --filter @sozos/web exec playwright install --with-deps chromium
       - run: pnpm test
+      - run: pnpm build

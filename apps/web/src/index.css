@@ -1,0 +1,453 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+/* Dark is chosen by a class on <html>, not only by the OS setting, so the
+   toggle can override the system and the first paint can be decided before
+   React loads (see the inline script in index.html). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* The three animations the app has, named so a call site writes a utility, and
+   so `motion-reduce:animate-none` is what turns them off. */
+@theme {
+  --animate-region-swap: region-swap 0.16s ease-out;
+  --animate-scan-rotate: scan-rotate 1.6s linear infinite;
+  --animate-approval-spin: approval-spin 0.9s linear infinite;
+  @keyframes region-swap {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes scan-rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes approval-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+/* ── The design's own scale ────────────────────────────────────────────────
+   The prototype's stylesheet stated these as px in named rules — `.section-title
+   { font-size:17px; letter-spacing:-.03em; font-weight:750 }`, `.button
+   { gap:7px; font-size:13px }` — and the port inlined them, so a call site
+   carried a number. Every value below is the same px divided by 16: nothing
+   here was rounded to a nicer number, and nothing changed.
+
+   Sizes are rem so they follow the root font size; spacings are Tailwind's own
+   scale (the base is 4px, so `mb-2.25` is exactly 9px and `mt-1.5` exactly 6px),
+   which is why no spacing token exists: `-2.25` is already a defined step. */
+@theme {
+  /* Type. The role names come from the prototype's rules, not from me. */
+  --text-state: 0.625rem; /* 10px — the uppercase state label */
+  --text-caption: 0.6875rem; /* 11px — kickers, footnotes, hints */
+  --text-body: 0.8125rem; /* 13px — rows, buttons, receipts */
+  --text-title: 1.0625rem; /* 17px — section titles */
+  /* A size with no paired line-height: stock `text-lg` carries 1.75/1.125,
+     which is 28px at this size where the design inherits 27px. */
+  --text-title-lg: 1.125rem; /* 18px — notice headlines */
+  --text-display: 1.375rem; /* 22px — a symbol, a learn heading */
+  --text-mark: 1.4375rem; /* 23px — the brand mark */
+  --text-wordmark: 1.5625rem; /* 25px — the wordmark */
+  --text-subtitle: clamp(1.4375rem, 2.4vw, 1.8125rem); /* 23 → 29px */
+  --text-page-title: clamp(2rem, 4vw, 2.9375rem); /* 32 → 47px */
+
+  /* Leading. Ratios the design used more than once, named by what they set. */
+  --leading-body: 1.55; /* the app's body rhythm — 40 call sites */
+  --leading-copy: 1.7; /* long prose, the front-door lead */
+  --leading-prose: 1.65; /* list prose that is not a lead */
+  --leading-compact: 1.45; /* small print inside a box */
+  --leading-label: 1.4; /* a progress headline */
+  --leading-stack: 1.35; /* stacked figures */
+  --leading-row: 1.3; /* a figure with a unit under it */
+  --leading-heading: 1.1; /* a page title */
+  --leading-display: 1.12; /* a subtitle */
+  --leading-room: 1.9; /* the recovery words, read aloud */
+  /* 1.5 is `leading-normal` and needs no token. */
+
+  /* Tracking. */
+  /* Stock `tracking-tight` is -.025em; the reference states -.03em, and 0.005em
+     across a heading in a content-sized column was worth 3.5px. */
+  --tracking-title: -0.03em; /* section titles */
+  --tracking-kicker: 0.16em; /* the uppercase kicker */
+  --tracking-label: 0.13em; /* the uppercase state label */
+  --tracking-wordmark: -0.075em; /* the wordmark */
+  --tracking-mark: -0.1em; /* the letter inside the mark */
+
+  /* Weights between the named ones. The design picked 650, 750, 850; the
+     numbers are kept, and the name says what the weight is for. */
+  --font-weight-mild: 550;
+  --font-weight-mark: 850;
+
+  /* Layout widths, rem. */
+  --container-shell: 90rem; /* 1440px — the app frame */
+  --container-wide: 63.75rem; /* 1020px */
+  --container-medium: 43.75rem; /* 700px */
+  --container-narrow: 32.5rem; /* 520px */
+  --container-dialog: min(47.5rem, 94vw); /* 760px at most */
+  --container-page: min(57.5rem, 94vw); /* 920px at most */
+  --container-sheet: min(35rem, 94vw); /* 560px at most */
+
+  /* Breakpoints the prototype's media queries used. */
+  --breakpoint-compact: 35rem; /* 560px */
+  --breakpoint-mobile: 43.75rem; /* 700px */
+  --breakpoint-wide: 56.25rem; /* 900px */
+
+  /* Fluid spacing: a padding or a gap that grows with the viewport. Named so a
+     call site writes `p-pad`, and so the clamp has one home. */
+  --spacing-pad: clamp(1.25rem, 3vw, 2.125rem); /* a panel's inside */
+  --spacing-card: clamp(1.125rem, 2.4vw, 1.625rem); /* a card's inside */
+  --spacing-gutter: clamp(1.25rem, 5vw, 4.375rem); /* the frame's sides */
+  --spacing-screen-top: clamp(2rem, 5vw, 4.625rem); /* under the top bar */
+  --spacing-intro: clamp(1.875rem, 7vw, 6.875rem); /* around the illustration */
+  --spacing-learn: clamp(1.5rem, 5vw, 5rem); /* between the two columns */
+  --spacing-file-main: 1.5625rem clamp(0.9375rem, 3vw, 2rem); /* a file panel */
+}
+
+@theme inline {
+  /* A shadow is a token the palette decides, so the utility is named here. */
+  --shadow-panel: var(--elevation-panel);
+  --shadow-toast: var(--elevation-toast);
+  --shadow-selected: inset 0 0 0 1px var(--accent);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-heading: Georgia, 'Times New Roman', serif;
+
+  /* Every colour role a call site needs, named once. A name here is the only
+     way markup should reach a token: `text-ink-faint`, not
+     `text-[var(--ink-faint)]`. The arbitrary form still works, which is why the
+     styling guard exists — a token path spelled by hand is a typo that inherits
+     its neighbour's colour. */
+  --color-background: var(--page);
+  --color-foreground: var(--ink);
+  --color-card: var(--panel);
+  --color-card-foreground: var(--ink);
+  --color-panel: var(--panel);
+  --color-panel-soft: var(--panel-soft);
+  --color-panel-muted: var(--panel-muted);
+  --color-panel-sunken: var(--panel-sunken);
+  --color-raised: var(--raised);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--ink);
+  --color-ink-strong: var(--ink-strong);
+  --color-ink-medium: var(--ink-medium);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-ink-brand: var(--ink-brand);
+  --color-border: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-line-strong: var(--line-strong);
+  --color-input: var(--line-input);
+  --color-primary: var(--brand-fill);
+  --color-primary-foreground: var(--brand-fill-ink);
+  --color-brand: var(--brand-fill);
+  --color-brand-hover: var(--brand-fill-hover);
+  --color-brand-ink: var(--brand-fill-ink);
+  --color-brand-mark: var(--brand-mark-bg);
+  --color-brand-mark-ink: var(--brand-mark-ink);
+  --color-secondary: var(--panel-muted);
+  --color-secondary-foreground: var(--accent-ink);
+  --color-muted: var(--panel-muted);
+  --color-muted-foreground: var(--ink-muted);
+  --color-accent: var(--accent-surface-soft);
+  --color-accent-surface: var(--accent-surface);
+  --color-accent-surface-soft: var(--accent-surface-soft);
+  --color-accent-foreground: var(--accent-ink-strong);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-ink-strong: var(--accent-ink-strong);
+  --color-accent-line: var(--accent-line);
+  --color-accent-line-soft: var(--accent-line-soft);
+  --color-accent-ring: var(--accent-ring);
+  --color-destructive: var(--danger);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn-surface);
+  --color-warn-soft: var(--warn-surface-soft);
+  --color-warn-strong: var(--warn-surface-strong);
+  --color-warn-line: var(--warn-line-strong);
+  --color-warn-line-soft: var(--warn-line);
+  --color-warn-ink: var(--warn-ink);
+  --color-warn-ink-soft: var(--warn-ink-soft);
+  --color-accent-fill: var(--accent);
+  --color-ring: var(--ring);
+  --color-spinner-track: var(--spinner-track);
+
+  /* Small type carried an 18px line box in the lists and rows before the
+     refactor; 1.5 is the rhythm, 1.55 is noted where it was wider. */
+  --text-xs--line-height: 1.5;
+
+  /* The corner ladder, and every step of it replaces a stock value on purpose:
+     Tailwind ships 2/4/6/8/12px here and this app's corners are
+     4/6/9/13/19px.
+
+     Overriding the stock names is the shadcn convention, and it is what keeps an
+     unedited shadcn component landing on this app's corners. The
+     cost is that a stock name no longer means the stock number, so the values
+     are stated here once and pinned by `index-css-guard.test.ts` — an upgrade
+     that moves a corner, or an edit that deletes a step, fails a test.
+
+     `sm` has no call site today. It stays because it is part of this contract:
+     drop it and the next component that ships `rounded-sm` falls back to
+     Tailwind's 4px. */
+  --radius-xs: 4px; /* a checkbox box */
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 13px;
+  --radius-xl: 19px;
+
+  /* Three steps that are this app's own names, because stock has nothing here. */
+  --radius-control: 10px; /* a button — the reference's `.button` */
+  --radius-mark: 11px; /* the brand mark */
+  /* A note that hangs off its left rule: square where it is cut, round where it
+     ends. */
+  --radius-note: 0.3125rem 0.625rem 0.625rem 0.3125rem;
+}
+
+/* Light is the default palette; .dark restates the same roles. Every colour in
+   this file comes from here, so a new rule cannot quietly escape theming. */
+:root {
+  color-scheme: light;
+  --page: #f7f5f0;
+  --panel: #fffefa;
+  --panel-soft: #f9fbf7;
+  --panel-muted: #f2f5ed;
+  --panel-sunken: #f1f3eb;
+  --raised: #fff;
+  --ink: #242e2a;
+  --ink-strong: #294438;
+  --ink-brand: #223d31;
+  --ink-medium: #536a5c;
+  --ink-muted: #637169;
+  --ink-faint: #626e66;
+  --line: #e4e3da;
+  --line-soft: #e8eae2;
+  --line-strong: #d9dfd5;
+  --line-input: #dfe4d9;
+  --brand-fill: #27483a;
+  --brand-fill-hover: #193729;
+  --brand-fill-ink: #fffbf5;
+  --brand-mark-bg: #294438;
+  --brand-mark-ink: #f3ead9;
+  --accent: #3c7150;
+  --accent-ink: #345345;
+  --accent-ink-strong: #294c3a;
+  --accent-line: #6a9775;
+  --accent-line-soft: #cdddcf;
+  --accent-surface: #eef7ec;
+  --accent-surface-soft: #eaf1e7;
+  --accent-ring: #57936d;
+  --spinner-track: #bed9c1;
+  --warn-surface: #fff4e5;
+  --warn-surface-soft: #fffaf2;
+  --warn-surface-strong: #fbe8cf;
+  --warn-line: #e8cbaa;
+  --warn-line-strong: #b57639;
+  --warn-ink: #65411d;
+  --warn-ink-soft: #8d6135;
+  --danger: #ab493c;
+  --ring: #b47752;
+  --illo-bg: #f1eee5;
+  --illo-glow-warm: #f1dfc8;
+  --illo-glow-green: #e4ebe0;
+  --illo-ring-outer: #d2d8c7;
+  --illo-ring-inner: #b6c7b0;
+  --illo-folder: #f6f1df;
+  --illo-folder-line: #365b42;
+  --illo-folder-shadow: #d2d9c9;
+  --illo-arrow: #477c59;
+  --elevation-panel: 0 16px 55px rgba(41, 49, 38, 0.045);
+  --elevation-toast: 0 12px 38px #1e3b2b40;
+}
+
+.dark {
+  color-scheme: dark;
+  --page: #121513;
+  --panel: #181d19;
+  --panel-soft: #1b211c;
+  --panel-muted: #1e241f;
+  --panel-sunken: #222824;
+  --raised: #232a25;
+  --ink: #e7e5dc;
+  --ink-strong: #f0ede4;
+  --ink-brand: #eef0e6;
+  --ink-medium: #c0c8bf;
+  --ink-muted: #a4aea5;
+  --ink-faint: #8b968d;
+  --line: #2b312c;
+  --line-soft: #262c27;
+  --line-strong: #39413a;
+  --line-input: #333b34;
+  --brand-fill: #4b8f68;
+  --brand-fill-hover: #58a077;
+  --brand-fill-ink: #0e1310;
+  --brand-mark-bg: #3e7d5b;
+  --brand-mark-ink: #f3ead9;
+  --accent: #63b183;
+  --accent-ink: #9ecfb0;
+  --accent-ink-strong: #b6dcc4;
+  --accent-line: #3f6f52;
+  --accent-line-soft: #2f4636;
+  --accent-surface: #17251c;
+  --accent-surface-soft: #16231a;
+  --accent-ring: #4e8f68;
+  --spinner-track: #2f4a38;
+  --warn-surface: #241c12;
+  --warn-surface-soft: #241d14;
+  --warn-surface-strong: #2c2113;
+  --warn-line: #4a3a24;
+  --warn-line-strong: #8a6234;
+  --warn-ink: #e8cba0;
+  --warn-ink-soft: #d8ab6c;
+  --danger: #e08379;
+  --ring: #d8a077;
+  --illo-bg: #191d18;
+  --illo-glow-warm: #2b2318;
+  --illo-glow-green: #1e2a21;
+  --illo-ring-outer: #2c352c;
+  --illo-ring-inner: #3d4a3d;
+  --illo-folder: #26241a;
+  --illo-folder-line: #7fae8e;
+  --illo-folder-shadow: #222a22;
+  --illo-arrow: #8fc3a3;
+  --elevation-panel: 0 16px 55px rgba(0, 0, 0, 0.45);
+  --elevation-toast: 0 12px 38px rgba(0, 0, 0, 0.55);
+}
+
+/* These are defaults for a bare element, not styles for a component. They live in
+   @layer base so a utility on the element still wins: an unlayered rule here
+   outranks every utility Tailwind emits, which is how a converted page title
+   went from 47px back to 66px and a converted button label from 13px/750 back to
+   the inherited 16px/400. The artwork and token rules stay unlayered below,
+   because they are meant to win. */
+@layer base {
+  :root {
+    color: var(--ink);
+    background: var(--page);
+    font-family: var(--font-sans);
+    font-synthesis: none;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+  }
+  button,
+  input {
+    font: inherit;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  button:focus-visible,
+  input:focus-visible,
+  summary:focus-visible,
+  a:focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 3px;
+  }
+  main {
+    flex: 1;
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    margin-top: 0;
+  }
+  h1 {
+    font-family: var(--font-heading);
+    font-size: clamp(39px, 5vw, 66px);
+    line-height: 1.06;
+    font-weight: 400;
+    letter-spacing: -0.047em;
+    margin-bottom: 18px;
+  }
+}
+/* Arriving on a screen used to slide the whole page area up 5px, which is what
+   made every step feel like a new window. Navigation is instant now: the header
+   and the frame above already give the continuity, and motion that marks nothing
+   in particular is noise. */
+/* The one place motion still earns its keep: the region inside an import when
+   the job underneath it genuinely changes. */
+.illustration {
+  height: 370px;
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 80% 16%, var(--illo-glow-warm), transparent 48%),
+    radial-gradient(circle at 15% 80%, var(--illo-glow-green), transparent 55%),
+    var(--illo-bg);
+  overflow: hidden;
+}
+.illustration::before {
+  content: '';
+  width: 185px;
+  height: 185px;
+  border: 1px solid var(--illo-ring-inner);
+  border-radius: 50%;
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.illustration::after {
+  content: '';
+  width: 265px;
+  height: 265px;
+  border: 1px solid var(--illo-ring-outer);
+  border-radius: 50%;
+  position: absolute;
+  top: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.illustration .folder {
+  position: absolute;
+  z-index: 1;
+  top: 103px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-5deg);
+  width: 188px;
+  height: 148px;
+  border: 2px solid var(--illo-folder-line);
+  background: var(--illo-folder);
+  border-radius: 12px 20px 17px 17px;
+  box-shadow: 14px 18px 0 var(--illo-folder-shadow);
+}
+.illustration .folder::before {
+  content: '';
+  position: absolute;
+  top: -20px;
+  left: 0;
+  width: 76px;
+  height: 24px;
+  background: var(--illo-folder);
+  border: 2px solid var(--illo-folder-line);
+  border-bottom: none;
+  border-radius: 9px 11px 0 0;
+}
+.illustration .folder::after {
+  content: '↘';
+  position: absolute;
+  left: 63px;
+  top: 37px;
+  font-family: var(--font-heading);
+  font-size: 58px;
+  color: var(--illo-arrow);
+}
+@media (max-width: 700px) {
+  .illustration {
+    display: none;
+  }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Returning to Sozos</title>
+  </head>
+  <body>
+    <p>Returning to Sozos…</p>
+    <!--
+      OneDrive signs in through MSAL's redirect flow, so it comes back to this
+      page rather than to the app with a query code. This bridge hands the
+      response to the window that opened it and then stops existing; the app
+      itself is never loaded here, which is why this page must not receive COOP.
+    -->
+    <script type="module">
+      import { broadcastResponseToMainFrame } from '@azure/msal-browser/redirect-bridge'
+      broadcastResponseToMainFrame().catch(() => {
+        document.body.textContent =
+          'Could not return to Sozos. Close this window and try again.'
+      })
+    </script>
+  </body>
+</html>
