@@ -8,15 +8,25 @@ import { TransferCoordinator } from '..'
 import { createTestLease } from './test-lease'
 import type { FileReader, FileResource, FileWriter } from '@sozos/contracts'
 
-async function fixture(count: number, concurrency?: number) {
-  const storage = createStorage({ driver: memoryDriver() })
-  const engine = new TransferCoordinator(storage, createTestLease(), {
-    ...(concurrency === undefined ? {} : { concurrency })
-  })
+async function fixture(
+  count: number,
+  concurrency?: number,
+  reuse?: {
+    engine: TransferCoordinator
+    storage: ReturnType<typeof createStorage>
+  },
+  prefix = 'a'
+) {
+  const storage = reuse?.storage ?? createStorage({ driver: memoryDriver() })
+  const engine =
+    reuse?.engine ??
+    new TransferCoordinator(storage, createTestLease(), {
+      ...(concurrency === undefined ? {} : { concurrency })
+    })
   const files = Array.from({ length: count }, (_, index): FileResource => ({
-    id: String(index),
-    name: `a${index}`,
-    path: `/a${index}`,
+    id: prefix === 'a' ? String(index) : `${prefix}${index}`,
+    name: `${prefix}${index}`,
+    path: `/${prefix}${index}`,
     size: 4 as FileResource['size'],
     modifiedTime: 1,
     mimeType: 'text/plain',
@@ -93,6 +103,42 @@ it('overlaps independent copies instead of waiting for each file', async () => {
   expect(tracking.peak()).toBe(3)
   expect(results.every((result) => result.success)).toBe(true)
   expect(tracking.writeFile).toHaveBeenCalledTimes(6)
+})
+
+it('publishes where each file’s time went, for a pooled run as well', async () => {
+  const f = await fixture(2)
+  // A destination reads the stream it is given, which is what a read is timed to.
+  Object.assign(f.target, {
+    writeFile: vi.fn(
+      async (path: string, data?: ReadableStream<Uint8Array>) => {
+        await new Response(data).arrayBuffer()
+        return { success: true as const, path, objectId: `object:${path}` }
+      }
+    )
+  })
+  await f.engine.executeBytes(f.plan, f.source, f.target)
+  const timings = f.engine.getSnapshot()!.progress.timings ?? {}
+  expect(Object.keys(timings)).toHaveLength(2)
+  for (const entry of Object.values(timings)) {
+    expect(entry.readMs).toBeTypeOf('number')
+    expect(entry.totalMs).toBeTypeOf('number')
+  }
+})
+
+it('drops the timings of a previous run instead of carrying them into the next', async () => {
+  const f = await fixture(2)
+  await f.engine.executeBytes(f.plan, f.source, f.target)
+  expect(
+    Object.keys(f.engine.getSnapshot()!.progress.timings ?? {})
+  ).toHaveLength(2)
+  // A second transfer is not the first one's: its timings start empty rather than
+  // keeping the entries of files it never touched.
+  const first = Object.keys(f.engine.getSnapshot()!.progress.timings ?? {})
+  const next = await fixture(1, undefined, f, 'b')
+  await f.engine.executeBytes(next.plan, next.source, next.target)
+  const keys = Object.keys(f.engine.getSnapshot()!.progress.timings ?? {})
+  expect(keys).toHaveLength(1)
+  expect(first).not.toContain(keys[0])
 })
 
 it('runs exactly the lane count it was given, without a hidden ceiling', async () => {

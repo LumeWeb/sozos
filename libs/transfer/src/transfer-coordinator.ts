@@ -1120,7 +1120,24 @@ export class TransferCoordinator {
     }) as Promise<ByteTransferPlan>
   }
 
+  /**
+   * A job reports its own work.
+   *
+   * The block a previous transfer could not confirm, the bars it was sending and the
+   * timings it took belong to that transfer: shown against the next one, they name
+   * files it never touched.
+   */
+  #beginJob() {
+    this.#blockFailure = undefined
+    this.#clearSending()
+    this.#timings.clear()
+    this.#itemStart.clear()
+    this.#readDone.clear()
+  }
   async #create(input: TransferPlan): Promise<TransferPlan> {
+    // Before the review is prepared, so its first snapshot does not carry the last
+    // transfer's block.
+    this.#beginJob()
     const plan = parseTransferPlan(input)
     if (
       plan.items.some(
@@ -1596,6 +1613,7 @@ export class TransferCoordinator {
     this.#active = true
     this.#paused = false
     this.#stopped = false
+    this.#beginJob()
     let executionPlan: TransferPlan | undefined
     try {
       return await this.lease.withExclusive(reviewed.id, async (held) => {
@@ -1712,11 +1730,11 @@ export class TransferCoordinator {
     this.#publish(plan, ExecutionStatus.Running)
   }
   /** Applies one destination result to its item, exactly as a single write does. */
-  #settle(plan: TransferPlan, item: TransferItem, result: WriteResult): void {
+  #recordTimings(item: TransferItem, reported?: ItemTimings): void {
     const start = this.#itemStart.get(item.id)
     const readDone = this.#readDone.get(item.id)
     if (start !== undefined) {
-      const timings: ItemTimings = { ...result.timings }
+      const timings: ItemTimings = { ...reported }
       if (readDone !== undefined)
         timings.readMs = Math.max(0, Math.round(readDone - start))
       timings.totalMs = Math.max(0, Math.round(this.#clock() - start))
@@ -1724,6 +1742,9 @@ export class TransferCoordinator {
     }
     this.#itemStart.delete(item.id)
     this.#readDone.delete(item.id)
+  }
+  #settle(plan: TransferPlan, item: TransferItem, result: WriteResult): void {
+    this.#recordTimings(item, result.timings)
     item.acknowledgedObjectIds = result.acknowledgedObjectIds?.slice()
     if (result.objectId) item.objectId = result.objectId
     this.#readBytes.delete(item.id)
@@ -2054,6 +2075,9 @@ export class TransferCoordinator {
             const read = (this.#readBytes.get(item.id) ?? 0) + chunkSize
             this.#readBytes.set(item.id, read)
             const now = Date.now()
+            // The moment the source ran dry is what `readMs` is measured to.
+            if (read >= size && !this.#readDone.has(item.id))
+              this.#readDone.set(item.id, this.#clock())
             if (now - this.#lastReadPublish >= 100 || read >= size) {
               this.#lastReadPublish = now
               this.#publish(plan, ExecutionStatus.Running)
@@ -2084,6 +2108,7 @@ export class TransferCoordinator {
         )
         item.acknowledgedObjectIds = result.acknowledgedObjectIds?.slice()
         if (result.objectId) item.objectId = result.objectId
+        this.#recordTimings(item, result.timings)
         if (result.success) {
           if (
             result.receipt &&

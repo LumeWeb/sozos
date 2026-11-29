@@ -40,21 +40,28 @@ async function fixture(
     maxItems?: number
     grouping?: boolean
     sizes?: number[]
+    reuse?: {
+      engine: TransferCoordinator
+      storage: ReturnType<typeof createStorage>
+    }
   } = {}
 ) {
-  const storage = createStorage({ driver: memoryDriver() })
-  const engine = new TransferCoordinator(
-    storage,
-    createTestLease(),
-    options.grouping === false
-      ? {}
-      : {
-          grouping: {
-            maxBytes: options.maxBytes ?? 1_000,
-            maxItems: options.maxItems ?? 256
+  const storage =
+    options.reuse?.storage ?? createStorage({ driver: memoryDriver() })
+  const engine =
+    options.reuse?.engine ??
+    new TransferCoordinator(
+      storage,
+      createTestLease(),
+      options.grouping === false
+        ? {}
+        : {
+            grouping: {
+              maxBytes: options.maxBytes ?? 1_000,
+              maxItems: options.maxItems ?? 256
+            }
           }
-        }
-  )
+    )
   const selected = files(count, options.size, options.sizes)
   const opened: string[] = []
   const source = {
@@ -297,6 +304,17 @@ it('treats a failed commit as uncertain for the whole group and admits nothing e
   expect(snapshot.progress.blockFailure?.count).toBe(4)
   expect(snapshot.progress.blockFailure?.itemIds).toHaveLength(4)
   expect(snapshot.status).toBe('needs-reconciliation')
+  // The next transfer did not hit that block, and must not be shown as if it had.
+  const stale: unknown[] = []
+  f.engine.subscribe((next) => {
+    stale.push(next.progress.blockFailure?.itemIds)
+  })
+  const next = await fixture(2, {
+    reuse: { engine: f.engine, storage: f.storage }
+  })
+  await f.engine.executeBytes(next.plan, next.source, next.target)
+  // Including the snapshots published before the next commit ran.
+  expect(stale.filter((ids) => ids !== undefined)).toEqual([])
 })
 
 it('retries a copy the destination refused without committing, and only that one', async () => {
