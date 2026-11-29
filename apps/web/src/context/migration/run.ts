@@ -148,8 +148,14 @@ export function useMigrationRun(options: {
 
   const beginResume = useCallback(
     async (jobId?: string): Promise<void> => {
-      if (running.current || engine?.isActive())
-        throw new Error('Migration already in progress')
+      // Asked twice: once before the reads, and again before the teardown six
+      // awaits later. A copy that started in between writes through the transport
+      // and the sessions this call is about to close.
+      const refuseWhileRunning = () => {
+        if (running.current || engine?.isActive())
+          throw new Error('Migration already in progress')
+      }
+      refuseWhileRunning()
       const selectedId = jobId ?? saved.current?.incomplete?.jobId
       if (!selectedId) throw new Error('No saved migration is available')
       invalidatePreparation()
@@ -184,6 +190,7 @@ export function useMigrationRun(options: {
           )
         )
           throw new Error('This saved import has no previews left to check')
+        refuseWhileRunning()
         const previous = client.current
         if (previous) await previous.transport.close()
         client.current = null
