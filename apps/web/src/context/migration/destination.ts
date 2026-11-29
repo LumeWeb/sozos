@@ -7,7 +7,7 @@ import { BrowserSiaTransport } from '@sozos/sia-worker'
 import { createTransferStorage } from '@sozos/persist'
 import { storageApplications } from '@/plugins'
 import { createTargetAccess } from '@/target-access'
-import { getStorageProviders } from '@/provider-policy'
+import { approvalEndpoint } from '@/provider-policy'
 import { AccountMode } from '@/target-registry'
 import { BIN_LIMITS } from '@/lib/bins'
 import { deviceLanes } from '@/lib/lanes'
@@ -138,8 +138,7 @@ export function useMigrationDestination(options: {
         throw new Error(
           'Finish or cancel the current destination connection first'
         )
-      if (!getStorageProviders().some((choice) => choice.url === providerUrl))
-        throw new Error('Choose a supported storage provider')
+      const endpoint = approvalEndpoint(providerUrl)
       if (isResuming && mode !== AccountMode.Existing)
         throw new Error('Reconnect the existing destination account to resume')
       const target = storageApplications.get(targetKey)
@@ -147,7 +146,7 @@ export function useMigrationDestination(options: {
       const plan = selection.current?.migrationPlan
       if (isResuming && plan?.destination.adapter !== target.key)
         throw new Error('Destination does not match the saved migration')
-      const flow = createTargetAccess(getClient(providerUrl).transport, target)
+      const flow = createTargetAccess(getClient(endpoint).transport, target)
       targetFlow.current = flow
       try {
         return await flow.begin(mode)

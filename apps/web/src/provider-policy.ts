@@ -77,6 +77,19 @@ export function parseIndexerAddress(input: string): string {
   return selected
 }
 
+/**
+ * The endpoint this build will ask for approval.
+ *
+ * A listed provider is answered as it is listed. Any other address has to be an
+ * https origin, which is what the custom indexer field produces: an indexer this
+ * build does not name is still a destination somebody chose, and the approval is
+ * shown the way an unknown provider's is — in its own tab.
+ */
+export function approvalEndpoint(providerUrl: string): string {
+  const listed = providers.find((provider) => provider.url === providerUrl)
+  return listed ? listed.url : parseIndexerAddress(providerUrl)
+}
+
 /** What the screen calls an indexer the build does not list: the host it points at. */
 export function indexerName(address: string): string {
   const selected = origin(address)
