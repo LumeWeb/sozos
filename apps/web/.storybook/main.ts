@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import type { StorybookConfig } from '@storybook/react-vite'
 
 /**
@@ -34,7 +35,9 @@ const config: StorybookConfig = {
         alias: [
           {
             find: '@',
-            replacement: new URL('../src', import.meta.url).pathname
+            // A `file:` URL's `pathname` is percent-encoded and keeps the drive
+            // letter, so it is not a path any resolver matches.
+            replacement: fileURLToPath(new URL('../src', import.meta.url))
           },
           ...aliases
         ]
