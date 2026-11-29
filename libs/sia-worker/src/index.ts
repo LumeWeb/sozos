@@ -1,0 +1,470 @@
+/** Main-thread session facades; the worker owns native SDK state and stream admission. */
+import * as Comlink from 'comlink'
+import { isAdmissionRejected } from './admission'
+export { isAdmissionRejected } from './admission'
+import { ownSource } from './owned-source'
+import type {
+  AppMetadata,
+  EndpointBinding,
+  ObservedDestinationFile
+} from '@sozos/contracts'
+import type {
+  SiaPackedWriter,
+  PackedWriteResult,
+  SendingProgress,
+  GroupedPackedWrite,
+  ReferenceCopyClient,
+  ReferenceCopyResult
+} from '@sozos/contracts'
+
+type Write = SiaPackedWriter['writePacked']
+// Progress travels as a plain message; the worker owns the SDK callback.
+type WriteGroup = NonNullable<SiaPackedWriter['writeGroup']>
+export interface RegistrationOptions {
+  existingOnly?: boolean
+}
+import type { ConnectionId, SessionId, WorkerConnection } from './addresses'
+
+export interface WorkerApi {
+  initSia(): Promise<void>
+  describe(sessionId: SessionId): Promise<EndpointBinding>
+  inspectExisting(
+    sessionId: SessionId,
+    paths: readonly string[]
+  ): Promise<readonly ObservedDestinationFile[]>
+  deleteObject(sessionId: SessionId, id: string): Promise<void>
+  inspectReference(
+    sourceId: SessionId,
+    destinationId: SessionId,
+    objectId: string
+  ): ReturnType<ReferenceCopyClient['inspect']>
+  copyReference(
+    sourceId: SessionId,
+    destinationId: SessionId,
+    ...args: Parameters<ReferenceCopyClient['copy']>
+  ): ReturnType<ReferenceCopyClient['copy']>
+  generateRecoveryPhrase(): Promise<string>
+  connect(
+    endpoint: string,
+    appMeta: AppMetadata,
+    options?: RegistrationOptions
+  ): Promise<WorkerConnection>
+  waitForApproval(connectionId: ConnectionId): Promise<void>
+  register(
+    connectionId: ConnectionId,
+    phrase: string,
+    options?: RegistrationOptions
+  ): Promise<SessionId>
+  reconnect(
+    endpoint: string,
+    appMeta: AppMetadata,
+    appKey: Uint8Array
+  ): Promise<SessionId>
+  /** Receiver owns the incoming stream on every path, including rejection.
+   * Receiver cancellation does not attest original transferred-producer completion.
+   */
+  writePacked(
+    sessionId: SessionId,
+    ...args: Parameters<Write>
+  ): Promise<PackedWriteResult>
+  /** One packed upload for several objects. Every received stream is owned and
+   * released by the receiver, including the ones the packer never reached.
+   */
+  writeGroupPacked(
+    sessionId: SessionId,
+    writes: readonly GroupedPackedWrite[],
+    options: Parameters<WriteGroup>[1]
+  ): Promise<readonly PackedWriteResult[]>
+  /** Fence admission; drain native operations and currently received stream cleanup.
+   * Raw RPC users must separately own their original transferred producer's drain.
+   */
+  retire(): Promise<void>
+}
+export interface SiaTransport {
+  initSia(): Promise<void>
+  generateRecoveryPhrase(): Promise<string>
+  connect(appMeta: AppMetadata, options?: RegistrationOptions): Promise<string>
+  waitForApproval(): Promise<void>
+  register(
+    phrase: string,
+    options?: RegistrationOptions
+  ): Promise<SiaPackedWriter>
+  reconnect(appKey: Uint8Array, appMeta: AppMetadata): Promise<SiaPackedWriter>
+  /** Orderly drain; can wait indefinitely for admitted native work. */
+  close(): Promise<void>
+  /** Forced abandonment; pending native effects remain unknown. */
+  dispose(): void
+}
+
+/** Own one worker per job, including when a Worker is supplied by the caller.
+ * close/dispose retire the whole owner, including every facade and session.
+ */
+export class BrowserSiaTransport implements SiaTransport {
+  private worker: Worker
+  private api: Comlink.Remote<WorkerApi>
+  private disposed = false
+  private retiring = false
+  private initialized: Promise<void> | undefined
+  private closed = new AbortController()
+  private pending = new Set<Promise<unknown>>()
+  private sourceFailures: unknown[] = []
+  private closing: Promise<void> | undefined
+  // One interactive approval flow; resulting sessions retain independent addresses.
+  private flow:
+    | {
+        id: ConnectionId
+        phase: 'awaiting' | 'waiting' | 'approved' | 'registering'
+      }
+    | undefined
+  private connecting = false
+  private sessionIds = new WeakMap<SiaPackedWriter, SessionId>()
+
+  constructor(
+    private endpoint = 'https://sia.storage',
+    worker?: Worker
+  ) {
+    this.worker =
+      worker ??
+      new Worker(new URL('./sia-worker.ts', import.meta.url), {
+        type: 'module'
+      })
+    this.api = Comlink.wrap<WorkerApi>(this.worker)
+  }
+  /**
+   * Shard uploads are reported from inside the worker, where the SDK lives:
+   * a callback cannot be structured-cloned across the RPC boundary, so the
+   * worker posts and this listens. Messages carry a marker Comlink ignores.
+   */
+  onWriteProgress(callback: (progress: SendingProgress) => void): () => void {
+    const listener = (event: MessageEvent) => {
+      const data = event.data as { sozosSending?: SendingProgress } | null
+      if (data && typeof data === 'object' && data.sozosSending)
+        callback(data.sozosSending)
+    }
+    this.worker.addEventListener('message', listener)
+    return () => this.worker.removeEventListener('message', listener)
+  }
+  /** Runs an RPC with the caller's progress sink attached, never sent over the wire. */
+  private observing<T, O extends object>(
+    options: (O & { onSending?(progress: SendingProgress): void }) | undefined,
+    work: (sent: O) => Promise<T>
+  ): Promise<T> {
+    const sink = options?.onSending
+    if (!sink || !options) return work(options as O)
+    const { onSending: _omitted, ...sent } = options
+    const stop = this.onWriteProgress(sink)
+    return work(sent as O).finally(stop)
+  }
+  private assertOpen() {
+    if (this.disposed) throw new Error('Sia transport is disposed')
+    if (this.retiring) throw new Error('Sia transport is closing/retiring')
+  }
+  private assertInteractiveIdle() {
+    if (this.pending.size) throw new Error('A Sia RPC is already in progress')
+  }
+  private observe<T>(work: PromiseLike<T>): Promise<T> {
+    const observed = new Promise<T>((resolve, reject) => {
+      const aborted = () => {
+        this.closed.signal.removeEventListener('abort', aborted)
+        reject(this.closed.signal.reason)
+      }
+      this.closed.signal.addEventListener('abort', aborted, { once: true })
+      if (this.closed.signal.aborted) aborted()
+      void Promise.resolve(work).then(
+        (value) => {
+          this.closed.signal.removeEventListener('abort', aborted)
+          resolve(value)
+        },
+        (error) => {
+          this.closed.signal.removeEventListener('abort', aborted)
+          reject(error)
+        }
+      )
+    })
+    this.pending.add(observed)
+    void observed.then(
+      () => this.pending.delete(observed),
+      () => this.pending.delete(observed)
+    )
+    return observed
+  }
+  async initSia(): Promise<void> {
+    this.assertOpen()
+    this.initialized ??= this.observe(this.api.initSia()).catch(() => {
+      this.initialized = undefined
+      throw new Error('Failed to initialize Sia SDK. Please refresh the page.')
+    })
+    await this.initialized
+  }
+  async generateRecoveryPhrase(): Promise<string> {
+    await this.initSia()
+    this.assertOpen()
+    return this.observe(this.api.generateRecoveryPhrase())
+  }
+  async connect(
+    appMeta: AppMetadata,
+    options?: RegistrationOptions
+  ): Promise<string> {
+    this.assertOpen()
+    if (this.connecting || this.flow)
+      throw new Error('A Sia connection is already pending')
+    this.assertInteractiveIdle()
+    this.connecting = true
+    try {
+      const result = await this.observe(
+        options
+          ? this.api.connect(this.endpoint, appMeta, options)
+          : this.api.connect(this.endpoint, appMeta)
+      )
+      this.assertOpen()
+      this.flow = { id: result.connectionId, phase: 'awaiting' }
+      return result.approvalUrl
+    } finally {
+      this.connecting = false
+    }
+  }
+  private connection() {
+    this.assertOpen()
+    if (!this.flow) throw new Error('No pending Sia connection')
+    return this.flow
+  }
+  async waitForApproval(): Promise<void> {
+    const flow = this.connection()
+    if (flow.phase !== 'awaiting')
+      throw new Error('Sia approval is already waiting or completed')
+    this.assertInteractiveIdle()
+    flow.phase = 'waiting'
+    try {
+      await this.observe(this.api.waitForApproval(flow.id))
+      flow.phase = 'approved'
+    } catch (error) {
+      if (isAdmissionRejected(error)) flow.phase = 'awaiting'
+      else if (this.flow === flow) this.flow = undefined
+      throw error
+    }
+  }
+  private session(id: SessionId): SiaPackedWriter {
+    const facade: SiaPackedWriter = {
+      describe: async () => {
+        this.assertOpen()
+        return this.observe(this.api.describe(id))
+      },
+      inspectExisting: async (paths) => {
+        this.assertOpen()
+        return this.observe(
+          this.api.inspectExisting(id, structuredClone(paths))
+        )
+      },
+      deleteObject: async (objectId) => {
+        this.assertOpen()
+        return this.observe(this.api.deleteObject(id, objectId))
+      },
+      writePacked: async (data, metadata, options) => {
+        this.assertOpen()
+        const source = ownSource(data, this.closed.signal)
+        const writing = (async () => {
+          let reason: unknown = new Error('Sia RPC settled before source EOF')
+          try {
+            const result = await this.observing<
+              PackedWriteResult,
+              NonNullable<Parameters<Write>[2]>
+            >(options, (sent) =>
+              this.api.writePacked(
+                id,
+                Comlink.transfer(source.stream, [source.stream]),
+                metadata,
+                sent
+              )
+            )
+            if (!result.success) reason = new Error(result.error)
+            return result
+          } catch (error) {
+            reason = error
+            throw error
+          } finally {
+            try {
+              await source.settle(reason)
+            } catch (error) {
+              this.sourceFailures.push(error)
+            }
+          }
+        })()
+        // The observation/close barrier includes original producer settlement,
+        // including the receiver's cancellation and RPC acknowledgement.
+        return this.observe<PackedWriteResult>(writing)
+      },
+      writeGroup: async (writes, options) => {
+        this.assertOpen()
+        const owned = writes.map((write) => ({
+          metadata: write.metadata,
+          source: ownSource(write.data, this.closed.signal)
+        }))
+        const writing = (async () => {
+          let reason: unknown = new Error(
+            'Sia grouped RPC settled before every source reached EOF'
+          )
+          try {
+            const results = await this.observing<
+              readonly PackedWriteResult[],
+              NonNullable<Parameters<WriteGroup>[1]>
+            >(options, (sent) =>
+              this.api.writeGroupPacked(
+                id,
+                Comlink.transfer(
+                  owned.map((entry) => ({
+                    metadata: entry.metadata,
+                    data: entry.source.stream
+                  })),
+                  owned.map((entry) => entry.source.stream)
+                ),
+                sent
+              )
+            )
+            const failure = results.find((result) => !result.success)
+            if (failure && !failure.success) reason = new Error(failure.error)
+            return results
+          } catch (error) {
+            reason = error
+            throw error
+          } finally {
+            for (const entry of owned) {
+              try {
+                // oxlint-disable-next-line no-await-in-loop
+                await entry.source.settle(reason)
+              } catch (error) {
+                this.sourceFailures.push(error)
+              }
+            }
+          }
+        })()
+        // The close barrier includes every original producer's settlement alongside
+        // the receivers' acknowledgements.
+        return this.observe<readonly PackedWriteResult[]>(writing)
+      }
+    }
+    this.sessionIds.set(facade, id)
+    return facade
+  }
+  /** Both facades must belong to this owner; selectors do not confer authorization. */
+  referenceCopy(
+    source: SiaPackedWriter,
+    destination: SiaPackedWriter
+  ): ReferenceCopyClient {
+    this.assertOpen()
+    const s = this.sessionIds.get(source),
+      d = this.sessionIds.get(destination)
+    if (!s || !d)
+      throw new Error('Reference sessions must belong to the same worker owner')
+    return {
+      describe: async () => {
+        this.assertOpen()
+        const sourceBinding = structuredClone(
+          await this.observe(this.api.describe(s))
+        )
+        this.assertOpen()
+        const destinationBinding = structuredClone(
+          await this.observe(this.api.describe(d))
+        )
+        this.assertOpen()
+        return { source: sourceBinding, destination: destinationBinding }
+      },
+      inspect: async (id) => {
+        this.assertOpen()
+        return this.observe(this.api.inspectReference(s, d, id))
+      },
+      copy: async (...args) => {
+        this.assertOpen()
+        return this.observe<ReferenceCopyResult>(
+          this.api.copyReference(s, d, ...args)
+        )
+      }
+    }
+  }
+  async register(
+    phrase: string,
+    options?: RegistrationOptions
+  ): Promise<SiaPackedWriter> {
+    const flow = this.connection()
+    if (flow.phase !== 'approved')
+      throw new Error('Sia approval must complete before registration')
+    this.assertInteractiveIdle()
+    flow.phase = 'registering'
+    try {
+      const id = await this.observe(
+        options
+          ? this.api.register(flow.id, phrase, options)
+          : this.api.register(flow.id, phrase)
+      )
+      this.assertOpen()
+      if (this.flow === flow) this.flow = undefined
+      return this.session(id)
+    } catch (error) {
+      // Only explicit wire evidence proves the native attempt never started.
+      if (isAdmissionRejected(error)) flow.phase = 'approved'
+      else if (this.flow === flow) this.flow = undefined
+      throw error
+    }
+  }
+
+  async reconnect(
+    appKey: Uint8Array,
+    appMeta: AppMetadata
+  ): Promise<SiaPackedWriter> {
+    this.assertOpen()
+    const id = await this.observe(
+      this.api.reconnect(this.endpoint, appMeta, appKey)
+    )
+    this.assertOpen()
+    return this.session(id)
+  }
+  /** Join native retirement, addressed RPCs and original sources; never rollback or reclassify effects. */
+  close(): Promise<void> {
+    if (this.closing) return this.closing
+    if (this.disposed)
+      return Promise.reject(
+        new Error(
+          'The Sia connection closed. Some file outcomes are unknown. Check your Sia app before trying again.'
+        )
+      )
+    this.retiring = true
+    const admitted = [...this.pending]
+    this.closing = (async () => {
+      const [retired] = await Promise.allSettled([
+        this.observe(this.api.retire())
+      ])
+      if (retired!.status === 'rejected') {
+        // Keep admitted replies observable after a failed retirement. The caller may
+        // explicitly abandon; a failure does not authorize killing live work.
+        if (this.sourceFailures.length)
+          throw new AggregateError(
+            [retired!.reason, ...this.sourceFailures],
+            'Sia transport cleanup failed'
+          )
+        throw retired!.reason
+      }
+      await Promise.allSettled(admitted)
+      if (this.disposed) throw this.closed.signal.reason
+      try {
+        if (this.sourceFailures.length)
+          throw new AggregateError(
+            [...this.sourceFailures],
+            'Source cleanup failed'
+          )
+      } finally {
+        this.dispose()
+      }
+    })()
+    return this.closing
+  }
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.closed.abort(
+      new Error(
+        'The Sia connection closed. Pending file outcomes are unknown. Check your Sia app before trying again.'
+      )
+    )
+    // Abandonment rejects observers; native completion and cleanup are not observed.
+    this.worker.terminate()
+  }
+}

@@ -1,0 +1,433 @@
+/** Job-owned addresses select independent access controllers; libraries own native authorization and borrows. */
+import {
+  AccessIntent,
+  AccessOutcome,
+  AccessPhase,
+  RegistrationEffect,
+  createMemoryCredentialStore,
+  createSiaAccess,
+  type AuthorizeResult,
+  type SiaAccessAdapter,
+  type SiaAccessInteractions
+} from '@lumeweb/sia-app-access'
+import {
+  copyReference,
+  describeObject,
+  referenceBindings,
+  type ReferenceObject,
+  type WorkerSession
+} from './reference'
+import { admissionRejected } from './admission'
+export type { ReferenceObject, WorkerSession } from './reference'
+import type { AppMetadata, SendingProgress } from '@sozos/contracts'
+import type { WorkerApi, RegistrationOptions } from './index'
+import type { ConnectionId, SessionId } from './addresses'
+
+function outcomeError(result: {
+  readonly kind: AccessOutcome
+  readonly failure?: string
+  readonly effects?: { readonly registration: RegistrationEffect }
+}): Error {
+  if (result.kind === AccessOutcome.InvalidPhrase)
+    return new Error('Invalid recovery phrase')
+  if (result.kind === AccessOutcome.PhraseMismatch)
+    return new Error(
+      'Use the recovery phrase for an existing authorized destination account'
+    )
+  const unknown =
+    result.effects?.registration === RegistrationEffect.Unknown
+      ? '. Registration outcome unknown. Do not retry this connection.'
+      : ''
+  return new Error(`Sia access ${result.failure ?? result.kind}${unknown}`)
+}
+
+export function createWorkerApi<
+  Object extends ReferenceObject = ReferenceObject
+>(factory: {
+  initialize(): Promise<void>
+  adapter: SiaAccessAdapter<WorkerSession<Object>>
+}): WorkerApi {
+  type Owned = {
+    access: SiaAccessInteractions<WorkerSession<Object>>
+    credentials: ReturnType<typeof createMemoryCredentialStore>
+    intent: AccessIntent
+    authorization?: Promise<AuthorizeResult>
+  }
+  let initialized: Promise<void> | undefined
+  const connections = new Map<ConnectionId, Owned>()
+  const sessions = new Map<SessionId, Owned>()
+  const owners = new Set<Owned>()
+  let busy = false
+  let retiring = false
+  let active: Promise<void> | undefined
+  let retirement: Promise<void> | undefined
+  const incomingWrites = new Set<Promise<unknown>>()
+  function assertOpen() {
+    if (retiring)
+      throw admissionRejected('Sia worker is retiring/retired (closed)')
+  }
+  async function initialize() {
+    initialized ??= factory.initialize().catch((error) => {
+      initialized = undefined
+      throw error
+    })
+    await initialized
+  }
+  /**
+   * Posts the SDK's shard reports to the main thread.
+   *
+   * A function cannot cross the RPC boundary: the worker keeps the callback, and the
+   * screen listens for plain messages.
+   */
+  function reportSending(progress: SendingProgress): void {
+    try {
+      ;(
+        globalThis as unknown as { postMessage?: (message: unknown) => void }
+      ).postMessage?.({ sozosSending: progress })
+    } catch {
+      /* a tab that is not listening costs nothing */
+    }
+  }
+  /** Options as the writer should see them, with progress attached here. */
+  function observed<O extends object | undefined>(options: O): O {
+    return { ...options, onSending: reportSending } as O
+  }
+  async function own<T>(work: () => Promise<T>): Promise<T> {
+    assertOpen()
+    if (busy) throw admissionRejected('A Sia operation is already in progress')
+    busy = true
+    let release!: () => void
+    active = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      return await work()
+    } finally {
+      busy = false
+      active = undefined
+      release()
+    }
+  }
+  function connection(id: ConnectionId) {
+    const found = connections.get(id)
+    if (!found) throw new Error('Unknown or consumed Sia connection address')
+    return found
+  }
+  function session(id: SessionId) {
+    const found = sessions.get(id)
+    if (!found) throw new Error('Unknown Sia session address for this worker')
+    return found
+  }
+  function install(
+    endpoint: string,
+    app: AppMetadata,
+    options?: RegistrationOptions
+  ): Owned {
+    const credentials = createMemoryCredentialStore()
+    const access = createSiaAccess({
+      adapter: factory.adapter,
+      credentials,
+      indexerUrl: endpoint,
+      application: {
+        appId: Array.from(app.id, (b) => b.toString(16).padStart(2, '0')).join(
+          ''
+        ),
+        name: app.name,
+        description: app.description,
+        serviceUrl: app.serviceUrl,
+        ...(app.callbackUrl === undefined
+          ? {}
+          : { callbackUrl: app.callbackUrl }),
+        ...(app.logoUrl === undefined ? {} : { logoUrl: app.logoUrl })
+      }
+    })
+    const owned = {
+      access,
+      credentials,
+      intent: options?.existingOnly
+        ? AccessIntent.Existing
+        : AccessIntent.Create
+    }
+    owners.add(owned)
+    return owned
+  }
+  function publish(owned: Owned): SessionId {
+    assertOpen()
+    const id = crypto.randomUUID()
+    sessions.set(id, owned)
+    return id
+  }
+  const api: WorkerApi = {
+    initSia: () => own(initialize),
+    generateRecoveryPhrase: () =>
+      own(async () => {
+        await initialize()
+        return factory.adapter.generateRecoveryPhrase()
+      }),
+    connect(endpoint, app, options) {
+      const selected = structuredClone(app)
+      const intent = { existingOnly: options?.existingOnly === true }
+      return own(async () => {
+        await initialize()
+        assertOpen()
+        const owned = install(endpoint, selected, intent)
+        const id = crypto.randomUUID()
+        return new Promise((resolve, reject) => {
+          const unsubscribe = owned.access.subscribe(() => {
+            const state = owned.access.getSnapshot().state
+            if (state.phase === AccessPhase.AwaitingApproval) {
+              unsubscribe()
+              connections.set(id, owned)
+              resolve({ connectionId: id, approvalUrl: state.approvalUrl })
+            }
+          })
+          owned.authorization = owned.access.authorize(owned.intent)
+          void owned.authorization.then(
+            (result) => {
+              unsubscribe()
+              if (result.kind !== AccessOutcome.Approved)
+                reject(outcomeError(result))
+            },
+            (error: unknown) => {
+              unsubscribe()
+              reject(error)
+            }
+          )
+        })
+      })
+    },
+    waitForApproval(id) {
+      return own(async () => {
+        const owned = connection(id)
+        const result = await owned.authorization!
+        if (result.kind !== AccessOutcome.Approved) {
+          connections.delete(id)
+          throw outcomeError(result)
+        }
+      })
+    },
+    register(id, phrase, options) {
+      return own(async () => {
+        const owned = connection(id)
+        if (options?.existingOnly && owned.intent !== AccessIntent.Existing)
+          throw admissionRejected(
+            'Existing-only intent must be selected before approval'
+          )
+        const approval = await owned.authorization!
+        if (approval.kind !== AccessOutcome.Approved) {
+          connections.delete(id)
+          throw outcomeError(approval)
+        }
+        const result = await owned.access.submitRecoveryPhrase(phrase)
+        if (result.kind !== AccessOutcome.Ready) {
+          // Validation/mismatch happened before native dispatch and may be corrected.
+          if (
+            result.kind === AccessOutcome.InvalidPhrase ||
+            result.kind === AccessOutcome.PhraseMismatch
+          )
+            throw admissionRejected(outcomeError(result).message)
+          connections.delete(id)
+          throw outcomeError(result)
+        }
+        connections.delete(id)
+        return publish(owned)
+      })
+    },
+    async reconnect(endpoint, app, key) {
+      if (!(key instanceof Uint8Array) || key.byteLength !== 32)
+        throw new TypeError('Reconnection requires a 32-byte app key')
+      const bytes = new Uint8Array(key)
+      const selected = structuredClone(app)
+      try {
+        return await own(async () => {
+          await initialize()
+          assertOpen()
+          const owned = install(endpoint, selected)
+          await owned.credentials.write(owned.access.getSnapshot().scope, bytes)
+          assertOpen()
+          const result = await owned.access.reconnect()
+          if (result.kind !== AccessOutcome.Ready) throw outcomeError(result)
+          return publish(owned)
+        })
+      } finally {
+        bytes.fill(0)
+      }
+    },
+    describe(id) {
+      return own(() =>
+        session(id).access.withSession((value) => {
+          if (!value.describe)
+            throw new Error('SDK verified binding unavailable')
+          return value.describe()
+        })
+      )
+    },
+    inspectExisting(id, paths) {
+      const selected = structuredClone(paths)
+      return own(() =>
+        session(id).access.withSession((value) => {
+          if (!value.inspectExisting)
+            throw new Error('Sia Storage destination inventory unavailable')
+          return value.inspectExisting(selected)
+        })
+      )
+    },
+    deleteObject(id, objectId) {
+      return own(() =>
+        session(id).access.withSession((value) => {
+          if (!value.deleteObject)
+            throw admissionRejected('Sia object deletion unavailable')
+          return value.deleteObject(objectId)
+        })
+      )
+    },
+    inspectReference(sourceId, destinationId, objectId) {
+      return own(() =>
+        session(sourceId).access.withSession((source) =>
+          session(destinationId).access.withSession(async (destination) => {
+            await referenceBindings(source, destination)
+            const descriptor = describeObject(
+              await source.reference!.resolve!(objectId)
+            )
+            if (descriptor.objectId !== objectId)
+              throw new Error(
+                'Resolved Sia object does not match source selector'
+              )
+            return descriptor
+          })
+        )
+      )
+    },
+    copyReference(sourceId, destinationId, bindings, descriptor, policy) {
+      const reviewed = structuredClone({ bindings, descriptor, policy })
+      return own(() =>
+        session(sourceId).access.withSession((source) =>
+          session(destinationId).access.withSession((destination) =>
+            copyReference(
+              source,
+              destination,
+              reviewed.bindings,
+              reviewed.descriptor,
+              reviewed.policy
+            )
+          )
+        )
+      )
+    },
+    writePacked(id, data, metadata, options) {
+      const writing = (async () => {
+        let reason: unknown = new Error('Sia write settled before source EOF')
+        try {
+          const result = await own(() =>
+            session(id).access.withSession((writer) => {
+              if (!writer.writePacked)
+                throw admissionRejected(
+                  'Sia packed write capability unavailable'
+                )
+              return writer.writePacked(data, metadata, observed(options))
+            })
+          )
+          if (!result.success) reason = new Error(result.error)
+          return result
+        } catch (error) {
+          reason = error
+          throw error
+        } finally {
+          try {
+            if (!data.locked) await data.cancel(reason)
+          } catch {
+            /* Preserve native outcome. */
+          }
+        }
+      })()
+      incomingWrites.add(writing)
+      void writing.then(
+        () => incomingWrites.delete(writing),
+        () => incomingWrites.delete(writing)
+      )
+      return writing
+    },
+    writeGroupPacked(id, writes, options) {
+      const writing = (async () => {
+        let reason: unknown = new Error(
+          'Sia grouped write settled before every source reached EOF'
+        )
+        try {
+          const results = await own(() =>
+            session(id).access.withSession((writer) => {
+              if (!writer.writeGroup)
+                throw admissionRejected(
+                  'Sia grouped packed write capability unavailable'
+                )
+              return writer.writeGroup(writes, observed(options))
+            })
+          )
+          const failure = results.find((result) => !result.success)
+          if (failure && !failure.success) reason = new Error(failure.error)
+          return results
+        } catch (error) {
+          reason = error
+          throw error
+        } finally {
+          // Every received stream is owned here, including those the packer
+          // never reached, so an aborted group cannot leave a producer draining.
+          for (const write of writes) {
+            try {
+              // oxlint-disable-next-line no-await-in-loop
+              if (!write.data.locked) await write.data.cancel(reason)
+            } catch {
+              /* Preserve native outcome. */
+            }
+          }
+        }
+      })()
+      incomingWrites.add(writing)
+      void writing.then(
+        () => incomingWrites.delete(writing),
+        () => incomingWrites.delete(writing)
+      )
+      return writing
+    },
+    retire() {
+      if (!retirement) {
+        retiring = true
+        // Dispose every controller now to cancel acquisition, but keep native resources
+        // borrowed across the entire admitted operation, including both reference ends.
+        const retiringOwners = [...owners].map(async (owned) => {
+          try {
+            await owned.access.dispose()
+          } finally {
+            await owned.credentials.clear()
+          }
+        })
+        const admitted = active
+        retirement = (async () => {
+          const results = await Promise.allSettled([
+            ...retiringOwners,
+            admitted
+          ])
+          connections.clear()
+          sessions.clear()
+          owners.clear()
+          const errors = results
+            .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+            .map((r) => r.reason)
+          if (errors.length === 1) throw errors[0]
+          if (errors.length)
+            throw new AggregateError(errors, 'Sia sessions cleanup failed')
+        })()
+      }
+      // Even after native retirement, raw RPC can deliver another rejected stream.
+      // Repeated retirement joins those currently received cleanup promises too.
+      return (async () => {
+        const [result] = await Promise.allSettled([retirement])
+        while (incomingWrites.size) {
+          // oxlint-disable-next-line no-await-in-loop
+          await Promise.allSettled(incomingWrites)
+        }
+        if (result!.status === 'rejected') throw result!.reason
+      })()
+    }
+  }
+  return api
+}
