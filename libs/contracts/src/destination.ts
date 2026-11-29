@@ -254,6 +254,8 @@ export interface SiaPackedWriter {
       dataShards: number
       parityShards: number
       maxBufferedSlabs?: number
+      /** Live observation of the block being sent; the receipts stay separate. */
+      onSending?(progress: SendingProgress): void
     }
   ): Promise<readonly PackedWriteResult[]>
 }

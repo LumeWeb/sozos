@@ -23,6 +23,7 @@ const boundary = vi.hoisted(() => ({
     reconnect: vi.fn(),
     generateRecoveryPhrase: vi.fn(),
     writePacked: vi.fn(),
+    writeGroupPacked: vi.fn(),
     inspectExisting: vi.fn(),
     deleteObject: vi.fn(),
     inspectReference: vi.fn(),
@@ -305,6 +306,50 @@ describe('BrowserSiaTransport', () => {
       '/file'
     ])
     expect(boundary.api.writePacked).not.toHaveBeenCalled()
+  })
+  it('listens for the progress a grouped write posts, and sends the sink nowhere', async () => {
+    await transport.connect(app)
+    await transport.waitForApproval()
+    const session = await transport.register('phrase')
+    const reply = deferred<readonly { success: true; objectId: string }[]>()
+    boundary.api.writeGroupPacked.mockReturnValue(reply.promise)
+    const sent: unknown[] = []
+    const writing = session.writeGroup!(
+      [
+        {
+          metadata: draft,
+          data: new ReadableStream<Uint8Array>({
+            start(c) {
+              c.close()
+            }
+          })
+        }
+      ],
+      { ...shards, onSending: (progress) => sent.push(progress) }
+    )
+    const [, listener] = worker.addEventListener.mock.calls.find(
+      ([type]) => type === 'message'
+    )!
+    const progress = {
+      parts: 1,
+      totalParts: 2,
+      bytes: 4,
+      totalBytes: 8,
+      elapsedMs: 3
+    }
+    ;(listener as (event: { data: unknown }) => void)({
+      data: { sozosSending: progress }
+    })
+    reply.resolve([{ success: true, objectId: 'known' }])
+    await expect(writing).resolves.toEqual([
+      { success: true, objectId: 'known' }
+    ])
+    // The shard reports reach the caller's sink, and the callback itself stays on this
+    // side: a function cannot cross the boundary.
+    expect(sent).toEqual([progress])
+    expect(boundary.api.writeGroupPacked.mock.calls[0]![2]).not.toHaveProperty(
+      'onSending'
+    )
   })
   it('keeps legacy connect URL/approval/registration flow while binding all writer RPCs to its opaque session', async () => {
     expect(await transport.connect(app)).toBe('https://approval.invalid')
