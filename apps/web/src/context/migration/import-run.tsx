@@ -38,11 +38,20 @@ export function ImportRunProvider({
   // The subscription replays the last report, so a screen mounted mid-run starts
   // from where the copy actually is.
   useEffect(() => subscribe(setReport), [subscribe])
+  // A report is about one plan. While the review still holds that plan its counts
+  // are this import's arithmetic; once the review moves to another plan — a new
+  // selection, or nothing prepared yet — the report left behind describes an
+  // import that is no longer on screen, and counting it would report one job's
+  // confirmations against another job's files. A report with no plan of its own
+  // came from a checkpoint that the review adopted, so it is current by
+  // construction.
+  const current =
+    !report.plan || !reviewedPlan || report.plan.id === reviewedPlan.id
   return (
     <ImportRunContext.Provider
       value={{
-        progress: report.progress,
-        migrationPlan: report.plan ?? reviewedPlan
+        progress: current ? report.progress : null,
+        migrationPlan: current ? (report.plan ?? reviewedPlan) : reviewedPlan
       }}
     >
       {children}

@@ -608,6 +608,14 @@ it('offers switching instead of making a connected drive look final', async () =
 })
 
 it('drops the chosen drive without touching the Sia connection or saved imports', async () => {
+  sessionStorage.setItem(
+    'sozos.drive-session.dropbox',
+    JSON.stringify({
+      accessToken: 'live',
+      expiresAt: Date.now() + 3600000,
+      scopes: []
+    })
+  )
   state.sourceProvider = { name: 'dropbox' }
   await mount()
   await userEvent.click(
@@ -617,6 +625,33 @@ it('drops the chosen drive without touching the Sia connection or saved imports'
   expect(state.setSelectedFiles).toHaveBeenCalledWith([])
   expect(state.setTransferPlan).toHaveBeenCalledWith(null)
   expect(authenticate).not.toHaveBeenCalled()
+  // Signing out is what it says: the token this tab held is gone.
+  expect(sessionStorage.getItem('sozos.drive-session.dropbox')).toBeNull()
+})
+
+it('leaves the drive without signing out of it', async () => {
+  sessionStorage.setItem(
+    'sozos.drive-session.dropbox',
+    JSON.stringify({
+      accessToken: 'live',
+      expiresAt: Date.now() + 3600000,
+      scopes: []
+    })
+  )
+  state.sourceProvider = { name: 'dropbox', disconnect }
+  await mount()
+  await userEvent.click(
+    page.getByRole('button', {
+      name: 'Use a different drive instead of Dropbox'
+    })
+  )
+  // The screen lets go of the drive and of the files it had listed, which belong
+  // to it; the token stays, so coming back is a press and not a sign-in.
+  expect(state.closeSource).toHaveBeenCalled()
+  expect(state.setSelectedFiles).toHaveBeenCalledWith([])
+  expect(state.setTransferPlan).toHaveBeenCalledWith(null)
+  expect(sessionStorage.getItem('sozos.drive-session.dropbox')).not.toBeNull()
+  expect(disconnect).not.toHaveBeenCalled()
 })
 
 it('keeps a saved import pinned to its own drive instead of offering a switch', async () => {
@@ -820,6 +855,37 @@ it('keeps the Sia session out of browser storage entirely', async () => {
     expect(raw ?? '').not.toMatch(/appKey|phrase|seed/i)
   }
   expect(sessionStorage.getItem('sozos.drive-session.dropbox')).toBeNull()
+})
+
+it('keeps the way out of a sign-in that follows an expired one', async () => {
+  sessionStorage.setItem(
+    'sozos.drive-session.google-drive',
+    JSON.stringify({
+      accessToken: 'stale',
+      expiresAt: Date.now() - 1000,
+      scopes: []
+    })
+  )
+  googleRenew.mockRejectedValue(
+    new Error('Your Google Drive sign-in has expired.')
+  )
+  // A window that never answers: the only way out is the cancel the connecting
+  // card carries, so that card has to be the one on screen.
+  authenticate.mockImplementation(() => new Promise(() => {}))
+  await mount()
+  await vi.waitFor(() => expect(googleRenew).toHaveBeenCalled())
+  await expect
+    .element(page.getByText('Your sign-in expired. Connect again to continue.'))
+    .toBeVisible()
+  await userEvent.click(
+    page.getByRole('button', { name: 'Connect Google Drive' })
+  )
+  await userEvent.click(
+    page.getByRole('button', { name: 'Continue to Google' })
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Cancel sign-in' }))
+    .toBeVisible()
 })
 
 it('renews an expired Google token silently, and asks for a click when that fails', async () => {

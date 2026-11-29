@@ -73,9 +73,7 @@ export interface MigrationContextValue {
   beginResume(jobId?: string): Promise<void>
   leaveResume(): Promise<void>
   finishReview(): Promise<void>
-  startMigration(
-    originalAccountsConfirmed?: boolean
-  ): Promise<TransferItemResults>
+  startMigration(): Promise<TransferItemResults>
   generateRecoveryPhrase(providerUrl?: string): Promise<string>
   beginTargetAccess(
     targetKey: string,

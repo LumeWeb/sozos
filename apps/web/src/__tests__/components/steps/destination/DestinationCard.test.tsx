@@ -16,7 +16,8 @@ const boundary = vi.hoisted(() => ({
   cancel: vi.fn(async () => {}),
   leaveResume: vi.fn(async () => {}),
   resuming: false,
-  destinationWriter: null as null | { getAppMeta: () => { name: string } }
+  destinationWriter: null as null | { getAppMeta: () => { name: string } },
+  plan: null as null | { destination: { deployment: string } }
 }))
 vi.mock('@/context', () => ({
   useMigration: () => ({
@@ -29,7 +30,7 @@ vi.mock('@/context', () => ({
     leaveResume: boundary.leaveResume,
     isResuming: boundary.resuming,
     sourceProvider: null,
-    migrationPlan: null
+    migrationPlan: boundary.plan
   })
 }))
 registerAllPlugins()
@@ -52,6 +53,7 @@ afterEach(async () => {
   boundary.wait.mockResolvedValue(undefined)
   boundary.resuming = false
   boundary.destinationWriter = null
+  boundary.plan = null
 })
 
 it('returns from destination reconnect without dismissing the saved import', async () => {
@@ -70,6 +72,39 @@ it('returns from destination reconnect without dismissing the saved import', asy
   await expect
     .element(page.getByRole('heading', { name: 'Start' }))
     .toBeVisible()
+})
+
+it('reconnects a saved import to the provider it was saved with', async () => {
+  boundary.resuming = true
+  boundary.plan = { destination: { deployment: 'https://indexer.example' } }
+  await render(
+    <MemoryRouter>
+      <DestinationCard />
+    </MemoryRouter>
+  )
+  // The saved deployment answers, not the provider a new import starts on, and the
+  // screen says which provider that is instead of offering a choice it cannot take.
+  await expect
+    .element(
+      page.getByText(
+        'This import goes to indexer.example, the provider it was saved with.'
+      )
+    )
+    .toBeVisible()
+  expect(
+    providerRow(/Sia Storage/i)
+      .element()
+      .hasAttribute('disabled')
+  ).toBe(true)
+  await userEvent.click(
+    page.getByRole('button', { name: 'Use an existing account' })
+  )
+  await userEvent.click(page.getByRole('button', { name: /Request approval/i }))
+  expect(boundary.begin).toHaveBeenCalledWith(
+    'sia-storage',
+    'https://indexer.example',
+    AccountMode.Existing
+  )
 })
 
 it('shows only registered app choices, provider requirements and existing-account approval in a separate tab', async () => {
@@ -252,6 +287,30 @@ it('takes a custom indexer and assumes https when the scheme is left out', async
     'https://sia.example',
     AccountMode.Existing
   )
+})
+
+it('keeps the chosen indexer when its own row is pressed again', async () => {
+  await render(
+    <MemoryRouter>
+      <DestinationCard />
+    </MemoryRouter>
+  )
+  const row = providerRow(/Custom indexer/i)
+  await userEvent.click(row)
+  await userEvent.type(
+    page.getByRole('textbox', { name: 'Indexer address' }),
+    'sia.example'
+  )
+  const existing = page.getByRole('button', {
+    name: /Use an existing account/i
+  })
+  expect(existing.element().hasAttribute('disabled')).toBe(false)
+  // Pressing the answer a second time is not a way to take it back: the address is
+  // still in the field, so it still names the indexer to approve against.
+  await userEvent.click(row)
+  expect(existing.element().hasAttribute('disabled')).toBe(false)
+  expect(row.element().getAttribute('aria-pressed')).toBe('true')
+  expect(row.element().textContent).toContain('sia.example')
 })
 
 it('starts waiting only after the external approval tab opens and advances when the provider responds', async () => {
