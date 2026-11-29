@@ -312,7 +312,7 @@ export function ReviewDialog({
           {finishable && (
             <Button
               size="app"
-              disabled={run.busy}
+              disabled={run.busy || choices.busy}
               onClick={() => setFinishOpen(true)}
             >
               Finish review
