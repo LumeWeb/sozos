@@ -49,14 +49,21 @@ export type LeaveEvent =
  * question "can the door open" is one function of one value: entering the status
  * screen arms the door and forgets the last answer, leaving it disarms a door
  * that was never armed, and a transfer that stops disarms it wherever the person
- * is.
+ * is. The question goes with the work: a dialog asking about a transfer that has
+ * stopped covers the report it exists to protect.
  */
 export function leaveReducer(state: LeaveState, event: LeaveEvent): LeaveState {
   switch (event.kind) {
     case LeaveAction.Route:
       if (event.onStatus)
-        return { armed: event.copying, left: false, target: state.target }
-      return event.copying ? state : { ...state, armed: false }
+        // A blocked attempt lands back here, so arriving on the status screen is
+        // not the person answering: the question stays while the work does.
+        return {
+          armed: event.copying,
+          left: false,
+          target: event.copying ? state.target : null
+        }
+      return event.copying ? state : { ...state, armed: false, target: null }
     case LeaveAction.Attempt:
       // A question already on screen keeps the destination it was opened for.
       return state.target === null ? { ...state, target: event.target } : state
