@@ -64,6 +64,7 @@ export default defineConfig({
         test: {
           name: '@sozos/web (browser)',
           include: ['src/__tests__/**/*.test.tsx'],
+          exclude: ['src/__tests__/browser/**'],
           // One worker drives one real Chromium page at a time. At four, a run left
           // 39 of 47 files waiting past the 60-second iframe timeout; at two, the
           // heaviest spec took the machine past its memory and 45 files never ran.
@@ -72,6 +73,27 @@ export default defineConfig({
           // Its own group: a project with fewer workers cannot share a group with
           // the Node projects, and the browsers are the reason for the limit.
           sequence: { groupOrder: 1 },
+          setupFiles: ['./src/__tests__/test-utils/browser-setup.ts'],
+          browser: {
+            enabled: true,
+            provider: playwright(),
+            headless: true,
+            instances: [{ browser: 'chromium' }]
+          }
+        }
+      },
+      {
+        // The specs that drive the whole app load it, the Sia mock and a service
+        // worker into one page, and that page stops answering after one of them:
+        // every later file reported only that its iframe never became ready, at the
+        // 60-second timeout, on all three branches that added one such spec. They
+        // get a page of their own, so a component test never waits on it.
+        extends: true,
+        test: {
+          name: '@sozos/web (browser, whole app)',
+          include: ['src/__tests__/browser/**/*.test.tsx'],
+          maxWorkers: 1,
+          sequence: { groupOrder: 2 },
           setupFiles: ['./src/__tests__/test-utils/browser-setup.ts'],
           browser: {
             enabled: true,
