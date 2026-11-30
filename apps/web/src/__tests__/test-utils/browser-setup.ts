@@ -27,3 +27,14 @@ Object.defineProperty(globalThis, 'BASE_UI_ANIMATIONS_DISABLED', {
   writable: true,
   value: true
 })
+
+// React trusts an act(...) only while the page declares itself a test
+// environment. The adapter toggles that declaration around its own act calls
+// and resets it to false afterwards, so a spec that imports act from react
+// directly would find the declaration gone. A getter keeps it for the whole-file;
+// the setter swallows the adapter's resets instead of throwing in strict mode.
+Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', {
+  configurable: true,
+  get: () => true,
+  set: () => {}
+})
