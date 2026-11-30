@@ -8,6 +8,7 @@ import type {
   EndpointBinding,
   ObservedDestinationFile
 } from '@sozos/contracts'
+import { DEFAULT_INDEXER_URL } from '@sozos/contracts'
 import type {
   SiaPackedWriter,
   PackedWriteResult,
@@ -132,7 +133,7 @@ export class BrowserSiaTransport implements SiaTransport {
   private sessionIds = new WeakMap<SiaPackedWriter, SessionId>()
 
   constructor(
-    private endpoint = 'https://sia.storage',
+    private endpoint = DEFAULT_INDEXER_URL,
     worker?: Worker
   ) {
     this.worker =

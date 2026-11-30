@@ -1,15 +1,18 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { HtmlTagDescriptor, Plugin } from 'vite'
 
 /**
- * Inlines the theme's first-paint script into `<head>`.
+ * The text of the theme's first-paint script.
  *
- * The text comes from `src/lib/theme-init.js` — the same file the app imports —
- * so the theme is decided by one function whether the decision is made before
- * the first paint or by a click. An inline script is blocking and synchronous
- * with no extra request, which is what stops the white flash the file exists to
- * prevent.
+ * The source is `src/lib/theme-init.js` — the same file the app imports — so the
+ * theme is decided by one function whether the decision is made before the first
+ * paint or by a click. An inline script is blocking and synchronous with no extra
+ * request, which is what stops the white flash the file exists to prevent.
+ *
+ * It is inlined by `vite-headers.ts`, which also has to name its exact bytes in a
+ * content policy: a hash of this text is only correct if the bytes that reach the
+ * document are the bytes it was computed from, so the inlining and the hashing are
+ * one step, in one place.
  */
 /**
  * The file is found relative to the working directory: the config is loaded with
@@ -34,19 +37,4 @@ export function themeInitSource(): string {
   if (/<\/script/i.test(source))
     throw new Error('theme-init.js must not contain a closing script tag')
   return source
-}
-
-export function themeInitTags(): HtmlTagDescriptor[] {
-  return [
-    { tag: 'script', children: themeInitSource(), injectTo: 'head-prepend' }
-  ]
-}
-
-export function themeInitPlugin(): Plugin {
-  return {
-    name: 'sozos-theme-init',
-    // Runs for the dev server and for the build, so what a developer sees is
-    // what ships.
-    transformIndexHtml: () => themeInitTags()
-  }
 }

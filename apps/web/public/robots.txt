@@ -1,0 +1,5 @@
+# The app holds nothing of its own to index: every file it shows belongs to the
+# person importing it, and is fetched in their browser. A link someone shares
+# should resolve, so there is nothing to keep out.
+User-agent: *
+Allow: /

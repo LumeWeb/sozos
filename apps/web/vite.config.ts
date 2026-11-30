@@ -1,8 +1,8 @@
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Connect, type Plugin } from 'vite'
-import { themeInitPlugin } from './vite-theme-init'
+import { defineConfig } from 'vite'
+import { shipHeaders } from './vite-headers'
 
 /**
  * Google and Dropbox sign in through a popup that has to be able to talk back
@@ -11,31 +11,13 @@ import { themeInitPlugin } from './vite-theme-init'
  * and a COOP header there would sever exactly the connection it exists to make.
  *
  * The two halves travel together: the header on every response, and none on
- * `/redirect.html`. They are served here by both the dev and the preview server,
- * so the built output is checked against the same policy; whatever serves `dist`
- * in production has to send the same pair, because a header this server adds is
- * not in the files it wrote.
+ * `/redirect.html`. `vite-headers.ts` owns the pair and applies it three ways —
+ * in the dev server, in the preview server, and as the `_headers` file the build
+ * writes, which is what a host reads. A host that ignores that file is why the
+ * policy is also inlined into the document.
  */
-function servePopupCoop(middlewares: Connect.Server) {
-  middlewares.use((req, res, next) => {
-    if (
-      new URL(req.url ?? '/', 'http://localhost').pathname !== '/redirect.html'
-    )
-      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
-    next()
-  })
-}
-
-function popupCoop(): Plugin {
-  return {
-    name: 'sozos-popup-coop',
-    configureServer: (server) => servePopupCoop(server.middlewares),
-    configurePreviewServer: (server) => servePopupCoop(server.middlewares)
-  }
-}
-
 export default defineConfig({
-  plugins: [themeInitPlugin(), popupCoop(), react(), tailwindcss()],
+  plugins: [shipHeaders(), react(), tailwindcss()],
   build: {
     rollupOptions: {
       input: {

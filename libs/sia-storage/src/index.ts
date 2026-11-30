@@ -16,6 +16,7 @@ import {
   type PackedWriteResult,
   type WriteOptions
 } from '@sozos/contracts'
+import { DEFAULT_INDEXER_URL } from '@sozos/contracts'
 import { assertSiaMetadataDraft } from './metadata'
 import { DATA_SHARDS, PARITY_SHARDS, SIA_SLAB_BYTES } from './geometry'
 import { createWriteRails } from './rails'
@@ -42,7 +43,7 @@ const APP_META: AppMetadata = {
   id: APP_ID,
   name: 'Sia Storage',
   description: 'Privacy-first, decentralized cloud storage',
-  serviceUrl: 'https://sia.storage'
+  serviceUrl: DEFAULT_INDEXER_URL
 }
 
 export { encodeFileMetadata } from './metadata'
