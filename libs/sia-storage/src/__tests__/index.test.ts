@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { delay } from '@sozos/contracts'
+import { DEFAULT_INDEXER_URL, delay } from '@sozos/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createMockSia,
@@ -95,7 +95,7 @@ describe('SiaStorageWriter', () => {
       ]),
       name: 'Sia Storage',
       description: 'Privacy-first, decentralized cloud storage',
-      serviceUrl: 'https://sia.storage'
+      serviceUrl: DEFAULT_INDEXER_URL
     })
   })
   it('adds a distinct same-path version without deleting the earlier object', async () => {

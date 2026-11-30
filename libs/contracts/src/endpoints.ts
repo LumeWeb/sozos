@@ -1,4 +1,14 @@
 /**
+ * The indexer a build talks to when nothing else names one.
+ *
+ * The app offers more than one storage provider, so this is only the answer for a
+ * build with no `VITE_SIA_INDEXER_URL` and no provider chosen — which is why it
+ * lives here, where the app, the storage writer and the worker all read it, instead
+ * of being spelled out four times.
+ */
+export const DEFAULT_INDEXER_URL = 'https://sia.pinner.xyz'
+
+/**
  * The public authenticated observations that decide whether two connections are
  * the same account pair.
  *

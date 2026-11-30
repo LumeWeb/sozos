@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
-import type { SiaPackedWriter } from '@sozos/contracts'
+import { DEFAULT_INDEXER_URL, type SiaPackedWriter } from '@sozos/contracts'
 import type { SiaStorageWriter } from '@sozos/sia-storage'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import { BrowserSiaTransport } from '@sozos/sia-worker'
@@ -81,9 +81,7 @@ export function useMigrationDestination(options: {
 
   const getClient = useCallback((providerUrl?: string) => {
     const endpoint =
-      providerUrl ??
-      import.meta.env.VITE_SIA_INDEXER_URL ??
-      'https://sia.storage'
+      providerUrl ?? import.meta.env.VITE_SIA_INDEXER_URL ?? DEFAULT_INDEXER_URL
     if (client.current && client.current.endpoint !== endpoint)
       throw new Error(
         'Finish or cancel the current storage-provider connection before switching'
