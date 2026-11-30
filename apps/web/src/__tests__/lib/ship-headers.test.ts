@@ -37,6 +37,20 @@ it('a policy computed for the file is a policy for the file in the document', ()
   expect(policy).not.toContain('OtherTheme')
 })
 
+it('lets the worker compile the WebAssembly its SDK needs', () => {
+  const policy = contentSecurityPolicy(source)
+  const script = policy
+    .split(';')
+    .map((directive) => directive.trim())
+    .find((directive) => directive.startsWith('script-src'))
+
+  // Compiling WebAssembly is its own permission: a policy without it refuses
+  // every Sia session, and the app can do nothing about that at runtime.
+  expect(script).toContain("'wasm-unsafe-eval'")
+  // The permission is for compilation, not for running strings as code.
+  expect(policy).not.toContain("'unsafe-eval'")
+})
+
 it('lets the app reach the two addresses a person supplies', () => {
   const connect = sources(contentSecurityPolicy(source), 'connect-src')
   // A self-hosted Nextcloud and a typed indexer address are not knowable at build
