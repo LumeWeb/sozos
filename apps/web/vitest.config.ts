@@ -84,10 +84,10 @@ export default defineConfig({
       },
       {
         // The specs that drive the whole app load it, the Sia mock and a service
-        // worker into one page, and that page stops answering after one of them:
-        // every later file reported only that its iframe never became ready, at the
-        // 60-second timeout, on all three branches that added one such spec. They
-        // get a page of their own, so a component test never waits on it.
+        // worker into one page, and that page stops answering once one of them has
+        // run: every later file in it reports only that its iframe never became
+        // ready, at the 60-second timeout. They get a page of their own, so a
+        // component test never waits behind one.
         extends: true,
         test: {
           name: '@sozos/web (browser, whole app)',

@@ -13,10 +13,9 @@ afterEach(async () => {
 
 /**
  * A spec that answers a provider through a service worker registers one for the
- * origin, outliving the iframe that started it. Left registered, it answers a page
- * that is gone and the next file's requests wait on it until the iframe timeout:
- * a run stopped at 39 of 47 files this way, each one reporting only that its
- * iframe never became ready.
+ * origin, and it outlives the iframe that started it. Each file ends by putting
+ * the origin back the way it found it, so no later file answers through a worker
+ * whose page is gone.
  */
 afterAll(async () => {
   const worker = navigator.serviceWorker
