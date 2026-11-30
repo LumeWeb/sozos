@@ -1,0 +1,109 @@
+/* A harness is read, not looked at: one column, monospace for what the packages
+   hand out, and no palette of its own beyond the app's two inks. */
+:root {
+  color-scheme: light dark;
+  --page: #f7f5f0;
+  --panel: #fffefa;
+  --ink: #242e2a;
+  --ink-faint: #637169;
+  --line: #e4e3da;
+  --mark: #27483a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #121513;
+    --panel: #181d19;
+    --ink: #e7e5dc;
+    --ink-faint: #a4aea5;
+    --line: #2b312c;
+    --mark: #4b8f68;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+
+.page {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem 4rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.lead,
+.status {
+  margin: 0;
+}
+
+.status {
+  color: var(--mark);
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+button {
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.error {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid #b57639;
+  border-radius: 0.625rem;
+  color: #65411d;
+  background: #fff4e5;
+}
+
+pre {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  padding: 0.875rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  font:
+    12.5px/1.5 ui-monospace,
+    mono,
+    monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
