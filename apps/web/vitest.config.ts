@@ -1,7 +1,41 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
+
+// The Sia mock answers `fetch` through a service worker, and MSW keeps that
+// worker's script inside its own package: the page asks for the path, so the
+// browser server answers it. Nothing is written into `public/`.
+const mockServiceWorker = readFileSync(
+  createRequire(import.meta.url).resolve('msw/mockServiceWorker.js'),
+  'utf8'
+)
+
+const serveMockServiceWorker = {
+  name: 'serve-mock-service-worker',
+  configureServer(server: {
+    middlewares: {
+      use(
+        handler: (
+          request: { url?: string },
+          response: {
+            setHeader(name: string, value: string): void
+            end(body: string): void
+          },
+          next: () => void
+        ) => void
+      ): void
+    }
+  }) {
+    server.middlewares.use((request, response, next) => {
+      if (request.url?.split('?')[0] !== '/mockServiceWorker.js') return next()
+      response.setHeader('content-type', 'text/javascript')
+      response.end(mockServiceWorker)
+    })
+  }
+}
 
 // Two projects, because a component needs a browser and a function does not.
 //
@@ -12,7 +46,7 @@ import { defineConfig } from 'vitest/config'
 // layout, focus, pointer and animation are the things under test, and a simulated
 // DOM answers none of them.
 export default defineConfig({
-  plugins: [tailwindcss()],
+  plugins: [tailwindcss(), serveMockServiceWorker],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }
   },
