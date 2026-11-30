@@ -47,6 +47,24 @@ const serveMockServiceWorker = {
 // DOM answers none of them.
 export default defineConfig({
   plugins: [tailwindcss(), serveMockServiceWorker],
+  // `/mock` and `/msw` share one runtime registry. A pre-bundled copy per entry
+  // would hand the endpoint a mock it has never seen, so both are served as the
+  // package ships them and the graph keeps one registry.
+  optimizeDeps: { exclude: ['@lumeweb/sia-testing'] },
+  // The browser suite drives the providers, so the ids a real build takes from
+  // the environment are given here. Without one a card refuses its drive and
+  // names the missing variable, which is right in a build and useless in a test.
+  define: {
+    'import.meta.env.VITE_GOOGLE_CLIENT_ID': JSON.stringify(
+      'synthetic-google-client'
+    ),
+    'import.meta.env.VITE_DROPBOX_CLIENT_ID': JSON.stringify(
+      'synthetic-dropbox-client'
+    ),
+    'import.meta.env.VITE_ONEDRIVE_CLIENT_ID': JSON.stringify(
+      'synthetic-onedrive-client'
+    )
+  },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }
   },
