@@ -6,32 +6,91 @@
  * `same-origin-allow-popups` a provider popup loses its opener, and with the
  * header on the redirect bridge that page cannot answer the tab that opened it.
  */
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer, type ViteDevServer } from 'vite'
+import {
+  createServer,
+  preview,
+  type PreviewServer,
+  type ViteDevServer
+} from 'vite'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-const root = fileURLToPath(new URL('../../..', import.meta.url))
+const appRoot = fileURLToPath(new URL('../../..', import.meta.url))
+const config = fileURLToPath(
+  new URL('../../../vite.config.ts', import.meta.url)
+)
 const POPUP_COOP = 'same-origin-allow-popups'
 
-let server: ViteDevServer
-let base: string
+let dev: ViteDevServer
+let built: PreviewServer
+let site: string
+let devBase: string
+let previewBase: string
 
 beforeAll(async () => {
-  server = await createServer({ root, server: { port: 0 } })
-  await server.listen()
-  base = server.resolvedUrls!.local[0]!
-}, 60_000)
+  dev = await createServer({ root: appRoot, server: { port: 0 } })
+  await dev.listen()
+  devBase = dev.resolvedUrls!.local[0]!
 
-afterAll(() => server.close())
+  // The build is served by the preview server, and it is the plugin's
+  // `configurePreviewServer` that puts the pair there — a place no page can
+  // observe. A two-page site stands in for `dist`: the preview server needs
+  // files to serve, not the app's own build, and reading the same two URLs off it
+  // is what keeps the built output from sending no COOP at all.
+  site = await mkdtemp(join(tmpdir(), 'sozos-preview-'))
+  await mkdir(join(site, 'dist'))
+  await Promise.all(
+    ['index.html', 'redirect.html'].map((page) =>
+      writeFile(join(site, 'dist', page), '<!doctype html><title>sozos</title>')
+    )
+  )
+  built = await preview({
+    configFile: config,
+    root: site,
+    preview: { host: '127.0.0.1', port: 0 }
+  })
+  previewBase = built.resolvedUrls!.local[0]!
+}, 120_000)
 
-it('serves popup-compatible COOP to browser OAuth providers', async () => {
-  const response = await fetch(base)
-  expect(response.headers.get('cross-origin-opener-policy')).toBe(POPUP_COOP)
-  await response.body?.cancel()
+afterAll(async () => {
+  await dev?.close()
+  await built?.close()
+  if (site) await rm(site, { recursive: true, force: true })
 })
 
-it('leaves the redirect bridge without COOP', async () => {
-  const response = await fetch(new URL('/redirect.html', base))
-  expect(response.headers.get('cross-origin-opener-policy')).toBeNull()
-  await response.body?.cancel()
+async function read(base: string, path: string): Promise<Response> {
+  const response = await fetch(new URL(path, base))
+  // A 404 or 500 has whatever headers the error path sets, and would pass a
+  // header check that never asked whether the page was served at all.
+  expect(response.status).toBe(200)
+  return response
+}
+
+async function policyOf(base: string) {
+  const root = await read(base, '/')
+  const bridge = await read(base, '/redirect.html')
+  const policy = {
+    root: root.headers.get('cross-origin-opener-policy'),
+    bridge: bridge.headers.get('cross-origin-opener-policy')
+  }
+  await root.body?.cancel()
+  await bridge.body?.cancel()
+  return policy
+}
+
+it('serves popup-compatible COOP to browser OAuth providers', async () => {
+  expect(await policyOf(devBase)).toEqual({
+    root: POPUP_COOP,
+    bridge: null
+  })
+})
+
+it('sends the same pair from the server the built output runs on', async () => {
+  expect(await policyOf(previewBase)).toEqual({
+    root: POPUP_COOP,
+    bridge: null
+  })
 })
