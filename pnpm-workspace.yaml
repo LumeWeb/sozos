@@ -12,7 +12,7 @@ catalog:
   # no Node builtins, so it bundles for the browser.
   '@openpgp/web-stream-tools': ^0.3.1
   '@lumeweb/sia-app-access': 0.0.2
-  '@lumeweb/sia-testing': 0.0.3
+  '@lumeweb/sia-testing': 0.0.4
   '@noble/hashes': 1.8.0
   '@playwright/test': 1.65.1
   playwright: 1.65.1
@@ -38,6 +38,10 @@ catalog:
   # shaped like a response cannot tell a bug in ky from a bug in the fake.
   ky: 2.2.0
   lucide-react: 0.577.0
+  # The optional peer /vitest-browser imports. MSW 3 answers a request from the
+  # page and from a dedicated worker alike, and its Vite plugin serves the worker
+  # script from the installed package, so no asset is written into this repo.
+  msw: 2.14.6
   oxlint: ^1.72.0
   prettier: ^3.9.4
   react: ^19.2.7
@@ -64,6 +68,9 @@ catalog:
 # pnpm 11 replaced `onlyBuiltDependencies` with this map; the old key is ignored.
 allowBuilds:
   esbuild: true
+  # msw's postinstall writes its worker script inside its own package directory;
+  # this repository never runs `msw init`, so no asset lands in the tree.
+  msw: true
 
 # Twelve hours. A package published minutes ago is more often an accidental
 # release than an urgent one, and this repository installs on the public path.

@@ -37,6 +37,7 @@
     "unstorage": "catalog:"
   },
   "devDependencies": {
+    "@lumeweb/sia-testing": "catalog:",
     "@storybook/react-vite": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
@@ -45,6 +46,8 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/browser": "catalog:",
     "@vitest/browser-playwright": "catalog:",
+    "comlink": "catalog:",
+    "msw": "catalog:",
     "playwright": "catalog:",
     "storybook": "catalog:",
     "tailwindcss": "catalog:",
