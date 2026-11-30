@@ -13,7 +13,7 @@ import {
   type FileSelection
 } from '@/components/steps/select-files/use-file-selection'
 import { render } from 'vitest-browser-react'
-import { act } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 
 /**
  * What a selection is, once it has been made.

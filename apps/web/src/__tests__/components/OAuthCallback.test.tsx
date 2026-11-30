@@ -1,4 +1,5 @@
 import { StrictMode } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createTransferStorage } from '@sozos/persist'
@@ -6,7 +7,6 @@ import type * as persist from '@sozos/persist'
 import App from '@/App'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
-import { act } from 'react'
 
 vi.mock('@sozos/persist', async (importOriginal) => ({
   ...(await importOriginal<typeof persist>()),

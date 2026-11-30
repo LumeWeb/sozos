@@ -1,4 +1,5 @@
-import { act, useState } from 'react'
+import { useState } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 import { expect, it, vi } from 'vitest'
 import {
   Decision,

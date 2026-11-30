@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SourceCard } from '@/components/steps/source/SourceCard'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
-import { act } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 
 /**
  * A drive session opened whole: the provider and the account it reads as.

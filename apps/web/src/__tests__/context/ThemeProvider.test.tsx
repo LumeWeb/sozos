@@ -3,7 +3,7 @@ import { THEME_KEY } from '@/lib/theme'
 import { ThemeProvider, useTheme } from '@/context/ThemeProvider'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
-import { act } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 
 function memoryStorage(): Storage {
   const entries = new Map<string, string>()

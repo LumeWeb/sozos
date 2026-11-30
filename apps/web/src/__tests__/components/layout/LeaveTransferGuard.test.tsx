@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, useEffect } from 'react'
+import { useEffect } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { ThemeProvider } from '@/context/ThemeProvider'

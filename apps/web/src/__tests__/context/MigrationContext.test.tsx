@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest'
 import { createTransferStorage, writeStoredCheckpoint } from '@sozos/persist'
 import type * as persist from '@sozos/persist'
@@ -18,7 +19,6 @@ import { MigrationProvider, useMigration } from '@/context/MigrationProvider'
 import type { MigrationContextValue } from '@/context/MigrationProvider'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
-import { act } from 'react'
 vi.mock('@sozos/persist', async (importOriginal) => {
   const actual = await importOriginal<typeof persist>()
   const storage = await actual.createTransferStorage('test')
