@@ -23,6 +23,18 @@ it('names the file at the path its own folder and name make', () => {
   expect(selectedPath(bytePlanFixture())).toBe('/folder-0/file-a.bin')
 })
 
+it('gives each plan its own bindings', () => {
+  const first = bytePlanFixture()
+  first.source.principal = 'another-account'
+  first.destination.adapter = 'another-adapter'
+
+  const second = bytePlanFixture()
+  // A plan that carried another case's account would be stored, read back and
+  // asserted against as if it were the plan this test asked for.
+  expect(second.source.principal).toBe('synthetic-account')
+  expect(second.destination.adapter).toBe('fixture-destination')
+})
+
 it('moves the path when a caller renames the file', () => {
   const plan = bytePlanFixture({ file: { name: 'other.bin' } })
   expect(selectedPath(plan)).toBe('/folder-0/other.bin')

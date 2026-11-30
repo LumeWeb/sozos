@@ -70,8 +70,11 @@ export function bytePlanFixture(
     id,
     mechanism: PlanMechanism.Bytes,
     placement: Placement.PreservePath,
-    source,
-    destination,
+    // The bindings are the fixture's defaults, not the fixture's own: a test that
+    // writes one to build a variant would otherwise change what every later plan
+    // in the same worker carries.
+    source: { ...source },
+    destination: { ...destination },
     itemCount: 1,
     totalSize: selected.size,
     createdAt: options.createdAt ?? 1,
