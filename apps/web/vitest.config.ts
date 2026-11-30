@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
@@ -45,6 +45,11 @@ const serveMockServiceWorker = {
 // Chromium through Playwright, because a real browser is what the app is for:
 // layout, focus, pointer and animation are the things under test, and a simulated
 // DOM answers none of them.
+/** Every spec that drives the whole app, one browser page each. */
+const wholeAppSpecs = readdirSync(
+  new URL('./src/__tests__/browser', import.meta.url)
+).filter((name) => name.endsWith('.test.tsx'))
+
 export default defineConfig({
   plugins: [tailwindcss(), serveMockServiceWorker],
   // `/mock` and `/msw` share one runtime registry. A pre-bundled copy per entry
@@ -82,7 +87,9 @@ export default defineConfig({
         test: {
           name: '@sozos/web (browser)',
           include: ['src/__tests__/**/*.test.tsx'],
-          exclude: ['src/__tests__/browser/**'],
+          exclude: [
+            ...wholeAppSpecs.map((name) => `src/__tests__/browser/${name}`)
+          ],
           // One worker drives one real Chromium page at a time. At four, a run left
           // 39 of 47 files waiting past the 60-second iframe timeout; at two, the
           // heaviest spec took the machine past its memory and 45 files never ran.
@@ -100,16 +107,15 @@ export default defineConfig({
           }
         }
       },
-      {
-        // The specs that drive the whole app load it, the Sia mock and a service
-        // worker into one page, and that page stops answering once one of them has
-        // run: every later file in it reports only that its iframe never became
-        // ready, at the 60-second timeout. They get a page of their own, so a
-        // component test never waits behind one.
-        extends: true,
+      // A spec that drives the whole app loads it, the Sia mock and a service worker
+      // into one page, and a page answers to one service-worker client: a second
+      // file in the same page that starts its own worker is unanswered, and its
+      // fetches reach the network. Each of these gets a page of its own.
+      ...wholeAppSpecs.map((name) => ({
+        extends: true as const,
         test: {
-          name: '@sozos/web (browser, whole app)',
-          include: ['src/__tests__/browser/**/*.test.tsx'],
+          name: `@sozos/web (browser: ${name.replace(/\.test\.tsx$/, '')})`,
+          include: [`src/__tests__/browser/${name}`],
           maxWorkers: 1,
           sequence: { groupOrder: 2 },
           setupFiles: ['./src/__tests__/test-utils/browser-setup.ts'],
@@ -117,10 +123,10 @@ export default defineConfig({
             enabled: true,
             provider: playwright(),
             headless: true,
-            instances: [{ browser: 'chromium' }]
+            instances: [{ browser: 'chromium' as const }]
           }
         }
-      }
+      }))
     ]
   }
 })
