@@ -276,13 +276,16 @@ for (const viewport of [
       await expect
         .element(page.getByText('Sia confirmed this copy.', { exact: true }))
         .toBeVisible()
-      // The run states one measure, and the only strip on the screen belongs to
-      // the group's own box.
-      expect(
-        document.querySelectorAll(
-          '[role="progressbar"][aria-label="Blocks in this import"]'
+      // Two measures on two levels: the run counts files, and the group that
+      // holds them counts blocks. A blocks strip outside a group would be a
+      // measure of nothing, so the one the screen draws sits inside that box.
+      const blocks = [
+        ...document.querySelectorAll(
+          '[role="progressbar"][aria-label^="Blocks"]'
         )
-      ).toHaveLength(0)
+      ]
+      expect(blocks).toHaveLength(1)
+      expect(blocks[0]!.closest('[data-slot="run-group"]')).not.toBeNull()
       expect(document.querySelectorAll('[data-slot="run-group"]')).toHaveLength(
         1
       )
