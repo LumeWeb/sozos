@@ -38,7 +38,7 @@ it('renders both connections at the setup screen and waits for them', async () =
   await expect
     .element(page.getByRole('button', { name: /Choose files/ }))
     .toBeDisabled()
-  screen.unmount()
+  await screen.unmount()
 })
 
 it('keeps the wizard reachable at the hash a press produced', async () => {
@@ -46,12 +46,12 @@ it('keeps the wizard reachable at the hash a press produced', async () => {
   await page.getByRole('button', { name: /Set up your import/i }).click()
   expect(window.location.hash).toBe('#/connect')
   // A second mount is a reload: the hash is all that survives it.
-  screen.unmount()
+  await screen.unmount()
   screen = await openAt('#/connect')
   await expect
     .element(page.getByRole('heading', { name: 'Set up your import.' }))
     .toBeVisible()
-  screen.unmount()
+  await screen.unmount()
 })
 
 it('lands a cold wizard URL on the front door', async () => {
@@ -69,6 +69,6 @@ it('lands a cold wizard URL on the front door', async () => {
       )
       .toBeVisible()
     expect(window.location.hash).toBe('#/')
-    screen.unmount()
+    await screen.unmount()
   }
 })
