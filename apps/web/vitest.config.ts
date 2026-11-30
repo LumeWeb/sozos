@@ -64,9 +64,11 @@ export default defineConfig({
         test: {
           name: '@sozos/web (browser)',
           include: ['src/__tests__/**/*.test.tsx'],
-          // Each worker drives a real Chromium page: past four, the presses wait on
-          // a browser that has no time to answer, and the wait is read as a bug.
-          maxWorkers: 4,
+          // One worker drives one real Chromium page at a time. At four, a run left
+          // 39 of 47 files waiting past the 60-second iframe timeout; at two, the
+          // heaviest spec took the machine past its memory and 45 files never ran.
+          // One finishes all 47 in 21 seconds, which is 6 more than two did.
+          maxWorkers: 1,
           // Its own group: a project with fewer workers cannot share a group with
           // the Node projects, and the browsers are the reason for the limit.
           sequence: { groupOrder: 1 },
