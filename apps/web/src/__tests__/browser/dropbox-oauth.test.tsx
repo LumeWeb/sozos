@@ -73,6 +73,13 @@ function stubPopup() {
   }
 }
 
+/**
+ * The address the *user* would close: the app waits on a promise that only
+ * settles when the popup answers or the person cancels. Nothing here settles it,
+ * so the case that ends in "no answer" presses cancel, which is the app's own way
+ * out of a window that never speaks.
+ */
+
 function answerGoogleSignIn() {
   ;(window as unknown as { google: unknown }).google = {
     accounts: {
@@ -106,6 +113,19 @@ function replyFromElsewhere(data: Record<string, unknown>) {
     { type: 'dropbox-auth-callback', ...data },
     location.origin
   )
+}
+
+/** The callback page's other path: the channel the two windows share, the one
+ * that answers when the opener handle is unreachable. */
+function replyOverChannel(data: Record<string, unknown>) {
+  const channel = new BroadcastChannel(
+    `sozos-oauth:dropbox:${String(data.state)}`
+  )
+  try {
+    channel.postMessage({ type: 'dropbox-auth-callback', ...data })
+  } finally {
+    setTimeout(() => channel.close(), 1000)
+  }
 }
 
 let pageWorker: ReturnType<typeof setupWorker>
@@ -179,7 +199,7 @@ it('opens Dropbox with a PKCE challenge and a state this tab minted', async () =
   }
 })
 
-it('ignores a reply this tab did not ask for', async () => {
+it('ignores a reply this tab did not ask for, and offers its way out', async () => {
   const { screen, connect } = await pressConnect()
   const state = new URL(opened.url!).searchParams.get('state')!
 
@@ -191,13 +211,23 @@ it('ignores a reply this tab did not ask for', async () => {
   // The right state from a window the app did not open — another tab, or the
   // page itself — is not the answer either.
   replyFromElsewhere({ state, code: 'private-code' })
-  await new Promise((resolve) => setTimeout(resolve, 500))
-
+  // Nothing settles an unanswered popup except the person: the waiting note and
+  // its cancel press are the app's answer to a window that never speaks.
+  await expect
+    .element(page.getByRole('button', { name: 'Cancel sign-in' }))
+    .toBeVisible()
+  await page.getByRole('button', { name: 'Cancel sign-in' }).click()
   try {
-    // The reply is not an answer: no exchange, nothing connected, no code on
-    // screen.
     expect(exchanges).toEqual([])
+    // Cancelled, the row reads disconnected again: the connect press is back
+    // under its own name, and the waiting note is gone.
     await expect.element(connect).toBeVisible()
+    await expect
+      .element(page.getByText(/Waiting for Dropbox to finish signing in/))
+      .not.toBeInTheDocument()
+    await expect
+      .element(page.getByRole('button', { name: 'Cancel sign-in' }))
+      .not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('private-code')
   } finally {
     await screen.unmount()
@@ -208,7 +238,9 @@ it('exchanges the code that came back and connects the drive', async () => {
   const { screen } = await pressConnect()
   const state = new URL(opened.url!).searchParams.get('state')!
 
-  replyFromPopup({ state, code: 'owned-code' })
+  // The channel is the path a real popup uses when COOP takes the opener, so the
+  // happy path is exercised over it, not over a synthetic event.
+  replyOverChannel({ state, code: 'owned-code' })
   await expect.poll(() => exchanges.length).toBe(1)
 
   try {
