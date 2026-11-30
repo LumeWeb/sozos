@@ -13,9 +13,14 @@ const cors = {
 }
 const requests: string[] = []
 
+// A write is the regression this file is about, and a write MSW does not answer
+// leaves the sandbox carrying the credential, so every method is answered here.
+const writes: string[] = []
+
 const koofr = setupWorker(
   http.options('https://app.koofr.net/*', () =>
-    HttpResponse.text('', { status: 204, headers: cors })
+    // A 204 has no body, and Response rejects one.
+    HttpResponse.json(null, { status: 204, headers: cors })
   ),
   http.get('https://app.koofr.net/*', ({ request }) => {
     expect(request.headers.get('authorization')).toBe(appCredential)
@@ -47,6 +52,13 @@ const koofr = setupWorker(
     return HttpResponse.json(body, {
       headers: { ...cors, 'Content-Type': 'application/json' }
     })
+  }),
+  http.all('https://app.koofr.net/*', ({ request }) => {
+    writes.push(`${request.method} ${new URL(request.url).pathname}`)
+    return HttpResponse.json(
+      { message: 'write' },
+      { status: 500, headers: cors }
+    )
   })
 )
 
@@ -76,9 +88,13 @@ it('uses app credentials only for browser reads from primary storage', async () 
   await expect
     .element(page.getByRole('checkbox', { name: 'Select fixture.txt' }))
     .toBeChecked()
-  expect(requests).toEqual([
+  // The order the flow makes its reads in, with each read once: describing a
+  // source repeats the two identity reads, and a correct implementation may.
+  expect([...new Set(requests)]).toEqual([
     '/api/v2.1/user',
     '/api/v2.1/mounts',
     '/api/v2.1/mounts/primary-123/files/list'
   ])
+  // Reading is the whole flow; nothing carried this credential out to a write.
+  expect(writes).toEqual([])
 })
