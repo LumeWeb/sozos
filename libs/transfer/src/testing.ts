@@ -11,6 +11,7 @@ import {
   Placement,
   PlanMechanism,
   SelectionKind,
+  reviewedChildPath,
   type ByteSize,
   type ByteTransferPlan,
   type EndpointBinding,
@@ -22,8 +23,10 @@ export interface BytePlanFixture {
   id?: string
   /** Replaces the one item this plan holds in its default state. */
   item?: Partial<FileTransferItem>
-  /** Replaces the one file this plan holds. */
-  file?: Partial<FileResource>
+  /** Replaces what the one file is called and how big it is. Its folder and its
+   * path follow from that, because a stored plan is only readable while the two
+   * agree. */
+  file?: Partial<Omit<FileResource, 'path' | 'parentId'>>
   createdAt?: number
 }
 
@@ -40,11 +43,14 @@ const destination: EndpointBinding = {
   adapter: 'fixture-destination'
 }
 
+const folder = 'folder-0'
+const name = 'file-a.bin'
+
 const file: FileResource = {
   id: 'file-0',
-  name: 'file-a.bin',
-  path: '/folder-0/file-a.bin',
-  parentId: 'folder-0',
+  name,
+  path: reviewedChildPath(folder, name),
+  parentId: folder,
   size: 3 as ByteSize,
   modifiedTime: 1,
   mimeType: 'application/octet-stream'
@@ -54,7 +60,11 @@ const file: FileResource = {
 export function bytePlanFixture(
   options: BytePlanFixture = {}
 ): ByteTransferPlan {
-  const selected: FileResource = { ...file, ...options.file }
+  const named: FileResource = { ...file, ...options.file }
+  const selected: FileResource = {
+    ...named,
+    path: reviewedChildPath(folder, named.name)
+  }
   const id = options.id ?? 'job-0'
   return {
     id,
