@@ -53,8 +53,13 @@ const finished = mock.run({ app }, async (run) => {
     expose({
       ...api,
       async retire() {
-        await api.retire()
-        release()
+        // The screen waits on `release`, so it has to be let go even when native
+        // retirement fails — otherwise the failure is a timeout, not a rejection.
+        try {
+          await api.retire()
+        } finally {
+          release()
+        }
         await finished
         await mock.close()
       }
