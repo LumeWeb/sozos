@@ -42,7 +42,10 @@ export function contentSecurityPolicy(
     "object-src 'none'",
     "form-action 'self'",
     // The one script this app runs from elsewhere is Google's identity client.
-    `script-src 'self' ${scriptHash(source)} https://accounts.google.com`,
+    // The Sia SDK compiles its own WebAssembly in the worker, and compiling
+    // WebAssembly is what this keyword permits: without it the worker refuses
+    // every session, and `unsafe-eval` is not implied and not wanted.
+    `script-src 'self' 'wasm-unsafe-eval' ${scriptHash(source)} https://accounts.google.com`,
     // The primitives write style attributes, so inline style is how they work.
     "style-src 'self' 'unsafe-inline'",
     // A preview is drawn from bytes this page already holds, never fetched.
