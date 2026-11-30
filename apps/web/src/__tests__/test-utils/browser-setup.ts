@@ -1,4 +1,4 @@
-import { afterEach } from 'vitest'
+import { afterAll, afterEach } from 'vitest'
 import '@/index.css'
 
 // One browser origin serves every test file, so storage outlives a file the way it
@@ -11,7 +11,20 @@ afterEach(async () => {
   for (const { name } of databases) if (name) indexedDB.deleteDatabase(name)
 })
 
-import '@/index.css'
+/**
+ * A spec that answers a provider through a service worker registers one for the
+ * origin, and it outlives the iframe that started it. Each file ends by putting
+ * the origin back the way it found it, so no later file answers through a worker
+ * whose page is gone.
+ */
+afterAll(async () => {
+  const worker = navigator.serviceWorker
+  if (!worker) return
+  const registrations = await worker.getRegistrations()
+  await Promise.all(
+    registrations.map((registration) => registration.unregister())
+  )
+})
 
 /**
  * What a browser needs told before a component test renders.
