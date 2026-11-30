@@ -1,4 +1,5 @@
 import { StrictMode } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { CloudProvider } from '@sozos/cloud'
@@ -10,7 +11,6 @@ import type {
 import { SelectFiles } from '@/components/steps/select-files/SelectFiles'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
-import { act } from 'react'
 
 /**
  * What the picker reads, and what it says while it cannot read.

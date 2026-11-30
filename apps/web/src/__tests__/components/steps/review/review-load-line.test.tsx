@@ -15,7 +15,7 @@ import { ReviewDialog } from '@/components/steps/review/ReviewDialog'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
-import { act } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 
 vi.mock('@sozos/persist', async (importOriginal) => {
   const actual = await importOriginal<typeof persist>()

@@ -1,5 +1,6 @@
 import { afterAll, afterEach } from 'vitest'
 import '@/index.css'
+import './act-environment'
 
 // One browser origin serves every test file, so storage outlives a file the way it
 // outlives a visit: a theme choice or a saved import written by one test is still

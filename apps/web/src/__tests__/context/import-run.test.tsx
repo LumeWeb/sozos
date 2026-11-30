@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act } from '@/__tests__/test-utils/act'
 import { describe, expect, it } from 'vitest'
 import { PlanMechanism, Placement } from '@sozos/contracts'
 import type { ByteTransferPlan, TransferProgress } from '@sozos/contracts'

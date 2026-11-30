@@ -239,7 +239,9 @@ export function SavedImports() {
         <DialogContent showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>{copy?.title}</DialogTitle>
-            <DialogDescription className="grid gap-3 [&>p]:leading-body">
+            <DialogDescription
+              render={<div className="grid gap-3 [&>p]:leading-body" />}
+            >
               {copy?.body.map((line) => (
                 <p key={line}>{line}</p>
               ))}
