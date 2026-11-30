@@ -23,12 +23,19 @@ async function mount(path: string) {
   )
 }
 
-/** The theme's own answer for a custom property, with no hardcoded palette. */
+/**
+ * The theme's own answer for a colour token, with no hardcoded palette.
+ *
+ * The probe sets `background-color`, which does not inherit: a token that is
+ * missing or renamed leaves the probe transparent, while a probe on `color`
+ * would read the inherited colour — the same value the button falls back to —
+ * so a deleted token would compare equal and the check would pass.
+ */
 function token(name: string): string {
   const probe = document.createElement('div')
-  probe.style.color = `var(${name})`
+  probe.style.backgroundColor = `var(${name})`
   document.body.append(probe)
-  const value = getComputedStyle(probe).color
+  const value = getComputedStyle(probe).backgroundColor
   probe.remove()
   return value
 }
@@ -110,7 +117,13 @@ it('wraps a destination row instead of squeezing its description', async () => {
     .getByRole('button')
     .filter({ hasText: 'Privacy-first, decentralized cloud storage' })
     .first()
-  expect(style(row.element(), 'flex-wrap')).toBe('wrap')
+  // `flex-wrap` is unconditional, so asserting it would be a constant. What
+  // varies is where the text lands: beside the avatar in one line when there is
+  // room, below it when there is not.
+  const [avatar, text] = [...row.element().children] as HTMLElement[]
+  expect(text!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    avatar!.getBoundingClientRect().bottom
+  )
 
   const description = row.element().querySelector('small')!
   const lineHeight = Number.parseFloat(style(description, 'line-height'))
