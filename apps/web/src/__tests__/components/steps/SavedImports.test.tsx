@@ -184,6 +184,10 @@ it('offers a distinct, confirmed cancellation only for an unstarted saved import
   await expect
     .element(dialog.getByText(/check again before cancelling/i))
     .toBeVisible()
+  // The dialog's description is a paragraph, so the sentences inside it are too:
+  // a paragraph nested in a paragraph is markup the browser repairs and React
+  // reports as a hydration error.
+  expect(document.querySelectorAll('p p')).toHaveLength(0)
   expect(await storage.hasItem('transfer:draft')).toBe(true)
   await dialog.getByRole('button', { name: 'Cancel saved import' }).click()
   await vi.waitFor(async () =>
