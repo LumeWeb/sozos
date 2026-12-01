@@ -43,9 +43,20 @@ take away the part that was right.
 - A download: `downloadDiagnostics()`, JSON Lines, one header line naming the build
   and then one line per record.
 
-Values are scrubbed once, at every sink: signed query fields, bearer tokens,
-anything named like a phrase or a key, errors reduced to their name and message,
-and long strings cut. A report is a file a person may hand to somebody else.
+Values are scrubbed at the edge, where a record leaves the process: signed query
+fields, bearer tokens, anything named like a phrase or a key, errors reduced to
+their name and message, and long strings cut. A report is a file a person may hand
+to somebody else.
+
+The window and the console trail keep what was logged and scrub what they are
+asked for, rather than scrubbing as a record arrives — a key typed a minute from
+now has to be able to clean a record from a minute ago, and `suspect(value)` is how
+it learns. A string is scrubbed as itself; `ArrayBuffer` and views are scrubbed as
+hex, base64 and raw characters, because an app key is bytes on the wire and a
+formatter may print any of those.
+
+The one sink that is scrubbed on the way in is the caller's own: it receives a
+record and keeps it, so anything learned afterwards is out of reach.
 
 ## Remembering a spec
 

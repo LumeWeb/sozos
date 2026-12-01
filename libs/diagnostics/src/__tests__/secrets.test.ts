@@ -82,3 +82,84 @@ describe('a secret remembered after configuration', () => {
     expect(text).not.toContain('quiet lemon basket')
   })
 })
+
+/**
+ * The window and the console trail are filled before the person types a key, and a
+ * report is written after. Redacting on the way into a buffer would freeze the
+ * knowledge the logger had at that moment, so both are scrubbed on the way out.
+ */
+describe('a secret learned after the record was logged', () => {
+  it('is gone from the window by the time it is read', () => {
+    const behind = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    getLogger(['sozos', 'cloud', 'dropbox']).debug('using key abcd1234efgh5678')
+    expect(diagnosticsText(behind.records(), {}, {})).toContain(
+      'abcd1234efgh5678'
+    )
+
+    behind.suspect('abcd1234efgh5678')
+
+    expect(diagnosticsText(behind.records(), {}, {})).not.toContain(
+      'abcd1234efgh5678'
+    )
+    expect(behind.records()[0]?.message.join('')).toContain('[redacted]')
+  })
+
+  it('is gone from a record a worker sent before it was learned', () => {
+    const app = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    app.receive({
+      category: ['sozos', 'sia', 'worker'],
+      level: 'debug',
+      message: ['key abcd1234efgh5678'],
+      properties: {},
+      timestamp: Date.now()
+    } as never)
+    app.suspect('abcd1234efgh5678')
+    expect(diagnosticsText(app.records(), {}, {})).not.toContain(
+      'abcd1234efgh5678'
+    )
+  })
+})
+
+describe('a key the app holds as bytes', () => {
+  it('is scrubbed in each spelling a report can print it', () => {
+    const bytes = Uint8Array.from([
+      0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04
+    ])
+    const app = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    app.suspect(bytes)
+
+    const hex = Buffer.from(bytes).toString('hex')
+    const base64 = Buffer.from(bytes).toString('base64')
+    getLogger(['sozos', 'sia']).debug(
+      `hex ${hex} base64 ${base64} latin1 ${Buffer.from(bytes).toString('latin1')}`
+    )
+
+    const text = app.records()[0]?.message.join('') ?? ''
+    expect(text).not.toContain(hex)
+    expect(text).not.toContain(base64)
+    expect(text).toContain('[redacted]')
+  })
+
+  it('leaves an object alone instead of guessing a spelling for it', () => {
+    const app = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    expect(() => app.suspect({ id: 4 })).not.toThrow()
+    getLogger(['sozos', 'sia']).debug('handle 4')
+    expect(app.records()[0]?.message.join('')).toContain('handle 4')
+  })
+})

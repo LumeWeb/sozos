@@ -199,24 +199,53 @@ export function redacting(
 }
 
 /**
+ * A value the app knows is secret, in any of the shapes a key arrives in.
+ *
+ * An app key is bytes on the wire, and a report prints whichever spelling the
+ * formatter happened to choose: hex from one seam, base64 from another, the raw
+ * characters from a third. All of them are worth scrubbing.
+ */
+export type SecretValue = string | ArrayBuffer | ArrayBufferView
+
+/** Every spelling of a byte string that a formatter might print. */
+function spellingsOf(value: ArrayBuffer | ArrayBufferView): string[] {
+  const bytes =
+    value instanceof ArrayBuffer
+      ? new Uint8Array(value)
+      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')
+  return [
+    Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    btoa(binary),
+    binary
+  ]
+}
+
+/**
  * The values the app has told the logger are secrets.
  *
  * Bounded on both ends: a value too short to be one is refused, and the list keeps
- * only the most recent, because every string is checked against all of them.
+ * only the most recent, because every string is checked against all of them. An
+ * object that is not bytes is ignored rather than guessed at: a handle's readable
+ * identity is the caller's to name.
  */
 export function createSecretList(): {
-  readonly add: (value: unknown) => void
+  readonly add: (value: SecretValue | unknown) => void
   readonly values: () => readonly string[]
 } {
   const held: string[] = []
+  const add = (value: string) => {
+    if (value.length < MIN_SECRET || value.length > MAX_TEXT) return
+    const at = held.indexOf(value)
+    if (at !== -1) held.splice(at, 1)
+    held.push(value)
+    if (held.length > MAX_SECRETS) held.shift()
+  }
   return {
     add(value) {
-      if (typeof value !== 'string') return
-      if (value.length < MIN_SECRET || value.length > MAX_TEXT) return
-      const at = held.indexOf(value)
-      if (at !== -1) held.splice(at, 1)
-      held.push(value)
-      if (held.length > MAX_SECRETS) held.shift()
+      if (typeof value === 'string') add(value)
+      else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value))
+        for (const spelling of spellingsOf(value)) add(spelling)
     },
     values: () => held
   }

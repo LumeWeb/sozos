@@ -7,7 +7,7 @@ import {
   type Sink
 } from '@logtape/logtape'
 import { createMemorySink, DEFAULT_SIZE, type MemorySink } from './memory'
-import { createSecretList, redacting } from './redact'
+import { createSecretList, redacting, redactRecord } from './redact'
 import {
   attachWorkerLogging,
   recordFromWire,
@@ -80,9 +80,11 @@ export function configureDiagnostics(
   const spec = options.spec ?? ''
   const secrets = createSecretList()
   const memory: MemorySink = createMemorySink(options.size ?? DEFAULT_SIZE)
-  const window = redacting(memory, secrets.values)
-  const sinks: Record<string, Sink> = { [MEMORY]: window }
-  const reached: Sink[] = [window]
+  // The window keeps what was logged, not what could be printed at that moment:
+  // a key typed a minute from now has to be able to scrub a record from a minute
+  // ago, so the scrub happens when the records are read, not when they are held.
+  const sinks: Record<string, Sink> = { [MEMORY]: memory }
+  const reached: Sink[] = [memory]
   if (options.console !== false) {
     sinks[CONSOLE] = redacting(consoleWithTrail(), secrets.values)
     reached.push(sinks[CONSOLE])
@@ -97,7 +99,8 @@ export function configureDiagnostics(
 
   const diagnostics: Diagnostics = {
     spec,
-    records: memory.records,
+    records: () =>
+      memory.records().map((record) => redactRecord(record, secrets.values())),
     receive(wire) {
       const record = recordFromWire(wire)
       for (const sink of reached) sink(record)
