@@ -32,6 +32,8 @@ function outcomeError(result: {
   readonly kind: AccessOutcome
   readonly failure?: string
   readonly effects?: { readonly registration: RegistrationEffect }
+  /** The provider's own words, when one answered the request with a refusal. */
+  readonly refusal?: { readonly message: string }
 }): Error {
   if (result.kind === AccessOutcome.InvalidPhrase)
     return new Error('Invalid recovery phrase')
@@ -39,11 +41,15 @@ function outcomeError(result: {
     return new Error(
       'Use the recovery phrase for an existing authorized destination account'
     )
-  const unknown =
-    result.effects?.registration === RegistrationEffect.Unknown
-      ? '. Registration outcome unknown. Do not retry this connection.'
-      : ''
-  return new Error(`Sia access ${result.failure ?? result.kind}${unknown}`)
+  const sentences = [`Sia access ${result.failure ?? result.kind}`]
+  if (result.effects?.registration === RegistrationEffect.Unknown)
+    sentences.push('Registration outcome unknown. Do not retry this connection')
+  // The provider is the only one that knows why it refused, and the SDK keeps its
+  // answer in the message of the error it threw. Repeating it is what makes the
+  // refusal something a person can act on.
+  if (result.refusal)
+    sentences.push(`The provider said: ${result.refusal.message}`)
+  return new Error(sentences.join('. '))
 }
 
 export function createWorkerApi<

@@ -84,3 +84,33 @@ it('does not expose a writer before registration or overlap an approval operatio
   ).toBe('string')
   expect(writer.writePacked).not.toHaveBeenCalled()
 })
+
+it('repeats the provider refusal when a registration is refused', async () => {
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => {
+        throw new Error(
+          'client error: indexd responded with an error: 403 Forbidden: app is not preauthorized'
+        )
+      },
+      reconnect: async () => ({})
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  // The outcome is still unknown, so it is still the connection that is spent:
+  // what changes is that the refusal now says why.
+  await expect(api.register(connection.connectionId, 'phrase')).rejects.toThrow(
+    'Sia access registration. Registration outcome unknown. Do not retry this connection. The provider said: client error: indexd responded with an error: 403 Forbidden: app is not preauthorized'
+  )
+})
