@@ -34,8 +34,12 @@ export function createWorkerApi<
       value,
       exportAppKey: () => new Uint8Array(32).fill(7),
       dispose: () => {
-        const owned = value as WorkerSession<Object> & { dispose?(): void }
-        owned.dispose?.()
+        // Returned, not dropped: a session's own retirement may finish asynchronously
+        // and its failure is the caller's to see.
+        const owned = value as WorkerSession<Object> & {
+          dispose?(): void | Promise<void>
+        }
+        return owned.dispose?.()
       }
     }
   }

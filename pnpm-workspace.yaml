@@ -12,7 +12,7 @@ catalog:
   # no Node builtins, so it bundles for the browser.
   '@openpgp/web-stream-tools': ^0.3.1
   '@lumeweb/sia-app-access': 0.0.2
-  '@lumeweb/sia-testing': 0.0.4
+  '@lumeweb/sia-testing': 0.0.6
   '@noble/hashes': 1.8.0
   '@playwright/test': 1.65.1
   playwright: 1.65.1
