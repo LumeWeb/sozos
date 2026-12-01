@@ -1,7 +1,7 @@
 import {
   configureDiagnostics,
   resolveSpec,
-  STORAGE_KEY
+  storedSpec
 } from '@sozos/diagnostics'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
@@ -11,13 +11,7 @@ import './style.css'
 // person would see there: the same spec grammar, resolved the same way.
 const { spec } = resolveSpec({
   search: window.location.search,
-  stored: (() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY)
-    } catch {
-      return null
-    }
-  })(),
+  stored: storedSpec(),
   fallback: import.meta.env.DEV ? 'debug' : 'warning'
 })
 configureDiagnostics({ spec })

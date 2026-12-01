@@ -22,6 +22,7 @@ export {
   type ResolvedSpec,
   type SpecSources
 } from './enable'
+export { browserStorage, rememberSpec, storedSpec } from './storage'
 export { cleanText, createSecretList, redactRecord, redacting } from './redact'
 export { createMemorySink, DEFAULT_SIZE, type MemorySink } from './memory'
 export {

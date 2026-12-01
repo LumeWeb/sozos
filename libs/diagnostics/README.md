@@ -46,3 +46,25 @@ take away the part that was right.
 Values are scrubbed once, at every sink: signed query fields, bearer tokens,
 anything named like a phrase or a key, errors reduced to their name and message,
 and long strings cut. A report is a file a person may hand to somebody else.
+
+## Remembering a spec
+
+`resolveSpec` takes the values it decides from, so it can be tested without a
+browser. `storedSpec()` and `rememberSpec(spec)` are the two functions that reach
+for the browser's own `localStorage`; an app calls those, not `localStorage`, and
+never sees the key:
+
+```ts
+const { spec, remember } = resolveSpec({
+  search: location.search,
+  stored: storedSpec(),
+  fallback: import.meta.env.DEV ? 'debug' : 'warning'
+})
+if (remember) rememberSpec(spec)
+configureDiagnostics({ spec })
+```
+
+`localStorage` rather than the IndexedDB store the transfer records live in: the
+spec has to be applied before anything is mounted, and the drivers above
+`localStorage` all answer with a promise. A browser that refuses storage gets a
+logger anyway — it just does not get a remembered one.

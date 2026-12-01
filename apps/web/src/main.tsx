@@ -1,7 +1,8 @@
 import {
   configureDiagnostics,
+  rememberSpec,
   resolveSpec,
-  STORAGE_KEY
+  storedSpec
 } from '@sozos/diagnostics'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -24,24 +25,12 @@ if (!root) throw new Error('index.html is missing the #root element')
  * search entirely. A browser that refuses storage still gets a logger, it just
  * does not get a remembered one.
  */
-const stored = (): string | null => {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
 const { spec, remember } = resolveSpec({
   search: window.location.search,
-  stored: stored(),
+  stored: storedSpec(),
   fallback: import.meta.env.DEV ? 'debug' : 'warning'
 })
-if (remember)
-  try {
-    window.localStorage.setItem(STORAGE_KEY, spec)
-  } catch {
-    /* a browser with no storage keeps the spec for this page only */
-  }
+if (remember) rememberSpec(spec)
 configureDiagnostics({ spec })
 
 // Hash routing, because the built app is served as one static file with no
