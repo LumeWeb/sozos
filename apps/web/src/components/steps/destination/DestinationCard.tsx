@@ -34,9 +34,7 @@ export function DestinationCard() {
     stage,
     error,
     approvalOpen,
-    approvalUrl,
     approvalTabOpened,
-    canEmbed,
     selected,
     providerLabel,
     isResuming,
@@ -119,9 +117,7 @@ export function DestinationCard() {
         appName={selected?.app.name ?? ''}
         providerName={providerLabel}
         waiting={stage === DestinationStage.Waiting}
-        canEmbed={canEmbed}
         approvalTabOpened={approvalTabOpened}
-        approvalUrl={approvalUrl}
         error={error}
         onOpenChange={(open) => {
           if (!open && approvalOpen) void cancelConnection()

@@ -141,9 +141,6 @@ it('shows only registered app choices, provider requirements and existing-accoun
   await expect
     .element(page.getByRole('button', { name: 'Open approval in new tab' }))
     .toBeVisible()
-  await expect
-    .element(page.getByTitle('Storage provider approval'))
-    .not.toBeInTheDocument()
   vi.spyOn(window, 'open').mockReturnValue({
     opener: window,
     location: { replace: vi.fn() },
@@ -367,45 +364,6 @@ it('starts waiting only after the external approval tab opens and advances when 
     .toBeVisible()
 })
 
-it('waits while an allowed provider is embedded and does not restart waiting when opening its tab fallback', async () => {
-  boundary.wait.mockImplementationOnce(() => new Promise<void>(() => {}))
-  const popup = {
-    opener: window,
-    location: { replace: vi.fn() },
-    focus: vi.fn(),
-    close: vi.fn()
-  }
-  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
-  await render(
-    <MemoryRouter>
-      <DestinationCard />
-    </MemoryRouter>
-  )
-  await userEvent.click(providerRow(/Pinner/i))
-  await userEvent.click(
-    page.getByRole('button', { name: 'Use an existing account' })
-  )
-  await userEvent.click(page.getByRole('button', { name: 'Request approval' }))
-  await expect
-    .element(page.getByTitle('Storage provider approval'))
-    .toBeVisible()
-  expect(page.getByRole('status').element().textContent).toContain(
-    'Waiting for approval'
-  )
-  expect(boundary.wait).toHaveBeenCalledOnce()
-  // A late answer from an earlier card in this file can settle here, so the claim
-  // is about this press: opening the fallback tab adds no wait of its own.
-  const waits = boundary.wait.mock.calls.length
-  const cancels = boundary.cancel.mock.calls.length
-  await userEvent.click(page.getByRole('button', { name: 'Open in new tab' }))
-  await expect
-    .element(page.getByTitle('Storage provider approval'))
-    .not.toBeInTheDocument()
-  expect(boundary.wait).toHaveBeenCalledTimes(waits)
-  await userEvent.click(page.getByRole('button', { name: 'Cancel connection' }))
-  expect(boundary.cancel).toHaveBeenCalledTimes(cancels + 1)
-})
-
 it('does not wait when the browser blocks an external approval tab', async () => {
   vi.spyOn(window, 'open').mockReturnValue(null)
   await render(
@@ -573,7 +531,7 @@ it('offers manual copying when browser clipboard access fails', async () => {
   }
 })
 
-it('requires saving generated words before creating access and keeps a separate-tab fallback for embedded approval', async () => {
+it('requires saving generated words before creating access, then approves in a tab', async () => {
   await render(
     <MemoryRouter>
       <DestinationCard />
@@ -613,14 +571,19 @@ it('requires saving generated words before creating access and keeps a separate-
     'https://sia.pinner.xyz',
     AccountMode.Create
   )
-  const frame = await page.getByTitle('Storage provider approval')
-  expect(frame.element().getAttribute('sandbox')).toContain(
-    'allow-top-navigation-by-user-activation'
+  // Nothing is framed: the approval page waits for the tab that opens it, and the
+  // wait starts with that press.
+  expect(boundary.wait).not.toHaveBeenCalled()
+  vi.spyOn(window, 'open').mockReturnValue({
+    opener: window,
+    location: { replace: vi.fn() },
+    focus: vi.fn(),
+    close: vi.fn()
+  } as unknown as Window)
+  await userEvent.click(
+    page.getByRole('button', { name: 'Open approval in new tab' })
   )
-  expect(frame.element().getAttribute('referrerpolicy')).toBe('no-referrer')
-  await expect
-    .element(page.getByRole('button', { name: 'Open in new tab' }))
-    .toBeVisible()
+  expect(boundary.wait).toHaveBeenCalledOnce()
   approve()
   await userEvent.click(page.getByRole('button', { name: /Connect app/i }))
   expect(boundary.finish).toHaveBeenCalledWith(

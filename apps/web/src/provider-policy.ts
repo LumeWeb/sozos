@@ -1,9 +1,3 @@
-/** How a provider's approval is shown: inside this page, or in its own tab. */
-export enum ApprovalDisplay {
-  ExternalOnly = 'external-only',
-  EmbedWithFallback = 'embed-with-fallback'
-}
-
 /** What a provider needs from a person before it will store anything. */
 export enum ProviderRequirement {
   FreeAccount = 'free-account',
@@ -52,14 +46,6 @@ function origin(address: string): string | null {
   } catch {
     return null
   }
-}
-
-/** Hosted Sia Storage approval disallows framing; unknown providers default to a tab. */
-export function approvalDisplay(providerUrl: string): ApprovalDisplay {
-  const selected = origin(providerUrl)
-  return selected === 'https://sia.pinner.xyz'
-    ? ApprovalDisplay.EmbedWithFallback
-    : ApprovalDisplay.ExternalOnly
 }
 
 const scheme = /^[a-z][a-z0-9+.-]*:\/\//i

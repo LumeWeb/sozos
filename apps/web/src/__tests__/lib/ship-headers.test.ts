@@ -62,6 +62,25 @@ it('lets the app reach the two addresses a person supplies', () => {
   expect(connect.join(' ')).not.toContain('http:')
 })
 
+it('is not a page another one frames, and frames no indexer', () => {
+  const policy = contentSecurityPolicy(source)
+  // Framing a provider's approval page was a decision this app used to make on a
+  // provider's behalf; it makes none now, and nothing may frame this page either.
+  expect(sources(policy, 'frame-ancestors')).toEqual(["'none'"])
+  expect(sources(policy, 'frame-src')).toEqual([
+    'https://login.microsoftonline.com'
+  ])
+  // A `<meta>` cannot state `frame-ancestors` — the browser ignores it there and
+  // reports that it did — so the in-document copy leaves it to the headers.
+  expect(
+    sources(
+      contentSecurityPolicy(source, { inDocument: true }),
+      'frame-ancestors'
+    )
+  ).toEqual([])
+  expect(headersFile(source)).toContain("frame-ancestors 'none'")
+})
+
 it('sends the popup policy everywhere, and detaches it for the bridge', () => {
   const file = headersFile(source)
   const broad = file.indexOf('/*')

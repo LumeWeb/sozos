@@ -6,8 +6,6 @@ import { AccountMode } from '@/target-registry'
 import { useMigration } from '@/context'
 import { storageApplications } from '@/plugins'
 import {
-  ApprovalDisplay,
-  approvalDisplay,
   connectionEndpoint,
   getStorageProviders,
   indexerName
@@ -105,10 +103,6 @@ export function useDestinationConnection() {
   const provider = providers.find((choice) => choice.url === providerUrl)
   // A custom indexer is not in the listed set, so its name comes from the host.
   const providerLabel = provider?.name ?? indexerName(providerUrl)
-  const canEmbed =
-    approvalUrl !== '' &&
-    approvalDisplay(providerUrl) === ApprovalDisplay.EmbedWithFallback &&
-    new URL(approvalUrl).origin !== window.location.origin
   const approvalOpen =
     stage === DestinationStage.Approval || stage === DestinationStage.Waiting
 
@@ -165,11 +159,6 @@ export function useDestinationConnection() {
     try {
       const url = await beginTargetAccess(selected.key, providerUrl, mode)
       dispatch({ kind: AttemptAction.Asked, url })
-      if (
-        approvalDisplay(providerUrl) === ApprovalDisplay.EmbedWithFallback &&
-        new URL(url).origin !== window.location.origin
-      )
-        waitForApproval()
     } catch (cause) {
       dispatch({
         kind: AttemptAction.Failed,
@@ -311,7 +300,6 @@ export function useDestinationConnection() {
     approvalUrl,
     approvalTabOpened,
     approvalOpen,
-    canEmbed,
     error,
     isResuming,
     destinationWriter,

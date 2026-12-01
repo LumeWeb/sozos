@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  approvalDisplay,
-  ApprovalDisplay,
   approvalEndpoint,
   assertConnectionEndpoint,
   connectionEndpoint,
@@ -29,9 +27,6 @@ it('answers a listed provider as it is listed', () => {
 it('answers an indexer the build does not name', () => {
   expect(approvalEndpoint('https://indexer.example')).toBe(
     'https://indexer.example'
-  )
-  expect(approvalDisplay('https://indexer.example')).toBe(
-    ApprovalDisplay.ExternalOnly
   )
 })
 
@@ -163,24 +158,6 @@ describe('storage-provider guidance', () => {
       ]
     ])
     expect(providers.every(({ price }) => price === undefined)).toBe(true)
-  })
-
-  it('uses a separate tab for Sia Storage, whose hosted approval cannot be framed', () => {
-    expect(approvalDisplay('https://sia.storage')).toBe(
-      ApprovalDisplay.ExternalOnly
-    )
-    expect(approvalDisplay('https://sia.storage:443/')).toBe(
-      ApprovalDisplay.ExternalOnly
-    )
-  })
-
-  it('offers an iframe with a tab fallback for the other listed provider', () => {
-    expect(approvalDisplay('https://sia.pinner.xyz')).toBe(
-      ApprovalDisplay.EmbedWithFallback
-    )
-    expect(approvalDisplay('https://unknown.example')).toBe(
-      ApprovalDisplay.ExternalOnly
-    )
   })
 
   it('rejects non-HTTPS and credential-bearing approval addresses before embedding or opening them', () => {
