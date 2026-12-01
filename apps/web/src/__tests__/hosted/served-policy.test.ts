@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
-import { chromium, type Browser } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
 /**
@@ -109,6 +109,17 @@ beforeAll(async () => {
   server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')
     const path = decodeURIComponent(url.pathname)
+    // A page that frames this app, so the app can be asked what it does inside one.
+    if (path === '/parent.html') {
+      const frame = `<!doctype html><meta charset="utf-8"><title>Elsewhere</title><iframe src="/?bare=1" width="1024" height="768"></iframe>`
+      response
+        .writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': Buffer.byteLength(frame)
+        })
+        .end(frame)
+      return
+    }
     const target =
       path.endsWith('/') || extname(path) === ''
         ? join(outDir, 'index.html')
@@ -125,7 +136,11 @@ beforeAll(async () => {
       return
     }
     response.writeHead(200, {
-      ...Object.fromEntries(headersFor(file, served)),
+      // `bare` is the other way this app ships: a gateway hands it no headers of
+      // its own, so the document's own policy is the whole policy.
+      ...(url.searchParams.has('bare')
+        ? {}
+        : Object.fromEntries(headersFor(file, served))),
       'content-type': types[extname(target)] ?? 'application/octet-stream',
       'content-length': body.byteLength
     })
@@ -215,3 +230,51 @@ it(
     }
   }
 )
+
+it('is not frameable, and leaves the one page that is frameable to this origin', async () => {
+  const page = await fetch(`${origin}/`)
+  const policy = page.headers.get('content-security-policy') ?? ''
+  expect(policy).toContain("frame-ancestors 'none'")
+
+  // Silent renewal loads the bridge in a hidden frame of this origin, so the
+  // bridge is the one document here that may be framed — and only by this origin.
+  const bridge = await fetch(`${origin}/redirect.html`)
+  const bridgePolicy = bridge.headers.get('content-security-policy') ?? ''
+  expect(bridgePolicy).toContain("frame-ancestors 'self'")
+  expect(bridgePolicy).not.toContain("frame-ancestors 'none'")
+})
+
+it(
+  'renders nothing when a gateway gives it no headers and a page frames it',
+  { timeout: 180_000 },
+  async () => {
+    let browser: Browser | undefined
+    try {
+      browser = await chromium.launch()
+      const page = await browser.newPage()
+      await page.goto(`${origin}/parent.html`)
+      const framed = await frameWith(page, '/?bare=1')
+
+      // A `<meta>` cannot state `frame-ancestors`, so on this delivery path the
+      // policy says nothing about frames: the page itself is what refuses.
+      await framed
+        .getByText('Sozos runs in its own tab. Open it directly to continue.')
+        .waitFor({ timeout: 60_000 })
+      expect(await framed.locator('#root button').count()).toBe(0)
+    } finally {
+      await browser?.close()
+    }
+  }
+)
+
+/** The frame a page opened for a path, once it is there. */
+async function frameWith(page: Page, path: string) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const framed = page
+      .frames()
+      .find((candidate) => candidate.url().includes(path))
+    if (framed) return framed
+    await new Promise((ready) => setTimeout(ready, 50))
+  }
+  throw new Error(`${path} was never framed`)
+}

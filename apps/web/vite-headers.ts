@@ -33,14 +33,25 @@ export function scriptHash(source: string = themeInitSource()): string {
   return `'sha256-${createHash('sha256').update(source).digest('base64')}'`
 }
 
+/**
+ * The directives a `<meta>` cannot carry. The HTML specification has the browser
+ * ignore `frame-ancestors` in a meta and say so, so the copy of the policy that
+ * travels inside the document leaves it out; the copy the host applies keeps it.
+ */
+const headerOnly = ['frame-ancestors']
+
 export function contentSecurityPolicy(
-  source: string = themeInitSource()
+  source: string = themeInitSource(),
+  { inDocument = false }: { readonly inDocument?: boolean } = {}
 ): string {
-  return [
+  const directives = [
     "default-src 'self'",
     "base-uri 'none'",
     "object-src 'none'",
     "form-action 'self'",
+    // A provider's approval page is opened in its own tab and never framed by
+    // this app, and this app is not a page another one frames.
+    "frame-ancestors 'none'",
     // The one script this app runs from elsewhere is Google's identity client.
     // The Sia SDK compiles its own WebAssembly in the worker, and compiling
     // WebAssembly is what this keyword permits: without it the worker refuses
@@ -60,7 +71,14 @@ export function contentSecurityPolicy(
     'frame-src https://login.microsoftonline.com',
     "worker-src 'self' blob:",
     "manifest-src 'self'"
-  ].join('; ')
+  ]
+  return (
+    inDocument
+      ? directives.filter(
+          (directive) => !headerOnly.some((name) => directive.startsWith(name))
+        )
+      : directives
+  ).join('; ')
 }
 
 /**
@@ -83,14 +101,28 @@ export function headersFile(source: string = themeInitSource()): string {
 
 # The OneDrive bridge hands a reply to the window that opened it and stops
 # existing. A page with COOP cannot reach that window, so this one is served
-# without it.
+# without it. It is also the page OneDrive's silent renewal loads in a hidden
+# frame of this origin, so it is the one page here that may be framed — by this
+# origin, which is the only one that frames it.
 ${BRIDGE_PATH}
   ! Cross-Origin-Opener-Policy
+  Content-Security-Policy: ${bridgePolicy()}
 
 # Every file in here carries a content hash in its name.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 `
+}
+
+/** The bridge's own policy: one module of its own, and this origin may frame it. */
+function bridgePolicy(): string {
+  return [
+    "default-src 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    "script-src 'self'",
+    "frame-ancestors 'self'"
+  ].join('; ')
 }
 
 function servePopupCoop(middlewares: Connect.Server) {
@@ -109,7 +141,7 @@ function servePopupCoop(middlewares: Connect.Server) {
  * string, and the document receives exactly what `scriptHash` was given.
  */
 function headTags(source: string) {
-  const policy = contentSecurityPolicy(source)
+  const policy = contentSecurityPolicy(source, { inDocument: true })
   return (
     `<meta http-equiv="Content-Security-Policy" content="${policy}" />` +
     `<script>${source}</script>`
