@@ -83,6 +83,21 @@ describe('configureDiagnostics', () => {
     expect(records.map((record) => record.level)).toEqual(['warning'])
   })
 
+  it('takes a bare level as the app root, so no prefix is needed', () => {
+    const { records, sink } = collector()
+    configureDiagnostics({
+      spec: resolveSpec({ search: '?log=debug' }).spec,
+      sink,
+      console: false
+    })
+    getLogger(['sozos', 'sia', 'access']).debug('deep in the tree')
+    getLogger(['sozos', 'cloud', 'dropbox']).debug('another subtree')
+    expect(records.map((record) => record.category.join('.'))).toEqual([
+      'sozos.sia.access',
+      'sozos.cloud.dropbox'
+    ])
+  })
+
   it('raises one subtree without raising its sibling', () => {
     const { records, sink } = collector()
     configureDiagnostics({ spec: 'sozos.cloud=debug', sink, console: false })
