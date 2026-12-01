@@ -89,6 +89,28 @@ describe('installWorkerForwarder', () => {
     expect(posted.map((wire) => wire.message)).toEqual([['worker is up']])
   })
 
+  it('listens through the global it took the listener from', () => {
+    // A DOM method called with no receiver throws `Illegal invocation`, and this
+    // one runs at a worker's module top level, before `expose()`.
+    const receivers: unknown[] = []
+    const original = (globalThis as { addEventListener?: unknown })
+      .addEventListener
+    ;(globalThis as { addEventListener?: unknown }).addEventListener =
+      function (this: unknown, type: string) {
+        if (type === 'message') receivers.push(this)
+      }
+    try {
+      installWorkerForwarder({ post: () => {} })
+      expect(receivers).toEqual([globalThis])
+    } finally {
+      if (original)
+        (globalThis as { addEventListener?: unknown }).addEventListener =
+          original
+      else
+        delete (globalThis as { addEventListener?: unknown }).addEventListener
+    }
+  })
+
   it('waits for the spec the main thread sends at spawn', () => {
     const listeners: ((event: MessageEvent) => void)[] = []
     const had = 'addEventListener' in globalThis

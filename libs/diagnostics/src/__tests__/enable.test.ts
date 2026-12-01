@@ -44,6 +44,29 @@ describe('resolveSpec', () => {
     })
   })
 
+  it('does not write down a spec that only silences', () => {
+    // A remembered `off` is a browser that never logs again, with no way back.
+    expect(resolveSpec({ search: '?log=off', stored: null }).remember).toBe(
+      false
+    )
+    expect(
+      resolveSpec({ search: '?log=sozos=off', stored: null }).remember
+    ).toBe(false)
+    expect(
+      resolveSpec({ search: '?log=sozos.cloud=debug', stored: null }).remember
+    ).toBe(true)
+  })
+
+  it('treats a stored silence as if nothing were stored', () => {
+    expect(
+      resolveSpec({ search: '', stored: 'off', fallback: 'warning' })
+    ).toEqual({
+      spec: 'warning',
+      source: 'fallback',
+      remember: false
+    })
+  })
+
   it('treats an empty parameter as not asked', () => {
     expect(resolveSpec({ search: '?log=', stored: 'sozos=info' }).source).toBe(
       'storage'
@@ -104,6 +127,34 @@ describe('configureDiagnostics', () => {
     expect(diagnostics.records().map((record) => record.message[0])).toEqual([
       'from this thread',
       'from the worker'
+    ])
+  })
+})
+
+/**
+ * LogTape reports a sink that threw or a filter that failed on `logtape.meta`.
+ * Those are the records somebody debugging "why is nothing logging" needs, so a
+ * spec that asks for the whole tree has to reach them too.
+ */
+describe('LogTape own records', () => {
+  it('stay out of the way of a spec that names a subtree', () => {
+    const quiet = collector()
+    configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: quiet.sink,
+      console: false
+    })
+    getLogger(['logtape', 'meta']).warning('a sink threw')
+    expect(quiet.records).toEqual([])
+  })
+
+  it('arrive when the spec asked for the whole tree', () => {
+    const loud = collector()
+    configureDiagnostics({ spec: '*=debug', sink: loud.sink, console: false })
+    getLogger(['logtape', 'meta']).warning('a sink threw')
+    expect(loud.records.map((record) => record.category)).toContainEqual([
+      'logtape',
+      'meta'
     ])
   })
 })

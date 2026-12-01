@@ -1,3 +1,5 @@
+import { isSilentSpec } from './spec'
+
 /**
  * Where the spec comes from, in the order that makes sense to a person.
  *
@@ -35,10 +37,17 @@ export const STORAGE_KEY = 'sozos:log'
 
 export function resolveSpec(sources: SpecSources = {}): ResolvedSpec {
   const asked = new URLSearchParams(sources.search ?? '').get(PARAM)
-  if (asked !== null && asked.trim() !== '')
-    return { spec: asked.trim(), source: 'url', remember: true }
+  if (asked !== null && asked.trim() !== '') {
+    const spec = asked.trim()
+    // A spec that only silences is honoured for the visit it was typed on and
+    // never written down: a browser that remembered `off` would be a browser that
+    // never logs again, which is the opposite of why somebody types it.
+    return { spec, source: 'url', remember: !isSilentSpec(spec) }
+  }
   const stored = sources.stored?.trim()
-  if (stored) return { spec: stored, source: 'storage', remember: false }
+  // The same value coming back from storage is ignored rather than believed.
+  if (stored && !isSilentSpec(stored))
+    return { spec: stored, source: 'storage', remember: false }
   return {
     spec: (sources.fallback ?? '').trim(),
     source: 'fallback',

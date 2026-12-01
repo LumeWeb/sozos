@@ -71,14 +71,33 @@ export function parseSpec(text: string): Spec {
     }
     const name = entry.slice(0, split).trim()
     const level = readLevel(entry.slice(split + 1))
-    if (level === undefined || name === '') {
+    // `sozos.=debug` splits into a category holding `''`. LogTape either refuses
+    // it — and the app has already written the spec down, so the tab will not boot
+    // again — or it matches nothing and the request disappears. Neither is a
+    // filter, so the entry is dropped like an unknown level.
+    const segments =
+      name === '*' ? [] : name.split('.').map((part) => part.trim())
+    if (
+      level === undefined ||
+      name === '' ||
+      segments.some((part) => part === '')
+    ) {
       rejected.push(entry)
       continue
     }
-    entries.push({
-      category: name === '*' ? [] : name.split('.').map((part) => part.trim()),
-      level
-    })
+    entries.push({ category: segments, level })
   }
   return { entries, rejected }
+}
+
+/**
+ * Whether a spec asks for silence and nothing else.
+ *
+ * A spec that only silences is worth honouring for the visit it was typed on and
+ * worth forgetting afterwards: a browser that remembered `off` would be a browser
+ * that never logs again, which is the opposite of why somebody types it.
+ */
+export function isSilentSpec(text: string): boolean {
+  const { entries } = parseSpec(text)
+  return entries.length > 0 && entries.every((entry) => entry.level === null)
 }

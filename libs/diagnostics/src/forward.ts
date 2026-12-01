@@ -96,16 +96,18 @@ export function installWorkerForwarder(
     })
     return
   }
-  const listen = (
-    globalThis as unknown as {
-      addEventListener?: (
-        type: string,
-        listener: (event: MessageEvent) => void
-      ) => void
-    }
-  ).addEventListener
-  if (!listen) return
-  listen('message', (event: MessageEvent) => {
+  // Through the member expression, never through a copy of it: a DOM method
+  // called with no receiver throws `Illegal invocation`, and this runs at a
+  // worker's module top level, where that throw lands before `expose()` and
+  // hangs every RPC.
+  const scope = globalThis as unknown as {
+    addEventListener?: (
+      type: string,
+      listener: (event: MessageEvent) => void
+    ) => void
+  }
+  if (!scope.addEventListener) return
+  scope.addEventListener('message', (event: MessageEvent) => {
     const data = event.data as { [SPEC_KEY]?: unknown } | null
     if (!data || typeof data !== 'object') return
     const spec = data[SPEC_KEY]

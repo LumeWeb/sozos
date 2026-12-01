@@ -1,5 +1,9 @@
 import { getJsonLinesFormatter, type LogRecord } from '@logtape/logtape'
 import type { Diagnostics } from './configure'
+import { cleanText } from './redact'
+
+/** How long a downloaded report's URL stays alive after the click. */
+const REVOKE_AFTER_MS = 60_000
 
 /** What a build can say about itself when a report is written. */
 export interface ReportContext {
@@ -43,7 +47,12 @@ export function environmentOf(): Record<string, unknown> {
       (
         globalThis as { Intl?: typeof Intl }
       ).Intl?.DateTimeFormat?.().resolvedOptions().timeZone ?? null,
-    href: (globalThis as { location?: Location }).location?.href ?? null
+    // The sign-in screen is where somebody is most likely to be asked for a
+    // report, and that address holds the callback's `code` and `state`: the header
+    // is the one part of the file no sink scrubs.
+    href:
+      cleanText((globalThis as { location?: Location }).location?.href ?? '') ||
+      null
   }
 }
 
@@ -70,5 +79,7 @@ export function downloadDiagnostics(
   anchor.download = filename
   anchor.rel = 'noopener'
   anchor.click()
-  URL.revokeObjectURL(url)
+  // Not in this task: a browser that reads the blob on the next one finds the URL
+  // gone and saves an empty file, which is the one outcome this path cannot have.
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
 }

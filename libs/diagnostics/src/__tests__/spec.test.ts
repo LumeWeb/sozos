@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseSpec } from '../spec'
+import { isSilentSpec, parseSpec } from '../spec'
 
 describe('parseSpec', () => {
   it('reads a category and a level', () => {
@@ -41,9 +41,28 @@ describe('parseSpec', () => {
     expect(parsed.rejected).toEqual(['sozos.sia=loud', '=info'])
   })
 
+  it('rejects a category with an empty segment', () => {
+    for (const text of ['sozos.=debug', '.sozos=debug', 'sozos..sia=debug'])
+      expect(parseSpec(text).rejected, text).toEqual([text])
+  })
+
   it('ignores stray separators instead of rejecting the spec', () => {
     expect(parseSpec(' , sozos=info, ').entries).toEqual([
       { category: ['sozos'], level: 'info' }
     ])
+  })
+})
+
+describe('isSilentSpec', () => {
+  it('is true when everything the spec names is turned off', () => {
+    expect(isSilentSpec('off')).toBe(true)
+    expect(isSilentSpec('sozos=off, sozos.sia=none')).toBe(true)
+    expect(isSilentSpec('* = 0')).toBe(true)
+  })
+
+  it('is false when any part of it asks for records', () => {
+    expect(isSilentSpec('')).toBe(false)
+    expect(isSilentSpec('sozos=off, sozos.sia=debug')).toBe(false)
+    expect(isSilentSpec('sozos.cloud=loud')).toBe(false)
   })
 })

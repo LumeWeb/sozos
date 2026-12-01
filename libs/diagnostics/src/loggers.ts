@@ -17,23 +17,26 @@ export function loggersFor(
   sinks: readonly string[]
 ): LoggerConfig<string, string>[] {
   const { entries } = parseSpec(spec)
+  const asksForEverything = entries.some((entry) => entry.category.length === 0)
   const loggers: LoggerConfig<string, string>[] = entries.map((entry) => ({
     category: [...entry.category],
     lowestLevel: entry.level,
     sinks: [...sinks]
   }))
-  if (!entries.some((entry) => entry.category.length === 0))
+  if (!asksForEverything)
     loggers.unshift({
       category: [],
       lowestLevel: DEFAULT_LEVEL,
       sinks: [...sinks]
     })
   // LogTape reports its own troubles — a sink that threw, a filter that did — on
-  // `logtape.meta`. Those are only the app's business once they are errors.
-  loggers.push({
-    category: ['logtape'],
-    lowestLevel: 'error',
-    sinks: [...sinks]
-  })
+  // `logtape.meta`. Those are only the app's business once they are errors, and a
+  // spec that asked for the whole tree has asked for these too.
+  if (!asksForEverything)
+    loggers.push({
+      category: ['logtape'],
+      lowestLevel: 'error',
+      sinks: [...sinks]
+    })
   return loggers
 }

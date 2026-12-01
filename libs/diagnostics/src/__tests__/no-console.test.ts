@@ -22,6 +22,43 @@ function sources(root: string): string[] {
 }
 
 /**
+ * A write, however the global it hangs off is spelled.
+ *
+ * The member is named rather than matched as `\bconsole\s*\.`: prose ends a
+ * sentence with "the console.", and a guard that cries wolf is a guard somebody
+ * deletes. Every real console member is lowercase, so naming them keeps the
+ * pattern honest in both directions.
+ */
+const WRITE =
+  /\bconsole\s*\.\s*(?:log|warn|error|debug|info|trace|table|dir|group|groupend|assert|count|countreset|time|timeend|timelog|clear|profile|profileend|memory)\b|\bconsole\s*\(/
+
+describe('the console matcher', () => {
+  it('catches a write through any of the globals it hides behind', () => {
+    for (const text of [
+      'console.log(1)',
+      'window.console.error(1)',
+      'self.console.debug(value)',
+      'globalThis.console.warn("x")',
+      'globalThis . console . info(1)',
+      'if (a) console.table(rows)',
+      'console("bare call")'
+    ])
+      expect(WRITE.test(text), text).toBe(true)
+  })
+
+  it('leaves prose and other members alone', () => {
+    for (const text of [
+      'nothing is written to the console. That is the point.',
+      'globalThis.postMessage(message)',
+      'globalThis.addEventListener("message", listener)',
+      'reporter.consoles = []',
+      'the consoleless build'
+    ])
+      expect(WRITE.test(text), text).toBe(false)
+  })
+})
+
+/**
  * One writer, so that "why is nothing in the console" and "why is everything in
  * the console" both have one answer: `libs/diagnostics` is the only package that
  * touches it, and the lint rule keeps it that way for everything else.
@@ -47,9 +84,7 @@ describe('the app writes to the console', () => {
       .filter((file) => !file.includes(join('libs', 'diagnostics')))
       .flatMap((file) => {
         const text = readFileSync(file, 'utf8')
-        return /(^|[^.\w])console\s*\./.test(text)
-          ? [file.slice(repo.length)]
-          : []
+        return WRITE.test(text) ? [file.slice(repo.length)] : []
       })
     expect(offenders).toEqual([])
   })
