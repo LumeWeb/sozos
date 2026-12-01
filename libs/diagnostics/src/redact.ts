@@ -101,14 +101,28 @@ export const TEXT_RULES: readonly TextRule[] = [
   { name: 'phrase', scrub: (text) => text.replace(PHRASE, '[redacted]') }
 ]
 
+/**
+ * The text with every rule applied and nothing cut.
+ *
+ * For the one field where the length is the point: a report's address is how
+ * somebody finds the screen again, and the route and `?log=` are usually at the end
+ * of it.
+ */
+export function scrubText(
+  text: string,
+  secrets: readonly string[] = []
+): string {
+  return TEXT_RULES.reduce(
+    (held, rule) => rule.scrub(held),
+    redactLiterals(text, secrets)
+  )
+}
+
 export function cleanText(
   text: string,
   secrets: readonly string[] = []
 ): string {
-  const scrubbed = TEXT_RULES.reduce(
-    (held, rule) => rule.scrub(held),
-    redactLiterals(text, secrets)
-  )
+  const scrubbed = scrubText(text, secrets)
   return scrubbed.length > MAX_TEXT
     ? `${scrubbed.slice(0, MAX_TEXT)}…`
     : scrubbed

@@ -30,7 +30,7 @@ function sources(root: string): string[] {
  * pattern honest in both directions.
  */
 const WRITE =
-  /\bconsole\s*\.\s*(?:log|warn|error|debug|info|trace|table|dir|group|groupend|assert|count|countreset|time|timeend|timelog|clear|profile|profileend|memory)\b|\bconsole\s*\(/
+  /\bconsole\s*\.\s*(?:log|warn|error|debug|info|trace|table|dir|group|assert|count|time|clear|profile|memory|groupend|countreset|timeend|timelog|profileend)\b|\bconsole\s*\(/i
 
 describe('the console matcher', () => {
   it('catches a write through any of the globals it hides behind', () => {
@@ -41,6 +41,9 @@ describe('the console matcher', () => {
       'globalThis.console.warn("x")',
       'globalThis . console . info(1)',
       'if (a) console.table(rows)',
+      'console.groupEnd()',
+      'console.timeEnd("label")',
+      'window.console.profileEnd()',
       'console("bare call")'
     ])
       expect(WRITE.test(text), text).toBe(true)

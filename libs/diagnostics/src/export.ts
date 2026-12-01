@@ -1,9 +1,19 @@
 import { getJsonLinesFormatter, type LogRecord } from '@logtape/logtape'
 import type { Diagnostics } from './configure'
-import { cleanText } from './redact'
+import { scrubText } from './redact'
 
 /** How long a downloaded report's URL stays alive after the click. */
 const REVOKE_AFTER_MS = 60_000
+
+/** What a tab can say about itself, and what a reader asks for first. */
+export interface Environment {
+  readonly userAgent: string | null
+  readonly language: string | null
+  readonly origin: string | null
+  readonly timezone: string | null
+  /** Scrubbed of credential parameters, and deliberately not length-cut. */
+  readonly href: string | null
+}
 
 /** What a build can say about itself when a report is written. */
 export interface ReportContext {
@@ -22,7 +32,7 @@ export interface ReportContext {
 export function diagnosticsText(
   records: readonly LogRecord[],
   context: ReportContext = {},
-  environment: Record<string, unknown> = environmentOf()
+  environment: Partial<Environment> = environmentOf()
 ): string {
   const format = getJsonLinesFormatter()
   const header = JSON.stringify({
@@ -36,8 +46,7 @@ export function diagnosticsText(
   return [header, ...lines].join('\n')
 }
 
-/** What the tab can say about itself, and what a reader will ask for first. */
-export function environmentOf(): Record<string, unknown> {
+export function environmentOf(): Environment {
   const nav = (globalThis as { navigator?: Navigator }).navigator
   return {
     userAgent: nav?.userAgent ?? null,
@@ -49,9 +58,11 @@ export function environmentOf(): Record<string, unknown> {
       ).Intl?.DateTimeFormat?.().resolvedOptions().timeZone ?? null,
     // The sign-in screen is where somebody is most likely to be asked for a
     // report, and that address holds the callback's `code` and `state`: the header
-    // is the one part of the file no sink scrubs.
+    // is the one part of the file no sink scrubs. Scrubbed without the length cut a
+    // message gets, because the route and the `?log=` that reproduce a problem are
+    // at the end of a long address.
     href:
-      cleanText((globalThis as { location?: Location }).location?.href ?? '') ||
+      scrubText((globalThis as { location?: Location }).location?.href ?? '') ||
       null
   }
 }

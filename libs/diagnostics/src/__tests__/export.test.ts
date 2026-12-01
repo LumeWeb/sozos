@@ -29,6 +29,22 @@ describe('environmentOf', () => {
   })
 })
 
+describe('environmentOf on a long address', () => {
+  it('keeps the route a report needs, past the length a message is cut at', () => {
+    const route = `#/transfer/${'a'.repeat(400)}?log=sozos.sia%3Ddebug&code=ab12cd`
+    vi.stubGlobal('location', {
+      origin: 'https://sozos.test',
+      href: `https://sozos.test/${route}`
+    })
+    const href = environmentOf().href ?? ''
+    expect(href).toContain('#/transfer/')
+    expect(href).toContain('log=sozos.sia%3Ddebug')
+    expect(href).not.toContain('code=ab12cd')
+    expect(href.length).toBeGreaterThan(300)
+    expect(href).not.toContain('…')
+  })
+})
+
 describe('diagnosticsText', () => {
   it('puts the build in a header the records cannot be read without', () => {
     const text = diagnosticsText([], { app: { build: 'abc' } }, {})
