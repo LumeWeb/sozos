@@ -49,6 +49,27 @@ const HEADER =
  */
 const PHRASE = /\b(?:[a-z]{3,8}\s+){11,}[a-z]{3,8}\b/g
 
+/**
+ * What a report says instead of a value it will not print.
+ *
+ * Named here and nowhere else, so the file spells each marker once: a reader who
+ * greps for `[redacted]` finds the definition and the tests, not fifteen copies.
+ */
+export const MARK = {
+  /** A value that was a secret, or was named like one. */
+  redacted: '[redacted]',
+  /** A value whose type has no printable form here: a function, a symbol. */
+  value: '[value]',
+  /** A reference that points back at something already being cleaned. */
+  cycle: '[cycle]',
+  /** A value deeper than a report is willing to walk. */
+  depth: '[depth]',
+  /** A `Date` whose time is `NaN`. */
+  invalidDate: '[invalid date]',
+  /** Bytes, which are reported by their length and never by their contents. */
+  bytes: (length: number) => `[bytes ${length}]`
+} as const
+
 /** A property whose name says what it is, whatever its value says. */
 const SECRET =
   /phrase|mnemonic|seed|words|app.?_?key|token|authorization|secret|password|cookie|credential|signature/i
@@ -95,10 +116,19 @@ export interface TextRule {
  * call rather than with the configuration, and they run first.
  */
 export const TEXT_RULES: readonly TextRule[] = [
-  { name: 'signed', scrub: (text) => text.replace(SIGNED, '$1[redacted]') },
-  { name: 'header', scrub: (text) => text.replace(HEADER, '$1[redacted]') },
-  { name: 'bearer', scrub: (text) => text.replace(BEARER, '$1[redacted]') },
-  { name: 'phrase', scrub: (text) => text.replace(PHRASE, '[redacted]') }
+  {
+    name: 'signed',
+    scrub: (text) => text.replace(SIGNED, `$1${MARK.redacted}`)
+  },
+  {
+    name: 'header',
+    scrub: (text) => text.replace(HEADER, `$1${MARK.redacted}`)
+  },
+  {
+    name: 'bearer',
+    scrub: (text) => text.replace(BEARER, `$1${MARK.redacted}`)
+  },
+  { name: 'phrase', scrub: (text) => text.replace(PHRASE, MARK.redacted) }
 ]
 
 /**
@@ -139,7 +169,7 @@ function redactLiterals(text: string, secrets: readonly string[]): string {
   for (const secret of secrets) {
     if (secret.length < MIN_SECRET || secret.length > MAX_TEXT) continue
     if (scrubbed.includes(secret))
-      scrubbed = scrubbed.split(secret).join('[redacted]')
+      scrubbed = scrubbed.split(secret).join(MARK.redacted)
   }
   return scrubbed
 }
@@ -160,7 +190,7 @@ function cleanPrimitive(
   // A function here is a LogTape `Lazy`, or a handle that would not survive a
   // clone. Reading it to log it would be the logging causing work.
   if (typeof value === 'function' || typeof value === 'symbol')
-    return { known: true, value: '[value]' }
+    return { known: true, value: MARK.value }
   return { known: false }
 }
 
@@ -168,7 +198,7 @@ function cleanPrimitive(
 function cleanKnownObject(
   value: object,
   depth: number,
-  seen: WeakSet<object>,
+  seen: WeakMap<object, unknown>,
   secrets: readonly string[]
 ):
   | { readonly known: true; readonly value: unknown }
@@ -177,13 +207,13 @@ function cleanKnownObject(
     return {
       known: true,
       value: Number.isNaN(value.getTime())
-        ? '[invalid date]'
+        ? MARK.invalidDate
         : value.toISOString()
     }
   // An app key is a byte array, and a byte array logged as an object of numbers
   // is the key with its name filed off.
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer)
-    return { known: true, value: `[bytes ${value.byteLength}]` }
+    return { known: true, value: MARK.bytes(value.byteLength) }
   if (value instanceof Error)
     return {
       known: true,
@@ -195,7 +225,7 @@ function cleanKnownObject(
       if (Object.keys(cleaned).length >= MAX_ITEMS) break
       const name = typeof key === 'string' ? key : String(key)
       cleaned[name] = SECRET.test(name)
-        ? '[redacted]'
+        ? MARK.redacted
         : cleanValue(inner, depth + 1, seen, secrets)
     }
     return { known: true, value: cleaned }
@@ -214,31 +244,41 @@ function cleanKnownObject(
 function cleanValue(
   value: unknown,
   depth: number,
-  seen: WeakSet<object>,
+  seen: WeakMap<object, unknown>,
   secrets: readonly string[]
 ): unknown {
   const primitive = cleanPrimitive(value, secrets)
   if (primitive.known) return primitive.value
-  if (value === null || typeof value !== 'object') return '[value]'
+  if (value === null || typeof value !== 'object') return MARK.value
   const object = value as object
-  if (seen.has(object)) return '[cycle]'
-  if (depth >= MAX_DEPTH) return '[depth]'
-  seen.add(object)
+  // A value that appears twice — LogTape puts an interpolated name in the message
+  // and in the properties — is cleaned once and reused. What a child that points
+  // back here reads is the placeholder, which is the only `[cycle]` in the record.
+  if (seen.has(object)) return seen.get(object)
+  if (depth >= MAX_DEPTH) return MARK.depth
+  seen.set(object, MARK.cycle)
   const known = cleanKnownObject(object, depth, seen, secrets)
-  if (known.known) return known.value
-  if (Array.isArray(object))
-    return object
+  if (known.known) {
+    seen.set(object, known.value)
+    return known.value
+  }
+  if (Array.isArray(object)) {
+    const cleaned = object
       .slice(0, MAX_ITEMS)
       .map((item) => cleanValue(item, depth + 1, seen, secrets))
+    seen.set(object, cleaned)
+    return cleaned
+  }
   const cleaned: Record<string, unknown> = {}
   for (const [key, inner] of Object.entries(
     object as Record<string, unknown>
   )) {
     if (Object.keys(cleaned).length >= MAX_ITEMS) break
     cleaned[key] = SECRET.test(key)
-      ? '[redacted]'
+      ? MARK.redacted
       : cleanValue(inner, depth + 1, seen, secrets)
   }
+  seen.set(object, cleaned)
   return cleaned
 }
 
@@ -252,7 +292,7 @@ export function redactRecord(
   record: LogRecord,
   secrets: readonly string[] = []
 ): LogRecord {
-  const seen = new WeakSet<object>()
+  const seen = new WeakMap<object, unknown>()
   return {
     ...record,
     message: record.message.map((part) => cleanValue(part, 0, seen, secrets)),
@@ -313,20 +353,28 @@ export function createSecretList(): {
   readonly add: (value: SecretValue | unknown) => void
   readonly values: () => readonly string[]
 } {
-  const held: string[] = []
-  const add = (value: string) => {
-    if (value.length < MIN_SECRET || value.length > MAX_TEXT) return
-    const at = held.indexOf(value)
-    if (at !== -1) held.splice(at, 1)
-    held.push(value)
-    if (held.length > MAX_SECRETS) held.shift()
+  // One entry per value, holding every spelling it can print as. Counting spellings
+  // instead would make a byte key cost three places in a list of eight, so a third
+  // key would evict the first and the first would print in full.
+  const held: (readonly string[])[] = []
+  const worth = (spelling: string) =>
+    spelling.length >= MIN_SECRET && spelling.length <= MAX_TEXT
+  /** What a value can be printed as, or nothing when it is not a secret we spell. */
+  const spellingsFor = (value: SecretValue | unknown): string[] => {
+    if (typeof value === 'string') return [value]
+    if (value instanceof ArrayBuffer || ArrayBuffer.isView(value))
+      return spellingsOf(value)
+    return []
   }
   return {
     add(value) {
-      if (typeof value === 'string') add(value)
-      else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value))
-        for (const spelling of spellingsOf(value)) add(spelling)
+      const kept = [...new Set(spellingsFor(value))].filter(worth)
+      if (kept.length === 0) return
+      const at = held.findIndex((group) => group[0] === kept[0])
+      if (at !== -1) held.splice(at, 1)
+      held.push(kept)
+      if (held.length > MAX_SECRETS) held.shift()
     },
-    values: () => held
+    values: () => held.flat()
   }
 }

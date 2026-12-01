@@ -80,11 +80,14 @@ export function configureDiagnostics(
   const spec = options.spec ?? ''
   const secrets = createSecretList()
   const memory: MemorySink = createMemorySink(options.size ?? DEFAULT_SIZE)
-  // The window keeps what was logged, not what could be printed at that moment:
-  // a key typed a minute from now has to be able to scrub a record from a minute
-  // ago, so the scrub happens when the records are read, not when they are held.
-  const sinks: Record<string, Sink> = { [MEMORY]: memory }
-  const reached: Sink[] = [memory]
+  // What the window holds is a bounded copy: a record is the caller's object, and a
+  // shard buffer is 64 MB, so the shape and the length are settled on the way in.
+  // What it does not settle on the way in is the named secrets — a key typed a
+  // minute from now has to scrub a record from a minute ago — so those are applied
+  // when the records are read.
+  const bounded = redacting(memory, () => [])
+  const sinks: Record<string, Sink> = { [MEMORY]: bounded }
+  const reached: Sink[] = [bounded]
   if (options.console !== false) {
     sinks[CONSOLE] = redacting(consoleWithTrail(), secrets.values)
     reached.push(sinks[CONSOLE])

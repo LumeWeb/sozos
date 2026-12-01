@@ -163,3 +163,30 @@ describe('a key the app holds as bytes', () => {
     expect(app.records()[0]?.message.join('')).toContain('handle 4')
   })
 })
+
+/**
+ * A key is one secret even when it is spelled three ways, so the number of keys the
+ * logger remembers must not depend on how many spellings each one costs.
+ */
+describe('several keys, each held as bytes', () => {
+  const key = (seed: number) =>
+    Uint8Array.from({ length: 8 }, (_, at) => (seed + at) % 256)
+
+  it('keeps every one of them', () => {
+    const keys = [key(0x10), key(0x30), key(0x50)]
+    const app = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    for (const bytes of keys) app.suspect(bytes)
+    getLogger(['sozos', 'sia']).debug(
+      keys.map((bytes) => Buffer.from(bytes).toString('hex')).join(' ')
+    )
+    const text = app.records()[0]?.message.join('') ?? ''
+    for (const bytes of keys)
+      expect(text, Buffer.from(bytes).toString('hex')).not.toContain(
+        Buffer.from(bytes).toString('hex')
+      )
+  })
+})

@@ -5,6 +5,11 @@ import { scrubText } from './redact'
 /** How long a downloaded report's URL stays alive after the click. */
 const REVOKE_AFTER_MS = 60_000
 
+/** The three names a report carries: its kind in the header, its type, its file. */
+export const REPORT_KIND = 'sozos-diagnostics'
+export const REPORT_MIME = 'application/x-ndjson'
+export const REPORT_FILE = `${REPORT_KIND}.jsonl`
+
 /** What a tab can say about itself, and what a reader asks for first. */
 export interface Environment {
   readonly userAgent: string | null
@@ -36,7 +41,7 @@ export function diagnosticsText(
 ): string {
   const format = getJsonLinesFormatter()
   const header = JSON.stringify({
-    kind: 'sozos-diagnostics',
+    kind: REPORT_KIND,
     at: new Date().toISOString(),
     app: context.app ?? null,
     spec: context.spec ?? null,
@@ -76,15 +81,13 @@ export function environmentOf(): Environment {
 export function downloadDiagnostics(
   diagnostics: Diagnostics,
   context: ReportContext = {},
-  filename = 'sozos-diagnostics.jsonl'
+  filename = REPORT_FILE
 ): void {
   const text = diagnosticsText(diagnostics.records(), {
     ...context,
     spec: context.spec ?? diagnostics.spec
   })
-  const url = URL.createObjectURL(
-    new Blob([text], { type: 'application/x-ndjson' })
-  )
+  const url = URL.createObjectURL(new Blob([text], { type: REPORT_MIME }))
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = filename
