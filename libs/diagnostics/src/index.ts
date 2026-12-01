@@ -22,7 +22,7 @@ export {
   type ResolvedSpec,
   type SpecSources
 } from './enable'
-export { cleanText, redactRecord, redacting } from './redact'
+export { cleanText, createSecretList, redactRecord, redacting } from './redact'
 export { createMemorySink, DEFAULT_SIZE, type MemorySink } from './memory'
 export {
   attachWorkerLogging,

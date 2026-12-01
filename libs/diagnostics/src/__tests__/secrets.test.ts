@@ -58,3 +58,27 @@ describe('a report', () => {
     )
   })
 })
+
+/**
+ * The phrase is only known once somebody types it, long after the logger was
+ * configured: a report written after that must not carry it either.
+ */
+describe('a secret remembered after configuration', () => {
+  it('never reaches the record window, even in prose', () => {
+    const diagnostics = configureDiagnostics({
+      spec: 'sozos=debug',
+      console: false
+    })
+    diagnostics.suspect('quiet lemon basket')
+    getLogger(['sozos', 'sia', 'access']).warning(
+      'registration refused for quiet lemon basket'
+    )
+    const text = diagnosticsText(
+      diagnostics.records(),
+      { app: { build: 'test' } },
+      {}
+    )
+    expect(text).toContain('registration refused for')
+    expect(text).not.toContain('quiet lemon basket')
+  })
+})

@@ -7,7 +7,7 @@ import {
   type Sink
 } from '@logtape/logtape'
 import { createMemorySink, DEFAULT_SIZE, type MemorySink } from './memory'
-import { redacting } from './redact'
+import { createSecretList, redacting } from './redact'
 import {
   attachWorkerLogging,
   recordFromWire,
@@ -45,6 +45,11 @@ export interface Diagnostics {
   readonly spec: string
   readonly records: () => readonly LogRecord[]
   readonly receive: (record: WireRecord) => void
+  /**
+   * Names a value the logger must never write: a recovery phrase, an app key, a
+   * token. A message may quote it under a key that says nothing about what it is.
+   */
+  readonly suspect: (value: unknown) => void
   /** Watches a worker for as long as it lives. Returns the way to stop. */
   readonly watch: (worker: WorkerMessages) => () => void
   readonly clear: () => void
@@ -73,16 +78,17 @@ export function configureDiagnostics(
   options: DiagnosticsOptions = {}
 ): Diagnostics {
   const spec = options.spec ?? ''
+  const secrets = createSecretList()
   const memory: MemorySink = createMemorySink(options.size ?? DEFAULT_SIZE)
-  const window = redacting(memory)
+  const window = redacting(memory, secrets.values)
   const sinks: Record<string, Sink> = { [MEMORY]: window }
   const reached: Sink[] = [window]
   if (options.console !== false) {
-    sinks[CONSOLE] = redacting(consoleWithTrail())
+    sinks[CONSOLE] = redacting(consoleWithTrail(), secrets.values)
     reached.push(sinks[CONSOLE])
   }
   if (options.sink) {
-    sinks[EXTRA] = redacting(options.sink)
+    sinks[EXTRA] = redacting(options.sink, secrets.values)
     reached.push(sinks[EXTRA])
   }
   const ids = Object.keys(sinks)
@@ -98,6 +104,7 @@ export function configureDiagnostics(
     },
     watch: (worker) =>
       attachWorkerLogging(worker, (wire) => diagnostics.receive(wire)),
+    suspect: secrets.add,
     clear: memory.clear
   }
   current = diagnostics
