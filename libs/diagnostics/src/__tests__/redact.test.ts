@@ -260,6 +260,18 @@ describe('the credentials this app carries', () => {
       )
   })
 
+  it('redacts a header dump that was serialized as JSON', () => {
+    const dump = JSON.stringify({
+      Authorization: 'Bearer sl.Bv9xQ2ZabcDEF',
+      'X-Api-Key': 'k-0xdeadbeef01',
+      Cookie: 'sid=abc123def456',
+      'Content-Type': 'application/json'
+    })
+    const cleaned = cleanText(dump)
+    expect(cleaned).not.toMatch(/sl\.Bv9x|0xdeadbeef01|abc123def456/)
+    expect(cleaned).toContain('application/json')
+  })
+
   it('redacts the account words under any name they are stored under', () => {
     const words =
       'abandon ability able about above absent absorb abstract absurd abuse access accident'

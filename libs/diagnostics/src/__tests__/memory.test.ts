@@ -127,3 +127,35 @@ describe('a value that appears twice in one record', () => {
     expect(JSON.stringify(app.records()[0]?.properties)).toContain('[cycle]')
   })
 })
+
+/**
+ * A secret learned after the fact has to still be in the window when it is learned,
+ * so the length kept is longer than the length printed. Clipping to the printed
+ * length on the way in leaves the first characters of a secret in the report and
+ * nothing for `suspect` to match later.
+ */
+describe('a string longer than a message is allowed to be', () => {
+  it('is kept long enough to find a secret that straddles the print cut', () => {
+    const app = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    // A key that no pattern can recognise, straddling the cut: a window that keeps
+    // only the 300 characters a report prints hands back its first twenty
+    // characters and leaves `suspect` nothing to match.
+    const key = '9f3a'.repeat(10)
+    const straddling = `${'x'.repeat(280)} ${key} ${'y'.repeat(400)}`
+    getLogger(['sozos', 'destination']).debug('{text}', {
+      text: straddling
+    })
+    app.suspect(key)
+
+    const text = String(app.records()[0]?.properties.text)
+    expect(text).not.toContain(key.slice(0, 15))
+    expect(text).toContain('[redacted]')
+    // 300 characters and the ellipsis that says there were more.
+    expect(text.length).toBeLessThanOrEqual(301)
+    expect(text.endsWith('…')).toBe(true)
+  })
+})

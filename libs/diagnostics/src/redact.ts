@@ -37,7 +37,7 @@ const BEARER = /(Bearer\s+)[\w.~+/=-]{8,}/gi
  * name in front of it. HTTP logging is how this reaches a report.
  */
 const HEADER =
-  /((?:^|[\s,{])(?:x-[\w-]+|authorization|proxy-authorization|cookie|set-cookie):\s*)[^\r\n,}]+/gi
+  /((?:^|[\s,{"])"?(?:x-[\w-]+|authorization|proxy-authorization|cookie|set-cookie|api-key)"?\s*:\s*)("[^"]*"|[^\r\n,}]+)/gi
 
 /**
  * The account words, when nothing in front of them names them.
@@ -76,6 +76,16 @@ const SECRET =
 
 /** Long enough for a provider's sentence, short enough to read in a report. */
 const MAX_TEXT = 300
+
+/**
+ * How much of a string the window keeps.
+ *
+ * Longer than what a report prints, because a secret learned after the record was
+ * logged has to still be in the window when it is learned: clipping to the printed
+ * length on the way in would leave the first characters of a phrase in the report
+ * and nothing for `suspect` to replace.
+ */
+export const MAX_STORED_TEXT = 2_000
 
 /** Deep enough for the objects this app logs, shallow enough to stay bounded. */
 const MAX_DEPTH = 4
@@ -148,14 +158,14 @@ export function scrubText(
   )
 }
 
+/** The text scrubbed, then cut to `limit` for whatever is about to print it. */
 export function cleanText(
   text: string,
-  secrets: readonly string[] = []
+  secrets: readonly string[] = [],
+  limit: number = MAX_TEXT
 ): string {
   const scrubbed = scrubText(text, secrets)
-  return scrubbed.length > MAX_TEXT
-    ? `${scrubbed.slice(0, MAX_TEXT)}…`
-    : scrubbed
+  return scrubbed.length > limit ? `${scrubbed.slice(0, limit)}…` : scrubbed
 }
 
 /**
@@ -176,12 +186,13 @@ function redactLiterals(text: string, secrets: readonly string[]): string {
 
 function cleanPrimitive(
   value: unknown,
-  secrets: readonly string[]
+  secrets: readonly string[],
+  limit: number
 ):
   | { readonly known: true; readonly value: unknown }
   | { readonly known: false } {
   if (typeof value === 'string')
-    return { known: true, value: cleanText(value, secrets) }
+    return { known: true, value: cleanText(value, secrets, limit) }
   if (value === null || value === undefined) return { known: true, value }
   if (typeof value === 'number' || typeof value === 'boolean')
     return { known: true, value }
@@ -199,7 +210,8 @@ function cleanKnownObject(
   value: object,
   depth: number,
   seen: WeakMap<object, unknown>,
-  secrets: readonly string[]
+  secrets: readonly string[],
+  limit: number
 ):
   | { readonly known: true; readonly value: unknown }
   | { readonly known: false } {
@@ -217,7 +229,10 @@ function cleanKnownObject(
   if (value instanceof Error)
     return {
       known: true,
-      value: { name: value.name, message: cleanText(value.message, secrets) }
+      value: {
+        name: value.name,
+        message: cleanText(value.message, secrets, limit)
+      }
     }
   if (value instanceof Map) {
     const cleaned: Record<string, unknown> = {}
@@ -226,7 +241,7 @@ function cleanKnownObject(
       const name = typeof key === 'string' ? key : String(key)
       cleaned[name] = SECRET.test(name)
         ? MARK.redacted
-        : cleanValue(inner, depth + 1, seen, secrets)
+        : cleanValue(inner, depth + 1, seen, secrets, limit)
     }
     return { known: true, value: cleaned }
   }
@@ -234,7 +249,7 @@ function cleanKnownObject(
     const cleaned: unknown[] = []
     for (const inner of value) {
       if (cleaned.length >= MAX_ITEMS) break
-      cleaned.push(cleanValue(inner, depth + 1, seen, secrets))
+      cleaned.push(cleanValue(inner, depth + 1, seen, secrets, limit))
     }
     return { known: true, value: cleaned }
   }
@@ -245,9 +260,10 @@ function cleanValue(
   value: unknown,
   depth: number,
   seen: WeakMap<object, unknown>,
-  secrets: readonly string[]
+  secrets: readonly string[],
+  limit: number
 ): unknown {
-  const primitive = cleanPrimitive(value, secrets)
+  const primitive = cleanPrimitive(value, secrets, limit)
   if (primitive.known) return primitive.value
   if (value === null || typeof value !== 'object') return MARK.value
   const object = value as object
@@ -257,7 +273,7 @@ function cleanValue(
   if (seen.has(object)) return seen.get(object)
   if (depth >= MAX_DEPTH) return MARK.depth
   seen.set(object, MARK.cycle)
-  const known = cleanKnownObject(object, depth, seen, secrets)
+  const known = cleanKnownObject(object, depth, seen, secrets, limit)
   if (known.known) {
     seen.set(object, known.value)
     return known.value
@@ -265,7 +281,7 @@ function cleanValue(
   if (Array.isArray(object)) {
     const cleaned = object
       .slice(0, MAX_ITEMS)
-      .map((item) => cleanValue(item, depth + 1, seen, secrets))
+      .map((item) => cleanValue(item, depth + 1, seen, secrets, limit))
     seen.set(object, cleaned)
     return cleaned
   }
@@ -276,7 +292,7 @@ function cleanValue(
     if (Object.keys(cleaned).length >= MAX_ITEMS) break
     cleaned[key] = SECRET.test(key)
       ? MARK.redacted
-      : cleanValue(inner, depth + 1, seen, secrets)
+      : cleanValue(inner, depth + 1, seen, secrets, limit)
   }
   seen.set(object, cleaned)
   return cleaned
@@ -290,16 +306,22 @@ function cleanValue(
  */
 export function redactRecord(
   record: LogRecord,
-  secrets: readonly string[] = []
+  secrets: readonly string[] = [],
+  limit: number = MAX_TEXT
 ): LogRecord {
   const seen = new WeakMap<object, unknown>()
   return {
     ...record,
-    message: record.message.map((part) => cleanValue(part, 0, seen, secrets)),
-    properties: cleanValue(record.properties, 0, seen, secrets) as Record<
-      string,
-      unknown
-    >
+    message: record.message.map((part) =>
+      cleanValue(part, 0, seen, secrets, limit)
+    ),
+    properties: cleanValue(
+      record.properties,
+      0,
+      seen,
+      secrets,
+      limit
+    ) as Record<string, unknown>
   }
 }
 
@@ -313,9 +335,10 @@ export function redactRecord(
  */
 export function redacting(
   sink: Sink,
-  secrets: () => readonly string[] = () => []
+  secrets: () => readonly string[] = () => [],
+  limit: number = MAX_TEXT
 ): Sink {
-  return (record: LogRecord) => sink(redactRecord(record, secrets()))
+  return (record: LogRecord) => sink(redactRecord(record, secrets(), limit))
 }
 
 /**

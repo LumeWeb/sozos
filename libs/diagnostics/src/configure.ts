@@ -7,7 +7,12 @@ import {
   type Sink
 } from '@logtape/logtape'
 import { createMemorySink, DEFAULT_SIZE, type MemorySink } from './memory'
-import { createSecretList, redacting, redactRecord } from './redact'
+import {
+  createSecretList,
+  MAX_STORED_TEXT,
+  redacting,
+  redactRecord
+} from './redact'
 import {
   attachWorkerLogging,
   recordFromWire,
@@ -85,7 +90,7 @@ export function configureDiagnostics(
   // What it does not settle on the way in is the named secrets — a key typed a
   // minute from now has to scrub a record from a minute ago — so those are applied
   // when the records are read.
-  const bounded = redacting(memory, () => [])
+  const bounded = redacting(memory, () => [], MAX_STORED_TEXT)
   const sinks: Record<string, Sink> = { [MEMORY]: bounded }
   const reached: Sink[] = [bounded]
   if (options.console !== false) {
