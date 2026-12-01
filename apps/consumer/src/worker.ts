@@ -8,6 +8,7 @@
  * the run answers for the credential registration minted.
  */
 import { expose } from 'comlink'
+import { installWorkerForwarder } from '@sozos/diagnostics/worker'
 import {
   createMockAuth,
   createMockPackedSdk,
@@ -41,6 +42,9 @@ self.addEventListener(
     self.removeEventListener('message', bind)
     const config = event.data.binding
     const auth = createMockAuth(config.registration, config.credential)
+    // The harness worker logs through the same channel the shipped one does, so a
+    // harness run exercises the forwarding rather than only the main thread.
+    installWorkerForwarder()
     expose(
       createWorkerApi({
         initialize: async () => {},

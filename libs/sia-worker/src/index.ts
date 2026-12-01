@@ -1,5 +1,6 @@
 /** Main-thread session facades; the worker owns native SDK state and stream admission. */
 import * as Comlink from 'comlink'
+import { currentDiagnostics, SPEC_KEY, workerLogSpec } from '@sozos/diagnostics'
 import { isAdmissionRejected } from './admission'
 export { isAdmissionRejected } from './admission'
 import { ownSource } from './owned-source'
@@ -131,6 +132,7 @@ export class BrowserSiaTransport implements SiaTransport {
     | undefined
   private connecting = false
   private sessionIds = new WeakMap<SiaPackedWriter, SessionId>()
+  private stopLogging: (() => void) | undefined
 
   constructor(
     private endpoint = DEFAULT_INDEXER_URL,
@@ -142,6 +144,12 @@ export class BrowserSiaTransport implements SiaTransport {
         type: 'module'
       })
     this.api = Comlink.wrap<WorkerApi>(this.worker)
+    // A worker is a separate module instance with no configuration of its own:
+    // it is told what to send, and its records arrive through the same sinks as
+    // this thread's. Messages are ordered, so this lands before the first RPC.
+    const spec = workerLogSpec()
+    if (spec !== '') this.worker.postMessage({ [SPEC_KEY]: spec })
+    this.stopLogging = currentDiagnostics()?.watch(this.worker)
   }
   /**
    * Shard uploads are reported from inside the worker, where the SDK lives:
@@ -501,6 +509,8 @@ export class BrowserSiaTransport implements SiaTransport {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.stopLogging?.()
+    this.stopLogging = undefined
     this.closed.abort(
       new Error(
         'The Sia connection closed. Pending file outcomes are unknown. Check your Sia app before trying again.'
