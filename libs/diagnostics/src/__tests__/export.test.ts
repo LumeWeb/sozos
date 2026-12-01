@@ -48,8 +48,40 @@ describe('diagnosticsText', () => {
 describe('downloadDiagnostics', () => {
   it('revokes the blob URL only after the click has been read', () => {
     vi.useFakeTimers()
+    const order: string[] = []
     const revoked: string[] = []
     const clicked: string[] = []
+    vi.stubGlobal('URL', {
+      createObjectURL: () => 'blob:report',
+      revokeObjectURL: (url: string) => {
+        order.push('revoke')
+        revoked.push(url)
+      }
+    })
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        href: '',
+        download: '',
+        rel: '',
+        click: () => {
+          order.push('click')
+          clicked.push('click')
+        }
+      })
+    })
+
+    downloadDiagnostics(empty(), {})
+
+    expect(clicked).toEqual(['click'])
+    expect(revoked).toEqual([])
+    vi.advanceTimersByTime(120_000)
+    expect(revoked).toEqual(['blob:report'])
+    expect(order).toEqual(['click', 'revoke'])
+  })
+
+  it('still revokes when the click throws, instead of leaking the blob', () => {
+    vi.useFakeTimers()
+    const revoked: string[] = []
     vi.stubGlobal('URL', {
       createObjectURL: () => 'blob:report',
       revokeObjectURL: (url: string) => revoked.push(url)
@@ -59,14 +91,13 @@ describe('downloadDiagnostics', () => {
         href: '',
         download: '',
         rel: '',
-        click: () => clicked.push('click')
+        click: () => {
+          throw new Error('the anchor refused')
+        }
       })
     })
 
-    downloadDiagnostics(empty(), {})
-
-    expect(clicked).toEqual(['click'])
-    expect(revoked).toEqual([])
+    expect(() => downloadDiagnostics(empty(), {})).toThrow('the anchor refused')
     vi.advanceTimersByTime(120_000)
     expect(revoked).toEqual(['blob:report'])
   })

@@ -78,8 +78,13 @@ export function downloadDiagnostics(
   anchor.href = url
   anchor.download = filename
   anchor.rel = 'noopener'
-  anchor.click()
-  // Not in this task: a browser that reads the blob on the next one finds the URL
-  // gone and saves an empty file, which is the one outcome this path cannot have.
-  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
+  // Not revoked in this task: a browser that reads the blob on the next one finds
+  // the URL gone and saves an empty file, which is the one outcome this path cannot
+  // have. The `finally` is for the other outcome — a click that throws would
+  // otherwise leave the blob alive for the lifetime of the tab.
+  try {
+    anchor.click()
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
+  }
 }
