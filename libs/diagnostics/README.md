@@ -48,6 +48,12 @@ fields, bearer tokens, anything named like a phrase or a key, errors reduced to
 their name and message, and long strings cut. A report is a file a person may hand
 to somebody else.
 
+The text rules live in one list, `TEXT_RULES` in `src/redact.ts`, applied in the
+order they appear; a test gives each rule a sample and fails a rule that arrives
+without one. A rule is scrubbed at most once: `cleanText(cleanText(x))` is
+`cleanText(x)`, because a record is scrubbed when a worker forwards it and again
+when a report is written.
+
 The window and the console trail keep what was logged and scrub what they are
 asked for, rather than scrubbing as a record arrives — a key typed a minute from
 now has to be able to clean a record from a minute ago, and `suspect(value)` is how

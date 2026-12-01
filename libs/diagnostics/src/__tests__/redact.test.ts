@@ -1,6 +1,6 @@
 import type { LogRecord } from '@logtape/logtape'
 import { describe, expect, it } from 'vitest'
-import { cleanText, redactRecord, redacting } from '../redact'
+import { cleanText, redactRecord, redacting, TEXT_RULES } from '../redact'
 
 const recordWith = (
   properties: Record<string, unknown>,
@@ -24,8 +24,9 @@ describe('cleanText', () => {
   })
 
   it('drops a bearer token that was copied into a message', () => {
+    // The header rule takes the whole value, scheme word included.
     expect(cleanText('Authorization: Bearer abcdefghijklmnop')).toBe(
-      'Authorization: Bearer [redacted]'
+      'Authorization: [redacted]'
     )
   })
 
@@ -204,5 +205,154 @@ describe('a value the app calls a secret', () => {
     expect(record.properties).toEqual({
       note: 'a message about abc and about nothing'
     })
+  })
+})
+
+/**
+ * The shapes this app's own credentials actually travel in.
+ *
+ * Each line here came from a real seam: a provider's refusal quoting its URL, a
+ * callback carrying a `code`, a request whose headers somebody logged, and the
+ * three encodings a URL arrives in when it has been through a proxy, an HTML
+ * attribute or a JSON body.
+ */
+describe('the credentials this app carries', () => {
+  const leaksNothing = (text: string) => cleanText(text)
+
+  it('redacts a signed provider URL, however it was encoded on the way', () => {
+    const shapes = [
+      'https://p.example/api?sv=0xdeadbeef01&sc=0x1234&page=2',
+      '{"url":"https://p.example/api?sv=0xdeadbeef01\\u0026page=2"}',
+      'https://p.example/api%3Fsv%3D0xdeadbeef01%26page%3D2',
+      'https://p.example/api?sv=0xdeadbeef01&amp;page=2',
+      'https://p.example/api;sv=0xdeadbeef01;page=2'
+    ]
+    for (const shape of shapes) {
+      const cleaned = leaksNothing(shape)
+      expect(cleaned, shape).not.toContain('0xdeadbeef01')
+      expect(cleaned, shape).toContain('[redacted]')
+    }
+  })
+
+  it('redacts a credential in a query string, named any of the ways it is named', () => {
+    for (const param of [
+      'token',
+      'sig',
+      'signature',
+      'key',
+      'api_key',
+      'client_secret'
+    ])
+      expect(
+        leaksNothing(`https://p.example/cb?${param}=0xdeadbeef01`),
+        param
+      ).toBe(`https://p.example/cb?${param}=[redacted]`)
+  })
+
+  it('redacts a header dump, which spells a credential with no parameter', () => {
+    for (const header of [
+      'X-Sia-Signature: 0xdeadbeef0123456789',
+      'Authorization: Bearer sl.Bv9xQ2ZabcDEF',
+      'Cookie: sid=abc123def456'
+    ])
+      expect(leaksNothing(header), header).not.toMatch(
+        /0xdeadbeef|sl\.Bv9x|abc123def/
+      )
+  })
+
+  it('redacts the account words under any name they are stored under', () => {
+    const words =
+      'abandon ability able about above absent absorb abstract absurd abuse access accident'
+    for (const key of ['phrase', 'mnemonic', 'seed', 'words'])
+      expect(
+        redactRecord(recordWith({ [key]: words }), []).properties[key],
+        key
+      ).toBe('[redacted]')
+  })
+})
+
+/**
+ * The account words are the one secret with no parameter name, no header and no
+ * colophon: somebody pastes them in, or a seam interpolates them into a sentence.
+ * A run of twelve or more short lowercase words is what that looks like, and
+ * ordinary English breaks the run on "a", "to", "of" and "is".
+ */
+describe('a recovery phrase with no name in front of it', () => {
+  const words =
+    'abandon ability able about above absent absorb abstract absurd abuse access accident'
+
+  it('is redacted in the middle of a sentence', () => {
+    const cleaned = cleanText(`account ready: ${words}, keep them safe`)
+    expect(cleaned).not.toContain('abandon')
+    expect(cleaned).toContain('[redacted]')
+  })
+
+  it('is redacted in the longer sets a wallet can generate', () => {
+    const longer = `${words} account accuse achieve acid acoustic acquire across act action actor`
+    expect(cleanText(longer)).toBe('[redacted]')
+  })
+
+  it('leaves an ordinary sentence alone', () => {
+    const sentence =
+      'the destination refused the connection and the app said to wait before trying again'
+    expect(cleanText(sentence)).toBe(sentence)
+  })
+
+  it('leaves a short run of words alone', () => {
+    const short =
+      'abandon ability able about above absent absorb abstract absurd abuse'
+    expect(cleanText(short)).toBe(short)
+  })
+})
+
+/**
+ * A rule with no sample is a rule nobody has seen work, and a new one cannot land
+ * without proving it. The names are the list's own, so a rename shows up here too.
+ */
+describe('the text rule list', () => {
+  const samples: Record<string, { input: string; gone: string }> = {
+    signed: {
+      input: 'https://p.example/api?sv=0xdeadbeef01',
+      gone: '0xdeadbeef01'
+    },
+    header: {
+      input: 'X-Sia-Signature: 0xdeadbeef0123456789',
+      gone: '0xdeadbeef0123456789'
+    },
+    bearer: {
+      input: 'copied Bearer sl.Bv9xQ2ZabcDEF here',
+      gone: 'sl.Bv9xQ2ZabcDEF'
+    },
+    phrase: {
+      input:
+        'abandon ability able about above absent absorb abstract absurd abuse access accident',
+      gone: 'abandon'
+    }
+  }
+
+  it('has a sample for every rule', () => {
+    expect(Object.keys(samples).sort()).toEqual(
+      TEXT_RULES.map((rule) => rule.name).sort()
+    )
+  })
+
+  it('redacts what each sample carries', () => {
+    for (const [name, sample] of Object.entries(samples)) {
+      const cleaned = cleanText(sample.input)
+      expect(cleaned, name).not.toContain(sample.gone)
+      expect(cleaned, name).toContain('[redacted]')
+    }
+  })
+
+  it('is done when it is done, so a record scrubbed twice reads the same', () => {
+    // A record is scrubbed once when a worker forwards it and again when a report
+    // is written; a rule that keeps chewing would make those two disagree.
+    for (const [name, sample] of Object.entries(samples)) {
+      const once = cleanText(sample.input)
+      expect(cleanText(once), name).toBe(once)
+    }
+    expect(cleanText('Authorization: Bearer abcdefghijklmnop')).toBe(
+      'Authorization: [redacted]'
+    )
   })
 })

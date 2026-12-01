@@ -7,15 +7,51 @@ import type { LogRecord, Sink } from '@logtape/logtape'
  * signatures. LogTape's formatters escape control characters; they have no reason
  * to know what a signature looks like, so this file does.
  */
-const SIGNED =
-  /([?&;](?:sv|sc|ss|code|state|access_token|refresh_token|id_token)=)[^&;\s"']*/gi
+/**
+ * A separator as it arrives: a URL, an HTML attribute, a percent-encoded pair, or
+ * a JSON body that escaped the ampersand on the way through.
+ */
+const SEPARATOR = String.raw`[?&;]|&amp;|%3F|%26|\\u0026`
+
+/** The parameter names that carry a signature or a credential. */
+const PARAM =
+  'sv|sc|ss|code|state|token|access_token|refresh_token|id_token|sig|signature|key|api_?key|client_secret|password|session'
+
+/**
+ * A signed field and the value after it.
+ *
+ * The value runs to the next plain separator and no further, so an encoded URL
+ * loses the rest of its query along with the signature. Losing `&page=2` from a
+ * report costs nothing; printing a signature costs the app its access.
+ */
+const SIGNED = new RegExp(
+  String.raw`((?:${SEPARATOR})\s*(?:${PARAM})(?:=|%3D))[^&;\s"'<>]*`,
+  'gi'
+)
 
 /** A bearer token, wherever a header was copied into a message. */
 const BEARER = /(Bearer\s+)[\w.~+/=-]{8,}/gi
 
+/**
+ * A header dump, which is the one place a credential is spelled with no parameter
+ * name in front of it. HTTP logging is how this reaches a report.
+ */
+const HEADER =
+  /((?:^|[\s,{])(?:x-[\w-]+|authorization|proxy-authorization|cookie|set-cookie):\s*)[^\r\n,}]+/gi
+
+/**
+ * The account words, when nothing in front of them names them.
+ *
+ * A recovery phrase is twelve or more short lowercase words in a row. Ordinary
+ * English breaks the run on `a`, `to`, `of` and `is`, which is what keeps this from
+ * redacting a sentence; losing one line of a report to a false positive costs
+ * nothing, and printing a phrase costs the account.
+ */
+const PHRASE = /\b(?:[a-z]{3,8}\s+){11,}[a-z]{3,8}\b/g
+
 /** A property whose name says what it is, whatever its value says. */
 const SECRET =
-  /phrase|app.?_?key|token|authorization|secret|password|cookie|credential|signature/i
+  /phrase|mnemonic|seed|words|app.?_?key|token|authorization|secret|password|cookie|credential|signature/i
 
 /** Long enough for a provider's sentence, short enough to read in a report. */
 const MAX_TEXT = 300
@@ -36,13 +72,43 @@ const MIN_SECRET = 8
 /** How many remembered values are worth checking on every string. */
 const MAX_SECRETS = 8
 
+/** One thing a string can say that has to be replaced before it is printed. */
+export interface TextRule {
+  /** The name a test and a comment can point at. */
+  readonly name: string
+  readonly scrub: (text: string) => string
+}
+
+/**
+ * Every text rule, in the order they apply.
+ *
+ * A rule is a named function rather than a line in a chain, so a test can point at
+ * the one that stopped working and a new rule is one entry here. The tests give
+ * every rule a sample, and fail a rule that arrives without one.
+ *
+ * The rules are independent: each one's output is already redacted to the next, so
+ * applying the list twice is the same as applying it once — which matters, because
+ * a record is scrubbed again when a report is written. A rule that overlaps an
+ * earlier one has to keep that true, and say so here.
+ *
+ * The literal values the app has named are not in the list: they arrive with each
+ * call rather than with the configuration, and they run first.
+ */
+export const TEXT_RULES: readonly TextRule[] = [
+  { name: 'signed', scrub: (text) => text.replace(SIGNED, '$1[redacted]') },
+  { name: 'header', scrub: (text) => text.replace(HEADER, '$1[redacted]') },
+  { name: 'bearer', scrub: (text) => text.replace(BEARER, '$1[redacted]') },
+  { name: 'phrase', scrub: (text) => text.replace(PHRASE, '[redacted]') }
+]
+
 export function cleanText(
   text: string,
   secrets: readonly string[] = []
 ): string {
-  const scrubbed = redactLiterals(text, secrets)
-    .replace(SIGNED, '$1[redacted]')
-    .replace(BEARER, '$1[redacted]')
+  const scrubbed = TEXT_RULES.reduce(
+    (held, rule) => rule.scrub(held),
+    redactLiterals(text, secrets)
+  )
   return scrubbed.length > MAX_TEXT
     ? `${scrubbed.slice(0, MAX_TEXT)}…`
     : scrubbed
