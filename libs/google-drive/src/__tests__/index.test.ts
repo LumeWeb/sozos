@@ -879,6 +879,38 @@ describe('GoogleDriveProvider', () => {
       expect(requestAccessToken).toHaveBeenCalled()
     })
 
+    it('stops waiting when the sign-in is cancelled, and a late token does not connect', async () => {
+      const requestAccessToken = vi.fn()
+      const initTokenClient = vi.fn().mockReturnValue({ requestAccessToken })
+
+      vi.stubGlobal('google', {
+        accounts: {
+          oauth2: { initTokenClient }
+        }
+      })
+
+      const provider = new GoogleDriveProvider({
+        clientId: 'test-client-id'
+      })
+
+      const controller = new AbortController()
+      const pending = provider.authenticate(controller.signal)
+      controller.abort()
+
+      await expect(pending).rejects.toThrow('Sign-in cancelled')
+
+      // The window the person closed answers anyway; the drive stays unconnected.
+      initTokenClient.mock.calls[0]![0]!.callback({
+        access_token: 'late-token',
+        expires_in: 3600,
+        scope: 'https://www.googleapis.com/auth/drive.readonly'
+      })
+      const fetchMock = vi.fn(async () => new Response(null, { status: 500 }))
+      vi.stubGlobal('fetch', fetchMock)
+      await expect(collectItems(provider.listFolder('root'))).rejects.toThrow()
+      expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('late-token')
+    })
+
     it('refreshAuth requests token with empty prompt for silent refresh', async () => {
       const requestAccessToken = vi.fn()
       const initTokenClient = vi.fn().mockReturnValue({ requestAccessToken })

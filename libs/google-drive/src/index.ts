@@ -30,6 +30,7 @@ import {
   missingVariable,
   parseCloudTimestamp,
   SignInKind,
+  untilAborted,
   type CloudProvider,
   type CloudProviderPlugin,
   type KyInstance
@@ -158,8 +159,13 @@ export class GoogleDriveProvider implements CloudProvider {
     return loadGoogleIdentity()
   }
 
-  async authenticate(): Promise<AuthSession> {
-    const session = await this.#requestToken({ prompt: 'consent' })
+  async authenticate(signal?: AbortSignal): Promise<AuthSession> {
+    // The token client owns the window and offers no way to close it; what this
+    // build can do is stop waiting and say what every other drive says.
+    const session = await untilAborted(
+      this.#requestToken({ prompt: 'consent' }),
+      signal
+    )
     this.restoreSession(session)
     return session
   }
