@@ -28,6 +28,7 @@ const expect = (ok, message) => {
 
 const index = read('index.html')
 const bridge = read('redirect.html')
+const relay = read('popup-relay.html')
 const headers = read('_headers')
 
 // The policy travels inside the document for a gateway that sets none of its own,
@@ -68,6 +69,13 @@ expect(
   'the OneDrive bridge carries the app policy, which nothing here can exercise'
 )
 
+// The relay page is the other document with its own job, and the app's policy
+// there would name sources it may not reach.
+expect(
+  !relay.includes('Content-Security-Policy'),
+  "MSAL's relay page carries the app policy, which it may not follow"
+)
+
 // The pair, in file order: the broad rule first, the detach after it.
 const coop = headers.indexOf(
   'Cross-Origin-Opener-Policy: same-origin-allow-popups'
@@ -84,6 +92,12 @@ expect(
 expect(
   /\/redirect\.html\n\s+! Cross-Origin-Opener-Policy/.test(headers),
   '_headers detaches the policy somewhere other than the bridge block'
+)
+// The relay page needs the same detach for the same reason: it reads whether the
+// Microsoft window is still open, and COOP is what forbids that read.
+expect(
+  /\/popup-relay\.html\n\s+! Cross-Origin-Opener-Policy/.test(headers),
+  "_headers serves MSAL's relay page with the policy it cannot work under"
 )
 expect(
   headers.includes('immutable'),

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Signing in to OneDrive</title>
+  </head>
+  <body>
+    <p>Opening Microsoft sign-in…</p>
+    <!--
+      MSAL opens this page instead of the provider, so the window that watches
+      the sign-in stays on this origin. The page opens the Microsoft window
+      itself and can see when it closes, which a page with COOP cannot; it
+      publishes nothing of its own and is served without that policy.
+    -->
+    <script type="module" src="/src/popup-relay.ts"></script>
+  </body>
+</html>
