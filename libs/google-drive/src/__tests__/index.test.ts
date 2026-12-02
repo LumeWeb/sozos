@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GoogleDriveProvider, gdrivePlugin } from '..'
 import type { FileResource, FolderResource } from '@sozos/contracts'
 import {
@@ -70,6 +72,10 @@ function makeProvider(
   })
   return provider
 }
+
+afterEach(() => {
+  resetSync()
+})
 
 describe('GoogleDriveProvider', () => {
   it('searches beyond unopened folders and reconstructs a root-bound path', async () => {
@@ -353,6 +359,41 @@ describe('GoogleDriveProvider', () => {
       expect(folder.name).toBe('My Folder')
       expect(folder.parentId).toBe('root')
       expect('size' in folder).toBe(false)
+    })
+
+    it('records the export a Google Doc was listed as', async () => {
+      const logs = createLogRecorder()
+      configureSync({
+        sinks: { logs: logs.sink },
+        loggers: [
+          { category: ['logtape', 'meta'], sinks: [] },
+          { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+        ]
+      })
+      const provider = makeProvider(
+        mockFetchQueue([
+          driveFileResponse([
+            {
+              id: 'doc1',
+              name: 'Quarterly plan',
+              mimeType: 'application/vnd.google-apps.document',
+              modifiedTime: '2025-01-01T00:00:00Z',
+              parents: ['root']
+            }
+          ])
+        ])
+      )
+
+      await collectItems(provider.listFolder('root'))
+      resetSync()
+
+      expect(logs.records).toHaveLength(1)
+      logs.assertLogged({
+        category: 'sozos.cloud.google-drive',
+        level: 'info',
+        message: /is imported as its export/,
+        properties: { id: 'doc1', form: '.docx', label: 'Google Doc' }
+      })
     })
 
     it('lists a Google Doc as the document it will become', async () => {

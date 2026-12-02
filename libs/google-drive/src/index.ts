@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import { isFolder, messageOf, validBinding } from '@sozos/contracts'
 import {
   reviewedChildPath,
@@ -45,6 +46,8 @@ const SESSION_EXPIRED =
   'Your Google Drive sign-in has expired. Reconnect Google Drive, then continue the import.'
 /** A sign-in window nobody answers must not hold a transfer open forever. */
 const AUTH_TIMEOUT_MS = 60_000
+const log = getLogger(['sozos', 'cloud', 'google-drive'])
+
 const DRIVE_API = 'https://www.googleapis.com/drive/v3'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
 const WORKSPACE_MIME_PREFIX = 'application/vnd.google-apps.'
@@ -513,7 +516,14 @@ export class GoogleDriveProvider implements CloudProvider {
       resource.mimeType !== FOLDER_MIME
     ) {
       const conversion = conversionFor(resource.mimeType)
-      if (conversion) this.#documents.set(fileId, conversion)
+      if (conversion) {
+        this.#documents.set(fileId, conversion)
+        log.info('{label} is imported as its export: {form}', {
+          id: fileId,
+          form: conversion.suffix,
+          label: conversion.label
+        })
+      }
       return conversion
     }
     return undefined
@@ -628,6 +638,13 @@ export class GoogleDriveProvider implements CloudProvider {
       // A type Drive cannot convert is reported by the lister, not mapped here.
       if (!conversion) return null
       this.#documents.set(resource.id, conversion)
+      // A Workspace document is imported as Google's export of it, so the name and
+      // the length on the review screen are not the ones Drive reports.
+      log.info('{label} is imported as its export: {form}', {
+        id: resource.id,
+        form: conversion.suffix,
+        label: conversion.label
+      })
       // Until review measures it, the size is Google's own export ceiling: a bound the
       // conversion cannot exceed, ahead of any measured length.
       const size = this.#converted.size(resource.id) ?? EXPORT_LIMIT_BYTES
