@@ -255,7 +255,7 @@ it('names the page origin the relay needs, and refuses one that has none', async
       redirectUri: 'sozos://callback'
     })
     await expect(native.preparePopupAuth()).rejects.toThrow(
-      'OneDrive sign-in needs a page origin to relay through'
+      'OneDrive sign-in needs a page origin to relay through, and none is available here.'
     )
   } finally {
     vi.unstubAllGlobals()
@@ -274,7 +274,23 @@ it('names the page origin the relay needs, and refuses one that has none', async
       redirectUri: '/redirect.html'
     })
     await expect(shell.preparePopupAuth()).rejects.toThrow(
-      'OneDrive sign-in needs a page origin to relay through'
+      'OneDrive sign-in needs a page origin to relay through, and none is available here.'
+    )
+
+    // A shell document that does name an absolute redirect keeps it: the page
+    // named there is the one MSAL is told, and MSAL refuses it itself for not
+    // being the document's — a named refusal, not a second opinion here.
+    const named = new OneDriveProvider({
+      clientId: 'public-app-id',
+      redirectUri: 'https://sozos.example/redirect.html'
+    })
+    await named.preparePopupAuth()
+    expect(msal.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        auth: expect.objectContaining({
+          popupRelayUri: 'https://sozos.example/popup-relay.html'
+        })
+      })
     )
   } finally {
     vi.unstubAllGlobals()

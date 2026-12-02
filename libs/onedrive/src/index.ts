@@ -357,9 +357,15 @@ export class OneDriveProvider implements CloudProvider {
    * The page is opened from the document, so the origin MSAL accepts it from is
    * the document's: a redirect somewhere else cannot move it, and a relative
    * `redirectUri` has no origin at all to climb from. Without a document — no
-   * page to serve from, as a custom scheme has none — the redirect's origin
-   * stands in, and when that is opaque too the refusal is named rather than a
-   * parse error out of a URL constructor.
+   * page to serve from, as a custom scheme or an `about:` document has none —
+   * the redirect's origin stands in for a caller that has one, and when neither
+   * offers a page the refusal is named rather than a parse error out of a URL
+   * constructor.
+   *
+   * An opaque document with an absolute `redirectUri` is the one mixed case left:
+   * it names the redirect's origin, and MSAL refuses that page for not being the
+   * document's (`popup_relay_cross_origin`) — its own check, with its own name,
+   * rather than a second opinion here about which of the two is the mistake.
    */
   #relayUri(): string {
     const page = globalThis.location?.origin
@@ -374,7 +380,7 @@ export class OneDriveProvider implements CloudProvider {
     }
     if (!redirect || redirect.origin === 'null')
       throw new Error(
-        'OneDrive sign-in needs a page origin to relay through, and this document has none.'
+        'OneDrive sign-in needs a page origin to relay through, and none is available here.'
       )
     return new URL(SIGN_IN_RELAY_PAGE, redirect.origin).href
   }
