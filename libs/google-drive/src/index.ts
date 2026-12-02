@@ -29,12 +29,20 @@ import {
   isConverted,
   missingVariable,
   parseCloudTimestamp,
+  SIGN_IN_CANCELLED,
   SignInKind,
   untilAborted,
   type CloudProvider,
   type CloudProviderPlugin,
   type KyInstance
 } from '@sozos/cloud'
+
+/** A renewal nobody answers, which no window and no Cancel can end. */
+const RENEWAL_TIMEOUT_MS = 60_000
+
+/** What a failed renewal says: nothing was cancelled, something must be redone. */
+const RENEWAL_FAILED =
+  'Google Drive could not renew access. Reconnect Google Drive to continue.'
 
 const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
 /**
@@ -45,8 +53,6 @@ const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
  */
 const SESSION_EXPIRED =
   'Your Google Drive sign-in has expired. Reconnect Google Drive, then continue the import.'
-/** A sign-in window nobody answers must not hold a transfer open forever. */
-const AUTH_TIMEOUT_MS = 60_000
 const log = getLogger(['sozos', 'cloud', 'google-drive'])
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3'
@@ -706,19 +712,34 @@ export class GoogleDriveProvider implements CloudProvider {
     if (!googleIdentityAvailable())
       return loadGoogleIdentity().then(() => this.#requestToken(options))
     return new Promise<AuthSession>((resolve, reject) => {
-      // A window nobody answers is indistinguishable from a hang, so the wait
-      // has an end and says what to do when it arrives.
-      const timer = setTimeout(() => {
-        reject(
-          new Error(
-            'Google sign-in did not answer. Reconnect Google Drive to continue.'
-          )
-        )
-      }, AUTH_TIMEOUT_MS)
+      // No clock on this wait. A window that is open is a person taking as long
+      // as they take — an account chooser, a consent screen, a second factor —
+      // and Google reports the one thing worth failing for: that the window was
+      // closed. A sign-in nobody wants out of is abandoned with the app's own
+      // Cancel, which does not need a timer to know it was asked for.
+      const startedAt = Date.now()
+      log.info('sign-in window requested')
+      // A renewal is not a window: GIS posts its answer into the page, so there
+      // is nothing for a person to close and nothing for Cancel to reach. Left
+      // unbounded it would hold the fetch that asked for it open, and the
+      // client arms its retry deadline only after the token arrives.
       const settle = (fn: () => void) => {
         clearTimeout(timer)
         fn()
       }
+      // A renewal is not a window: GIS posts its answer into the page, so there
+      // is nothing for a person to close and nothing for Cancel to reach. Left
+      // unbounded it would hold the fetch that asked for it open, and the
+      // client arms its retry deadline only after the token arrives.
+      const timer: ReturnType<typeof setTimeout> | undefined =
+        options.prompt === ''
+          ? setTimeout(() => {
+              log.warning('renewal did not answer after {ms} ms', {
+                ms: Date.now() - startedAt
+              })
+              settle(() => reject(new Error(RENEWAL_FAILED)))
+            }, RENEWAL_TIMEOUT_MS)
+          : undefined
       const tokenClient = (
         globalThis as unknown as {
           google: {
@@ -747,6 +768,9 @@ export class GoogleDriveProvider implements CloudProvider {
         client_id: this.#clientId,
         scope: DRIVE_SCOPES.join(' '),
         callback: (response) => {
+          log.info('sign-in answered after {ms} ms', {
+            ms: Date.now() - startedAt
+          })
           if (response.error) {
             settle(() => reject(new Error(`OAuth error: ${response.error}`)))
             return
@@ -767,6 +791,22 @@ export class GoogleDriveProvider implements CloudProvider {
           )
         },
         error_callback: (error) => {
+          log.warning('sign-in window error: {type} after {ms} ms', {
+            type: error.type,
+            ms: Date.now() - startedAt
+          })
+          // A renewal has no window a person can see, so a close there is not
+          // something they did: it means the cached account could not answer.
+          if (error.type === 'popup_closed' && options.prompt === '') {
+            settle(() => reject(new Error(RENEWAL_FAILED)))
+            return
+          }
+          // The window this build opened was closed by the person: the same
+          // sentence every other drive uses, because it is the same event.
+          if (error.type === 'popup_closed') {
+            settle(() => reject(new Error(SIGN_IN_CANCELLED)))
+            return
+          }
           settle(() =>
             reject(
               new Error(

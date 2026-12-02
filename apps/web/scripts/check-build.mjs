@@ -68,23 +68,16 @@ expect(
   'the OneDrive bridge carries the app policy, which nothing here can exercise'
 )
 
-// The pair, in file order: the broad rule first, the detach after it.
-const coop = headers.indexOf(
-  'Cross-Origin-Opener-Policy: same-origin-allow-popups'
-)
-const detach = headers.indexOf('! Cross-Origin-Opener-Policy')
-expect(coop !== -1, '_headers sends no cross-origin policy')
-expect(detach !== -1, '_headers never detaches the policy for the bridge')
+// Nothing here may sever the app from a window it opens. A provider's window is
+// cross-origin, and under COOP its `closed` reads as false forever: a sign-in
+// library that watches that read cannot tell a closed window from an open one.
+// Google Identity Services watches exactly that, and Chrome says so in the
+// console when the read is refused.
 expect(
-  coop !== -1 && detach !== -1 && coop < detach,
-  '_headers detaches the policy before it is added, which detaches nothing'
+  !headers.includes('Cross-Origin-Opener-Policy'),
+  '_headers severs the app from the window a drive opens'
 )
-// The detach belongs to the bridge's own block: a detach above the path it is
-// meant for removes nothing, and the bridge keeps the policy that severs it.
-expect(
-  /\/redirect\.html\n\s+! Cross-Origin-Opener-Policy/.test(headers),
-  '_headers detaches the policy somewhere other than the bridge block'
-)
+
 expect(
   headers.includes('immutable'),
   '_headers lets a fingerprinted asset be cached'

@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
 import {
   BRIDGE_PATH,
-  POPUP_COOP,
   contentSecurityPolicy,
   headersFile
 } from '@/../vite-headers'
@@ -81,20 +80,20 @@ it('is not a page another one frames, and frames no indexer', () => {
   expect(headersFile(source)).toContain("frame-ancestors 'none'")
 })
 
-it('sends the popup policy everywhere, and detaches it for the bridge', () => {
+it('sends no opener policy, which is the one a drive needs absent', () => {
   const file = headersFile(source)
-  const broad = file.indexOf('/*')
-  const bridge = file.indexOf(BRIDGE_PATH)
-  const detach = file.indexOf('! Cross-Origin-Opener-Policy')
-  expect(file).toContain(`Cross-Origin-Opener-Policy: ${POPUP_COOP}`)
-  // Rules apply in file order, so a detach has to follow the rule it undoes:
-  // placed above it, it would remove nothing and the bridge would keep the policy
-  // that severs it from the window it answers.
-  expect(broad).toBeLessThan(bridge)
-  expect(bridge).toBeLessThan(detach)
-  // Detaching it is the whole point of the bridge's block; the bridge gets no
-  // second rule that hands it back.
-  expect(file.slice(detach)).not.toContain('Cross-Origin-Opener-Policy:')
+  // Under COOP a provider's cross-origin window reports `closed` as false
+  // forever, and a sign-in library watching that read cannot tell a window
+  // somebody closed from one still open. Google Identity Services watches it,
+  // and Chrome names the policy in the console when the read is refused.
+  expect(file).not.toContain('Cross-Origin-Opener-Policy')
+  // The bridge keeps its own policy, which is a different one: this origin may
+  // frame it for silent renewal, and nobody may frame the app.
+  const policyOf = (text: string) =>
+    /Content-Security-Policy: ([^\n]+)/.exec(text)?.[1] ?? ''
+  const bridge = file.slice(file.indexOf(BRIDGE_PATH))
+  expect(sources(policyOf(bridge), 'frame-ancestors')).toEqual(["'self'"])
+  expect(sources(policyOf(file), 'frame-ancestors')).toEqual(["'none'"])
 })
 
 it('caches a fingerprinted asset, and lets the document be rechecked', () => {
