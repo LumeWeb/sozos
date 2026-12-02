@@ -352,17 +352,23 @@ export class OneDriveProvider implements CloudProvider {
   }
 
   /**
-   * The relay page's address, at the root of the site the redirect returns to.
+   * The relay page's address, at the root of the document's own origin.
    *
-   * The page sits beside the document, not beside the redirect: an app whose
-   * `redirectUri` is another file — or another directory — still serves it from
-   * the root, and a relative `redirectUri` has no path of its own to climb from.
+   * The page is opened from the document, so the origin MSAL accepts it from is
+   * the document's: a redirect somewhere else cannot move it, and a relative
+   * `redirectUri` has no origin at all to climb from. Without a document — no
+   * page to serve from, as a custom scheme has none — the redirect's origin
+   * stands in, and when that is opaque too the refusal is named rather than a
+   * parse error out of a URL constructor.
    */
   #relayUri(): string {
-    const redirect = new URL(
-      this.#redirectUri,
-      globalThis.location?.href ?? 'http://localhost/'
-    )
+    const page = globalThis.location?.origin
+    if (page && page !== 'null') return new URL(SIGN_IN_RELAY_PAGE, page).href
+    const redirect = new URL(this.#redirectUri, 'http://localhost/')
+    if (redirect.origin === 'null')
+      throw new Error(
+        'OneDrive sign-in needs a page origin to relay through, and this document has none.'
+      )
     return new URL(SIGN_IN_RELAY_PAGE, redirect.origin).href
   }
 

@@ -200,7 +200,10 @@ it('points the relay at the site root, wherever the redirect comes back to', asy
 
   // A relative redirect has no origin of its own, so the page's is the one used
   // rather than a parse failure the person cannot read.
-  vi.stubGlobal('location', { href: 'https://drive.example/redirect.html' })
+  vi.stubGlobal('location', {
+    href: 'https://drive.example/redirect.html',
+    origin: 'https://drive.example'
+  })
   try {
     const relative = new OneDriveProvider({
       clientId: 'public-app-id',
@@ -213,6 +216,46 @@ it('points the relay at the site root, wherever the redirect comes back to', asy
           popupRelayUri: 'https://drive.example/popup-relay.html'
         })
       })
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('names the page origin the relay needs, and refuses one that has none', async () => {
+  // The relay page is opened from the document, so its origin is the one MSAL
+  // accepts; a redirect on another origin cannot move it.
+  vi.stubGlobal('location', {
+    href: 'https://app.example/',
+    origin: 'https://app.example'
+  })
+  try {
+    const elsewhere = new OneDriveProvider({
+      clientId: 'public-app-id',
+      redirectUri: 'https://sozos.example/auth/callback.html'
+    })
+    await elsewhere.preparePopupAuth()
+    expect(msal.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        auth: expect.objectContaining({
+          popupRelayUri: 'https://app.example/popup-relay.html'
+        })
+      })
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+
+  // A custom scheme has no origin to serve a page from. That is a refusal with
+  // a name, not a parse failure out of a URL constructor.
+  vi.stubGlobal('location', { href: 'sozos://callback', origin: 'null' })
+  try {
+    const native = new OneDriveProvider({
+      clientId: 'public-app-id',
+      redirectUri: 'sozos://callback'
+    })
+    await expect(native.preparePopupAuth()).rejects.toThrow(
+      'OneDrive sign-in needs a page origin to relay through'
     )
   } finally {
     vi.unstubAllGlobals()
