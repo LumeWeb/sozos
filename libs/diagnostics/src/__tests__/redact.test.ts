@@ -1,5 +1,6 @@
 import type { LogRecord } from '@logtape/logtape'
 import { describe, expect, it } from 'vitest'
+import type { TextRule } from '../redact'
 import { cleanText, redactRecord, redacting, TEXT_RULES } from '../redact'
 
 const recordWith = (
@@ -433,5 +434,41 @@ describe('the text rule list', () => {
     expect(cleanText('Authorization: Bearer abcdefghijklmnop')).toBe(
       'Authorization: [redacted]'
     )
+  })
+})
+
+/**
+ * How much text a rule is allowed to read.
+ *
+ * A record can carry a shard buffer, and a pattern whose local part runs to the end
+ * of a string looking for its `@` costs more on one of those than the printed line
+ * is worth, so 300 characters are read out of a window and the rest never reaches a
+ * rule.
+ */
+describe('the window a rule reads', () => {
+  it('stops every rule at 600 characters: the 300 it prints plus the 300 a secret needs', () => {
+    // `MAX_TEXT` is the file's own and not exported, so the bound is the two lengths
+    // its comment names: 300 printed, and 300 more for a secret that starts before
+    // the cut, which `redactLiterals` will not consider longer than `MAX_TEXT`.
+    const seen: number[] = []
+    const rules = TEXT_RULES as TextRule[]
+    rules.push({
+      name: 'probe',
+      scrub: (text) => {
+        seen.push(text.length)
+        return text
+      }
+    })
+    try {
+      // Filler no rule matches, so every rule reads a value of this length and the
+      // probe is the length of all of them rather than only of the last one.
+      const text = `${'x '.repeat(499_990)} someone@example.com`
+      expect(text).toHaveLength(1_000_000)
+      cleanText(text)
+    } finally {
+      // The list is the package's, and the sample test above counts its names.
+      rules.pop()
+    }
+    expect(Math.max(...seen)).toBeLessThanOrEqual(600)
   })
 })

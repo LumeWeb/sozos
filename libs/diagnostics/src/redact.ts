@@ -205,13 +205,26 @@ export function scrubText(
   )
 }
 
-/** The text scrubbed, then cut to `limit` for whatever is about to print it. */
+/**
+ * The text scrubbed, then cut to `limit` for whatever is about to print it.
+ *
+ * The rules read a window of `limit + MAX_TEXT` and never the whole value: a shard
+ * buffer can reach 64 MB, and the email pattern's local part runs to the end of the
+ * string looking for its `@`, so an unbounded scan of one costs more than the line
+ * is worth. The `MAX_TEXT` on top of the print length is the room a secret needs:
+ * `redactLiterals` skips a value longer than `MAX_TEXT`, so one that starts before
+ * the cut ends inside the window and is still replaced.
+ */
 export function cleanText(
   text: string,
   secrets: readonly string[] = [],
   limit: number = MAX_TEXT
 ): string {
-  const scrubbed = scrubText(text, secrets)
+  const window = limit + MAX_TEXT
+  const scrubbed = scrubText(
+    text.length > window ? text.slice(0, window) : text,
+    secrets
+  )
   return scrubbed.length > limit ? `${scrubbed.slice(0, limit)}…` : scrubbed
 }
 
