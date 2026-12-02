@@ -39,6 +39,7 @@
     "unstorage": "catalog:"
   },
   "devDependencies": {
+    "@logtape/testing": "catalog:",
     "@lumeweb/sia-testing": "catalog:",
     "@storybook/react-vite": "catalog:",
     "@tailwindcss/vite": "catalog:",

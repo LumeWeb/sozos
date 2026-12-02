@@ -19,10 +19,11 @@
     "unstorage": "catalog:"
   },
   "devDependencies": {
+    "@logtape/testing": "catalog:",
+    "@sozos/dropbox": "workspace:*",
     "@sozos/sia-storage": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "@sozos/dropbox": "workspace:*"
+    "vitest": "catalog:"
   }
 }
