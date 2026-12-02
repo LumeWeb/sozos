@@ -35,7 +35,7 @@ take away the part that was right.
 ## Flows
 
 - Main thread: `configureDiagnostics({ spec })` — a record window (500), a console
-  sink that prints the `debug` trail once a `warning` arrives, and any sink of the
+  sink that prints each record the spec enabled as it arrives, and any sink of the
   caller's own.
 - Worker: `installWorkerForwarder()` from `@sozos/diagnostics/worker`. The app
   posts its spec at spawn, the worker filters with it, and every record crosses as
@@ -62,15 +62,16 @@ without one. A rule is scrubbed at most once: `cleanText(cleanText(x))` is
 `cleanText(x)`, because a record is scrubbed when a worker forwards it and again
 when a report is written.
 
-The window and the console trail keep what was logged and scrub what they are
-asked for, rather than scrubbing as a record arrives — a key typed a minute from
-now has to be able to clean a record from a minute ago, and `suspect(value)` is how
-it learns. A string is scrubbed as itself; `ArrayBuffer` and views are scrubbed as
-hex, base64 and raw characters, because an app key is bytes on the wire and a
-formatter may print any of those.
+The window keeps what was logged and scrubs what it is asked for, rather than
+scrubbing as a record arrives — a key typed a minute from now has to be able to
+clean a record from a minute ago, and `suspect(value)` is how it learns. A string
+is scrubbed as itself; `ArrayBuffer` and views are scrubbed as hex, base64 and raw
+characters, because an app key is bytes on the wire and a formatter may print any
+of those.
 
-The one sink that is scrubbed on the way in is the caller's own: it receives a
-record and keeps it, so anything learned afterwards is out of reach.
+The console and the caller's own sink are scrubbed on the way in: the console
+prints a record as it arrives and the caller's sink keeps it, so anything learned
+afterwards is out of reach of both.
 
 ## Remembering a spec
 

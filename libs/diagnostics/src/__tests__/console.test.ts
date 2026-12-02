@@ -19,8 +19,9 @@ function writes() {
 }
 
 /**
- * The trail is a production posture, not a rule: somebody who typed `?log=debug` is
- * watching the screen and waiting for the next line.
+ * Nothing is held back until something breaks: somebody who typed `?log=debug` is
+ * watching the screen and waiting for the next line, so an allowed record prints as
+ * it arrives.
  */
 describe('a spec that asks for detail', () => {
   it('prints as it goes, without waiting for a warning', () => {
@@ -39,7 +40,7 @@ describe('a spec that asks for detail', () => {
     expect(seen.join('\n')).not.toContain('looking for the provider')
   })
 
-  it('prints detail in a subtree that asked for it, through the trail elsewhere', () => {
+  it('prints detail in a subtree that asked for it', () => {
     const seen = writes()
     configureDiagnostics({ spec: 'sozos.sia=debug' })
     getLogger(['sozos', 'sia']).debug('the destination is asking')
