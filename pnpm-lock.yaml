@@ -604,6 +604,9 @@ importers:
 
   libs/sia-worker:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@lumeweb/sia-app-access':
         specifier: 'catalog:'
         version: 0.0.3(@siafoundation/sia-storage@0.2.0)(react@19.3.1)(unstorage@1.17.6(idb-keyval@6.3.0))
@@ -623,6 +626,9 @@ importers:
         specifier: 'catalog:'
         version: 4.4.2
     devDependencies:
+      '@logtape/testing':
+        specifier: 'catalog:'
+        version: 2.4.3(@logtape/logtape@2.4.3)
       '@lumeweb/sia-testing':
         specifier: 'catalog:'
         version: 0.0.6(@siafoundation/sia-storage@0.2.0)(msw@2.14.6(@types/node@26.6.11)(typescript@6.0.3))(vitest@5.1.2)
