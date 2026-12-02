@@ -204,7 +204,11 @@ it('authenticates through the browser-only Microsoft bridge without exposing a r
     auth: {
       clientId: 'public-app-id',
       authority: 'https://login.microsoftonline.com/common',
-      redirectUri: 'https://sozos.example/redirect.html'
+      redirectUri: 'https://sozos.example/redirect.html',
+      // Served beside the bridge, by the site, and opened in place of the
+      // provider so the window that watches the sign-in is of our origin.
+      popupRelayUri: 'https://sozos.example/popup-relay.html',
+      popupRelayProtocolVersion: 2
     },
     cache: { cacheLocation: 'sessionStorage' }
   })

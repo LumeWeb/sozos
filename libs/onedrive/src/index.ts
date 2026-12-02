@@ -1,4 +1,5 @@
 import { getLogger } from '@logtape/logtape'
+import { MS_AUTHORITY } from './authority'
 import {
   PublicClientApplication,
   type AccountInfo,
@@ -37,8 +38,9 @@ import {
   type CloudProviderPlugin
 } from '@sozos/cloud'
 
+export { openSignInRelay } from './relay'
+
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0'
-const MS_AUTHORITY = 'https://login.microsoftonline.com/common'
 
 interface OneDriveConfig {
   clientId: string
@@ -354,7 +356,13 @@ export class OneDriveProvider implements CloudProvider {
         auth: {
           clientId: this.#clientId,
           authority: MS_AUTHORITY,
-          redirectUri: this.#redirectUri
+          redirectUri: this.#redirectUri,
+          // The popup is Microsoft's, and this app is served with COOP, which
+          // forbids reading whether that window is still open: MSAL then waits
+          // out its timeout for a window somebody already closed. Relay opens
+          // the popup from a page of this origin, which may look.
+          popupRelayUri: new URL('popup-relay.html', this.#redirectUri).href,
+          popupRelayProtocolVersion: 2
         },
         // MSAL's own cache, held for the tab: a reload then renews from the
         // cached account, and no popup opens.
