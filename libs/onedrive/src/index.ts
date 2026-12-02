@@ -450,7 +450,8 @@ export class OneDriveProvider implements CloudProvider {
       // An attempt somebody cancelled is not a stale interaction: recovery here
       // would discard the client a live attempt is using, clear the flag its
       // open window owns, and open a window nobody asked for.
-      if (epoch !== this.#signInEpoch) throw new Error(SIGN_IN_CANCELLED)
+      if (epoch !== this.#signInEpoch)
+        throw new Error(SIGN_IN_CANCELLED, { cause })
       // Reaching here with `interaction_in_progress` means no live attempt exists:
       // a live one would have been returned above. The flag is therefore a leftover
       // from a popup this page lost track of (a closed window, a reload mid-redirect),
