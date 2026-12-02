@@ -1,3 +1,5 @@
+import { getLogger } from '@logtape/logtape'
+import { messageOf } from '@sozos/contracts'
 import {
   checkListingChild,
   reviewedChildPath,
@@ -20,6 +22,8 @@ import {
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
+
+const log = getLogger(['sozos', 'cloud', 'nextcloud'])
 
 const DAV = 'DAV:'
 const OC = 'http://owncloud.org/ns'
@@ -302,8 +306,18 @@ export class NextcloudProvider implements CloudProvider {
         throw new Error('Nextcloud rejected this user ID or app password')
       return response
     } catch (error) {
-      if (error instanceof TypeError)
+      if (error instanceof TypeError) {
+        // The sentence that replaces this one guesses between a missing CORS rule and
+        // a browser that cannot reach the server at all. The guess needs the evidence
+        // to be checkable afterwards.
+        log.warning(
+          'a Nextcloud request failed before it was answered: {message}',
+          {
+            message: messageOf(error)
+          }
+        )
         throw new Error(crossOriginHelp(), { cause: error })
+      }
       throw error
     }
   }
