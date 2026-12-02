@@ -465,11 +465,20 @@ describe('the window a rule reads', () => {
       const text = `${'x '.repeat(499_990)} someone@example.com`
       expect(text).toHaveLength(1_000_000)
       cleanText(text)
+      const printed = Math.max(...seen)
+      // The stored copy runs at its own length, and a shard buffer is the value
+      // that reaches it: 2,000 printed plus the same 300 for a secret.
+      seen.length = 0
+      cleanText(text, [], 2_000)
+      // No rule matches the filler, so the longest read is the window itself: the
+      // bound is asserted in both directions, so a window that grows or shrinks
+      // without the constant changing fails here.
+      expect(printed).toBe(600)
+      expect(Math.max(...seen)).toBe(2_300)
     } finally {
       // The list is the package's, and the sample test above counts its names.
       rules.pop()
     }
-    expect(Math.max(...seen)).toBeLessThanOrEqual(600)
   })
 })
 
