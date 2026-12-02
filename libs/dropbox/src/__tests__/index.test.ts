@@ -1,6 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DropboxProvider, dropboxPlugin } from '..'
 import type { AuthSession, FileResource } from '@sozos/contracts'
+
+// A test that fails before its own cleanup leaves this installed for the next one.
+afterEach(() => {
+  resetSync()
+})
 import { createTestSession, collectItems } from '@sozos/cloud/testing'
 import type * as Cloud from '@sozos/cloud'
 
@@ -967,6 +974,37 @@ describe('Dropbox documents converted on demand', () => {
     expect('converted' in doc && doc.converted).toEqual({
       from: 'dropbox-document',
       label: 'Dropbox Paper doc'
+    })
+  })
+
+  it('records the export form a document was imported as', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+      ]
+    })
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      if (extractUrl(input).includes('list_folder'))
+        return Response.json(
+          makeListResponse([paperEntry()], {
+            cursor: 'cursor-1',
+            has_more: false
+          })
+        )
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    await collectItems(createAuthenticatedProvider(fetchMock).listFolder(''))
+
+    expect(logs.records).toHaveLength(1)
+    logs.assertLogged({
+      category: 'sozos.cloud.dropbox',
+      level: 'info',
+      message: /is imported as its export/,
+      properties: { id: 'id:paper', form: '.md' }
     })
   })
 
