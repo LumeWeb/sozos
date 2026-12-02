@@ -13,6 +13,7 @@
   "dependencies": {
     "@lumeweb/sia-testing": "catalog:",
     "@sozos/contracts": "workspace:*",
+    "@sozos/diagnostics": "workspace:*",
     "@sozos/persist": "workspace:*",
     "@sozos/sia-storage": "workspace:*",
     "@sozos/sia-worker": "workspace:*",

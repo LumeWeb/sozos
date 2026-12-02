@@ -16,6 +16,7 @@
     "@base-ui/react": "catalog:",
     "@sozos/cloud": "workspace:*",
     "@sozos/contracts": "workspace:*",
+    "@sozos/diagnostics": "workspace:*",
     "@sozos/dropbox": "workspace:*",
     "@sozos/google-drive": "workspace:*",
     "@sozos/koofr": "workspace:*",

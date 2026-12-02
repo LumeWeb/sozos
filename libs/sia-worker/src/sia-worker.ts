@@ -1,5 +1,6 @@
 /** Released SDK 0.2.0 access; addressed controllers borrow bound native capabilities in this worker. */
 import { expose } from 'comlink'
+import { installWorkerForwarder } from '@sozos/diagnostics/worker'
 import { createSiaAdapter } from '@lumeweb/sia-app-access/sia'
 import type { SiaAccessAdapter } from '@lumeweb/sia-app-access'
 import { createWorkerApi } from './runtime'
@@ -47,6 +48,13 @@ const adapter: SiaAccessAdapter<Bound> = {
     return session ? wrap(session, scope, app) : null
   }
 }
+/**
+ * The app sends this worker the categories it wants, on the same channel it sends
+ * everything else. Until that arrives nothing is logged, which is the right order:
+ * the app has not said what it wants yet.
+ */
+installWorkerForwarder()
+
 expose(
   createWorkerApi({
     initialize: async () => {

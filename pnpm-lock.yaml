@@ -12,6 +12,9 @@ catalogs:
     '@base-ui/react':
       specifier: ^1.5.0
       version: 1.9.0
+    '@logtape/logtape':
+      specifier: 2.4.3
+      version: 2.4.3
     '@lumeweb/sia-app-access':
       specifier: 0.0.3
       version: 0.0.3
@@ -164,6 +167,9 @@ importers:
       '@sozos/contracts':
         specifier: workspace:*
         version: link:../../libs/contracts
+      '@sozos/diagnostics':
+        specifier: workspace:*
+        version: link:../../libs/diagnostics
       '@sozos/persist':
         specifier: workspace:*
         version: link:../../libs/persist
@@ -240,6 +246,9 @@ importers:
       '@sozos/contracts':
         specifier: workspace:*
         version: link:../../libs/contracts
+      '@sozos/diagnostics':
+        specifier: workspace:*
+        version: link:../../libs/diagnostics
       '@sozos/dropbox':
         specifier: workspace:*
         version: link:../../libs/dropbox
@@ -380,6 +389,22 @@ importers:
 
   libs/contracts:
     devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@1.8.0))(msw@2.14.6(@types/node@26.6.11)(typescript@6.0.3))(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+
+  libs/diagnostics:
+    dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -531,6 +556,9 @@ importers:
       '@sozos/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@sozos/diagnostics':
+        specifier: workspace:*
+        version: link:../diagnostics
       '@sozos/sia-storage':
         specifier: workspace:*
         version: link:../sia-storage
@@ -1089,6 +1117,9 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@logtape/logtape@2.4.3':
+    resolution: {integrity: sha512-EkXZ9QjKT3yTeA3HN3eCNlMJ0heTx3+WIC1RUAH68qvkqIZRwIbRSBzM7vBXSjtf4qSON9h0j9X1gvQeIywr+w==}
 
   '@lumeweb/sia-app-access@0.0.3':
     resolution: {integrity: sha512-/set1XhP3jJPBVw6cdElt9kK7d1dQrt6Tenmo7XWhZPGFctM06sH2JMRHK3eqVx41TZBywAbA2ViE7S6YqKVvQ==}
@@ -4179,6 +4210,8 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@logtape/logtape@2.4.3': {}
 
   '@lumeweb/sia-app-access@0.0.3(@siafoundation/sia-storage@0.2.0)(react@19.3.1)(unstorage@1.17.6(idb-keyval@6.3.0))':
     dependencies:

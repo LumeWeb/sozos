@@ -1,3 +1,9 @@
+import {
+  configureDiagnostics,
+  rememberSpec,
+  resolveSpec,
+  storedSpec
+} from '@sozos/diagnostics'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
@@ -9,6 +15,23 @@ import '@/index.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html is missing the #root element')
+
+/**
+ * The one place logging is turned on, before anything is mounted.
+ *
+ * A query string is how somebody is asked to reproduce a problem and the least
+ * durable place to keep the answer, so what it asks for is written down: the hash
+ * router rewrites the fragment on the first navigation, and a gateway may drop the
+ * search entirely. A browser that refuses storage still gets a logger, it just
+ * does not get a remembered one.
+ */
+const { spec, remember } = resolveSpec({
+  search: window.location.search,
+  stored: storedSpec(),
+  fallback: import.meta.env.DEV ? 'debug' : 'warning'
+})
+if (remember) rememberSpec(spec)
+configureDiagnostics({ spec })
 
 // Hash routing, because the built app is served as one static file with no
 // rewrite rule behind it: a refresh on a wizard step has to reach the same

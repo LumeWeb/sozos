@@ -18,6 +18,7 @@
     "@lumeweb/sia-app-access": "catalog:",
     "@siafoundation/sia-storage": "catalog:",
     "@sozos/contracts": "workspace:*",
+    "@sozos/diagnostics": "workspace:*",
     "@sozos/sia-storage": "workspace:*",
     "comlink": "catalog:"
   },
