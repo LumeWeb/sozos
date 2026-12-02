@@ -1,4 +1,5 @@
-import { configureSync, resetSync, type LogRecord } from '@logtape/logtape'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppErrorBoundary } from '@/components/AppErrorBoundary'
 import { render } from 'vitest-browser-react'
@@ -77,12 +78,12 @@ afterEach(() => {
 
 it('records the render that threw, which is the one failure the console loses', async () => {
   const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const records: LogRecord[] = []
+  const logs = createLogRecorder()
   configureSync({
-    sinks: { collect: (record: LogRecord) => records.push(record) },
+    sinks: { logs: logs.sink },
     loggers: [
       { category: ['logtape', 'meta'], sinks: [] },
-      { category: ['sozos'], lowestLevel: 'debug', sinks: ['collect'] }
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
     ]
   })
   await render(
@@ -94,15 +95,13 @@ it('records the render that threw, which is the one failure the console loses', 
     .element(page.getByRole('heading', { name: /something broke/i }))
     .toBeVisible()
 
-  const fired = records.filter(
-    (record) => record.category.join('.') === 'sozos.app.ui'
-  )
-  expect(fired).toHaveLength(1)
-  expect(fired[0]?.level).toBe('error')
-  expect(String(fired[0]?.message.join(''))).toContain(
-    'gdrivePlugin requires a clientId in config'
-  )
-  expect(fired[0]?.properties).toMatchObject({
+  expect(logs.filter({ category: 'sozos.app.ui' })).toHaveLength(1)
+  logs.assertLogged({
+    category: 'sozos.app.ui',
+    level: 'error',
+    message: /gdrivePlugin requires a clientId in config/
+  })
+  expect(logs.records[0]?.properties).toMatchObject({
     component: expect.stringContaining('Explodes')
   })
   reported.mockRestore()
