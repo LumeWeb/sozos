@@ -558,6 +558,9 @@ importers:
 
   libs/sia-storage:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
@@ -568,6 +571,9 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
     devDependencies:
+      '@logtape/testing':
+        specifier: 'catalog:'
+        version: 2.4.3(@logtape/logtape@2.4.3)
       '@lumeweb/sia-testing':
         specifier: 'catalog:'
         version: 0.0.6(@siafoundation/sia-storage@0.2.0)(msw@2.14.6(@types/node@26.6.11)(typescript@6.0.3))(vitest@5.1.2)

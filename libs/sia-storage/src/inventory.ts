@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 export type SiaInventoryCursor = { id: string; after: Date }
 export type SiaEventSummary = {
   id: string
@@ -99,6 +100,8 @@ function readVersion(
  * remote is empty, and it cannot authorize retrying an uncertain write. Only a
  * complete successful refresh replaces the prior observation.
  */
+const log = getLogger(['sozos', 'sia', 'storage'])
+
 export function createSiaInventoryScanner(
   read: (
     cursor: SiaInventoryCursor | null,
@@ -121,9 +124,15 @@ export function createSiaInventoryScanner(
     async refresh(
       verify?: () => Promise<void>
     ): Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> {
-      if (busy)
+      if (busy) {
+        // Routine re-entrancy, and the reason a listing call returned nothing new.
+        log.debug('an inventory refresh was asked for while one was running')
         throw new Error('Sia Storage inventory refresh already in progress')
+      }
       busy = true
+      const startedAt = Date.now()
+      let pageCount = 0
+      let eventCount = 0
       try {
         const staged = new Map(byObject)
         let nextCursor = cursor
@@ -131,12 +140,14 @@ export function createSiaInventoryScanner(
         for (let page = 0; page < maxPages; page++) {
           // One page at a time: the next read carries the cursor this one returned.
           // oxlint-disable-next-line no-await-in-loop
-          const events = await read(nextCursor, pageSize)
+          const pageEvents = await read(nextCursor, pageSize)
+          pageCount++
+          eventCount += pageEvents.length
           let lastCursor: SiaInventoryCursor | null = null
           try {
-            if (events.length > pageSize)
+            if (pageEvents.length > pageSize)
               throw new Error('Invalid Sia Storage inventory page')
-            for (const event of events) {
+            for (const event of pageEvents) {
               let object: SiaEventSummary['object']
               try {
                 object = event.object
@@ -159,9 +170,9 @@ export function createSiaInventoryScanner(
             }
           } finally {
             // Later events on a failed page also hold native handles.
-            for (const event of events) event.free?.()
+            for (const event of pageEvents) event.free?.()
           }
-          if (events.length < pageSize) {
+          if (pageEvents.length < pageSize) {
             if (lastCursor) nextCursor = lastCursor
             complete = true
             break
@@ -171,14 +182,28 @@ export function createSiaInventoryScanner(
             (nextCursor &&
               lastCursor.id === nextCursor.id &&
               lastCursor.after.getTime() === nextCursor.after.getTime())
-          )
+          ) {
+            log.warning(
+              'the destination inventory stopped advancing at {cursor} on page {pages}',
+              {
+                cursor: lastCursor?.id ?? nextCursor?.id ?? 'unknown',
+                pages: pageCount,
+                events: eventCount
+              }
+            )
             throw new Error('Sia Storage inventory cursor did not advance')
+          }
           nextCursor = lastCursor
         }
-        if (!complete)
+        if (!complete) {
+          log.warning(
+            'the destination inventory reached its {limit}-page limit after {pages} pages',
+            { limit: maxPages, pages: pageCount, events: eventCount }
+          )
           throw new Error(
             'Sia Storage inventory incomplete: scan limit reached'
           )
+        }
         await verify?.()
         byObject = staged
         cursor = nextCursor
@@ -189,6 +214,17 @@ export function createSiaInventoryScanner(
           versions.set(version.metadataId, version)
           files.set(version.path, versions)
         }
+        // Counted from the map this refresh already built: a second walk over the
+        // inventory to count its paths is work the default level never reads.
+        log.info(
+          'the destination inventory refreshed: {events} events in {pages} pages over {ms}ms',
+          {
+            pages: pageCount,
+            events: eventCount,
+            files: files.size,
+            ms: Date.now() - startedAt
+          }
+        )
         return new Map(
           [...files].map(([path, versions]) => [path, [...versions.values()]])
         )
