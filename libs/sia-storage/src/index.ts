@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import {
   isAdmissionRejected,
   messageOf,
@@ -136,6 +137,8 @@ function thumbnailDraft(
     return `${messageOf(error)} (${path})`
   }
 }
+
+const log = getLogger(['sozos', 'sia', 'storage'])
 
 export class SiaStorageWriter implements FileWriter {
   /**
@@ -353,10 +356,19 @@ export class SiaStorageWriter implements FileWriter {
 
   async describe() {
     const sdk = this.sdk
-    if (!sdk?.describe)
+    if (!sdk?.describe) {
+      // The sentence a person sees asks them to reconnect; the report needs the
+      // reason to know whether reconnecting can help.
+      log.warning(
+        'the destination could not be described: {capability} unavailable',
+        {
+          capability: 'describe'
+        }
+      )
       throw new Error(
         'Your Sia connection couldn’t be verified. Reconnect before importing.'
       )
+    }
     return this.rail(() => sdk.describe!())
   }
 
@@ -366,10 +378,15 @@ export class SiaStorageWriter implements FileWriter {
 
   async inspectExisting(paths: readonly string[]) {
     const sdk = this.sdk
-    if (!sdk?.inspectExisting)
+    if (!sdk?.inspectExisting) {
+      log.warning(
+        'the destination could not check existing files: {capability} unavailable for {paths} paths',
+        { capability: 'inspectExisting', paths: paths.length }
+      )
       throw new Error(
         'Sozos couldn’t check files already in Sia Storage. Reconnect before reviewing.'
       )
+    }
     return this.rail(() => sdk.inspectExisting!(paths))
   }
 

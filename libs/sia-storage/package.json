@@ -13,15 +13,17 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@logtape/logtape": "catalog:",
     "@noble/hashes": "catalog:",
     "@sozos/contracts": "workspace:*",
     "buffer": "catalog:"
   },
   "devDependencies": {
+    "@logtape/testing": "catalog:",
     "@lumeweb/sia-testing": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "zod": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "zod": "catalog:"
   }
 }
