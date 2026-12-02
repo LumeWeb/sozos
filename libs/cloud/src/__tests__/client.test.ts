@@ -164,27 +164,50 @@ it('ends a renewal that never answers', async () => {
   // ky's timeout races the fetch ky issues and clears itself once a response
   // arrives, so a retry issued from a hook carries no bound of its own. The
   // client's controller is what ends it, which the reason below names.
-  let calls = 0
-  const client = createAuthenticatedClient({
-    timeout: 20,
-    getAccessToken: () => 'old',
-    onUnauthorized: async () => 'new',
-    fetch: async (input) => {
-      calls += 1
-      if (calls === 1) return new Response(null, { status: 401 })
-      const signal = (input as Request).signal
-      if (signal.aborted) return Promise.reject(signal.reason)
-      return new Promise<Response>((_, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason))
-      })
-    }
-  })
-  // The budget is not the assertion: a 20 ms client timeout answers far inside it,
-  // and a loaded CI worker has to be able to schedule the abort before it counts.
-  await expect(client.get('https://example.invalid/file')).rejects.toThrow(
-    'Retry timed out'
-  )
-}, 5000)
+  vi.useFakeTimers()
+  try {
+    let calls = 0
+    let dispatched!: (request: Request) => void
+    const retried = new Promise<Request>((resolve) => {
+      dispatched = resolve
+    })
+    const client = createAuthenticatedClient({
+      timeout: 20,
+      getAccessToken: () => 'old',
+      onUnauthorized: async () => 'new',
+      fetch: async (input) => {
+        calls += 1
+        if (calls === 1) return new Response(null, { status: 401 })
+        const request = input as Request
+        const { signal } = request
+        dispatched(request)
+        if (signal.aborted) return Promise.reject(signal.reason)
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason))
+        })
+      }
+    })
+
+    const pending = client.get('https://example.invalid/file')
+    const request = await retried
+    // The renewal is out with a bound of its own, and it has not fired yet.
+    expect(request.signal.aborted).toBe(false)
+
+    // Racing a later flush keeps a client that never ends the renewal a failing
+    // assertion instead of a hanging test.
+    const settled = await Promise.race([
+      pending.then(
+        () => 'answered',
+        (reason: Error) => reason.message
+      ),
+      vi.advanceTimersByTimeAsync(60_000).then(() => 'still waiting')
+    ])
+
+    expect(settled).toBe('Retry timed out')
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('does not truncate a renewed response body at the client timeout', async () => {
   let calls = 0
