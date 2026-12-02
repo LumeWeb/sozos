@@ -461,6 +461,9 @@ importers:
 
   libs/koofr:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../cloud
@@ -468,6 +471,9 @@ importers:
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
+      '@logtape/testing':
+        specifier: 'catalog:'
+        version: 2.4.3(@logtape/logtape@2.4.3)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
