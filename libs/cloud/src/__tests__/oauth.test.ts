@@ -1,3 +1,5 @@
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder, type LogRecorder } from '@logtape/testing/recorder'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   OAuthCallbackResult,
@@ -14,7 +16,17 @@ const origin = 'https://app.example'
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  resetSync()
 })
+
+function collect(): LogRecorder {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [{ category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }]
+  })
+  return logs
+}
 function popup() {
   vi.useFakeTimers()
   const handle = { closed: false, close: vi.fn() }
@@ -282,4 +294,56 @@ it('refuses unknown providers, missing openers, and closed openers without forwa
     OAuthCallbackResult.MissingOpener
   )
   expect(c.postMessage).not.toHaveBeenCalled()
+})
+
+/**
+ * A sign-in that does not open is the commonest failure in this flow, and the one
+ * with no trace: the window never arrives, the promise rejects, the panel shows a
+ * sentence, and nothing says the popup was blocked.
+ */
+it('records a blocked popup as a warning', async () => {
+  const logs = collect()
+  vi.stubGlobal('location', { origin })
+  vi.stubGlobal(
+    'open',
+    vi.fn(() => null)
+  )
+  await expect(
+    openOAuthPopup(
+      POPUP,
+      'https://auth.example/authorize',
+      '/redirect.html',
+      's'
+    )
+  ).rejects.toThrow('Check popup blocker')
+
+  logs.assertLogged({
+    category: 'sozos.cloud.auth',
+    level: 'warning',
+    message: /Dropbox/
+  })
+  expect(logs.records).toHaveLength(1)
+})
+
+it('records a denied authorization as a warning, without the code', async () => {
+  const logs = collect()
+  const { send } = popup()
+  const signIn = openOAuthPopup(
+    POPUP,
+    'https://auth.example/authorize',
+    '/redirect.html',
+    'state-value'
+  )
+  send({ type: 'dropbox-auth-callback', state: 'state-value', error: 'denied' })
+  await expect(signIn).rejects.toThrow('denied or failed')
+
+  logs.assertLogged({
+    category: 'sozos.cloud.auth',
+    level: 'warning',
+    message: /Dropbox/
+  })
+  // The window opening and then refusing: two lines, neither carrying the state.
+  expect(logs.filter({ category: 'sozos.cloud.auth' })).toHaveLength(2)
+  for (const record of logs.records)
+    expect(record.message.join('')).not.toContain('state-value')
 })

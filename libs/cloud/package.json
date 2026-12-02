@@ -13,12 +13,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@logtape/logtape": "catalog:",
     "@openpgp/web-stream-tools": "catalog:",
     "@sozos/contracts": "workspace:*",
     "file-type": "catalog:",
     "ky": "catalog:"
   },
   "devDependencies": {
+    "@logtape/testing": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

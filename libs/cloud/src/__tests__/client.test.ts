@@ -1,5 +1,20 @@
-import { expect, it, vi } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder, type LogRecorder } from '@logtape/testing/recorder'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createAuthenticatedClient } from '../client'
+
+afterEach(() => {
+  resetSync()
+})
+
+function collect(): LogRecorder {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [{ category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }]
+  })
+  return logs
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -164,10 +179,12 @@ it('ends a renewal that never answers', async () => {
       })
     }
   })
+  // The budget is not the assertion: a 20 ms client timeout answers far inside it,
+  // and a loaded CI worker has to be able to schedule the abort before it counts.
   await expect(client.get('https://example.invalid/file')).rejects.toThrow(
     'Retry timed out'
   )
-}, 1000)
+}, 5000)
 
 it('does not truncate a renewed response body at the client timeout', async () => {
   let calls = 0
@@ -198,4 +215,45 @@ it('does not truncate a renewed response body at the client timeout', async () =
   })
   const response = await client.get('https://example.invalid/file')
   expect(await response.text()).toBe('body')
+})
+
+/**
+ * A request is what a connection is made of, and the report has to be able to say
+ * which request failed without carrying the query string that signed it.
+ */
+it('records each response with its path and without its query', async () => {
+  const logs = collect()
+  const { fetchFn } = recorder(() => json({ ok: true }))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token',
+    provider: 'dropbox'
+  })
+  await client.get('https://api.example.com/2/files/list?sv=secret&path=%2Fa')
+
+  logs.assertLogged({
+    category: 'sozos.cloud.dropbox.http',
+    level: 'debug',
+    message: /\/2\/files\/list/
+  })
+  expect(logs.records).toHaveLength(1)
+  expect(logs.records[0]?.message.join('')).not.toContain('sv=secret')
+})
+
+it('records a server error as a warning, which is what a person asks about', async () => {
+  const logs = collect()
+  const { fetchFn } = recorder(() => json({ error: 'down' }, 503))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token',
+    provider: 'google-drive'
+  })
+  await client.get('https://api.example.com/files')
+
+  logs.assertLogged({
+    category: 'sozos.cloud.google-drive.http',
+    level: 'warning',
+    message: /503/
+  })
+  expect(logs.records).toHaveLength(1)
 })
