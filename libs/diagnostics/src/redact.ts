@@ -393,10 +393,22 @@ export function createSecretList(): {
     add(value) {
       const kept = [...new Set(spellingsFor(value))].filter(worth)
       if (kept.length === 0) return
-      const at = held.findIndex((group) => group[0] === kept[0])
-      if (at !== -1) held.splice(at, 1)
-      held.push(kept)
-      if (held.length > MAX_SECRETS) held.shift()
+      // A value named twice arrives under a different spelling each time — bytes
+      // from one seam, the hex the next seam read out of them — so a group is
+      // found by any spelling it shares, and the two sets are merged rather than
+      // one standing in for the other.
+      const at = held.findIndex((group) =>
+        group.some((spelling) => kept.includes(spelling))
+      )
+      if (at === -1) {
+        held.push(kept)
+        if (held.length > MAX_SECRETS) held.shift()
+        return
+      }
+      const found = held[at] ?? []
+      const merged = [...new Set([...found, ...kept])]
+      held.splice(at, 1)
+      held.push(merged)
     },
     values: () => held.flat()
   }

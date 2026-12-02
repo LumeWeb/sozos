@@ -168,6 +168,49 @@ describe('a key the app holds as bytes', () => {
  * A key is one secret even when it is spelled three ways, so the number of keys the
  * logger remembers must not depend on how many spellings each one costs.
  */
+/**
+ * The same key arrives twice, spelled differently: bytes from one seam, and the hex
+ * or base64 the seam next to it reads out of its own message.
+ */
+describe('one key named twice, in different forms', () => {
+  const bytes = Uint8Array.from([
+    0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04
+  ])
+  const hex = Buffer.from(bytes).toString('hex')
+  const base64 = Buffer.from(bytes).toString('base64')
+
+  const logged = () => {
+    const app = configureDiagnostics({
+      spec: 'sozos=debug',
+      sink: () => {},
+      console: false
+    })
+    return app
+  }
+
+  it('is still scrubbed in every form when the bytes come first', () => {
+    const app = logged()
+    app.suspect(bytes)
+    // The hex is what the group is keyed by, so this is the spelling that used to
+    // stand in for the whole group and drop the other two.
+    app.suspect(hex)
+    getLogger(['sozos', 'sia']).debug(`${hex} ${base64}`)
+    const text = app.records()[0]?.message.join('') ?? ''
+    expect(text).not.toContain(hex)
+    expect(text).not.toContain(base64)
+  })
+
+  it('is still scrubbed in every form when a string comes first', () => {
+    const app = logged()
+    app.suspect(hex)
+    app.suspect(bytes)
+    getLogger(['sozos', 'sia']).debug(`${hex} ${base64}`)
+    const text = app.records()[0]?.message.join('') ?? ''
+    expect(text).not.toContain(hex)
+    expect(text).not.toContain(base64)
+  })
+})
+
 describe('several keys, each held as bytes', () => {
   const key = (seed: number) =>
     Uint8Array.from({ length: 8 }, (_, at) => (seed + at) % 256)
