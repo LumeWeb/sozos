@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@azure/msal-browser": "catalog:",
+    "@logtape/logtape": "catalog:",
     "@sozos/cloud": "workspace:*",
     "@sozos/contracts": "workspace:*"
   },

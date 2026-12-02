@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 /** Main-thread session facades; the worker owns native SDK state and stream admission. */
 import * as Comlink from 'comlink'
 import { currentDiagnostics, SPEC_KEY, workerLogSpec } from '@sozos/diagnostics'
@@ -113,6 +114,8 @@ export interface SiaTransport {
 /** Own one worker per job, including when a Worker is supplied by the caller.
  * close/dispose retire the whole owner, including every facade and session.
  */
+const log = getLogger(['sozos', 'sia', 'worker'])
+
 export class BrowserSiaTransport implements SiaTransport {
   private worker: Worker
   private api: Comlink.Remote<WorkerApi>
@@ -211,10 +214,23 @@ export class BrowserSiaTransport implements SiaTransport {
   }
   async initSia(): Promise<void> {
     this.assertOpen()
-    this.initialized ??= this.observe(this.api.initSia()).catch(() => {
-      this.initialized = undefined
-      throw new Error('Failed to initialize Sia SDK. Please refresh the page.')
-    })
+    this.initialized ??= this.observe(this.api.initSia()).catch(
+      (error: unknown) => {
+        this.initialized = undefined
+        // The sentence a person sees is the same whatever happened, which is the
+        // reason to record the reason: a blocked `wasm-unsafe-eval` and a missing
+        // network path read identically on the panel.
+        log.warning('the Sia SDK did not initialize: {reason}', {
+          reason:
+            error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error)
+        })
+        throw new Error(
+          'Failed to initialize Sia SDK. Please refresh the page.'
+        )
+      }
+    )
     await this.initialized
   }
   async generateRecoveryPhrase(): Promise<string> {

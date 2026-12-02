@@ -1,8 +1,17 @@
+import { getLogger } from '@logtape/logtape'
 import ky, { type KyInstance, type Options } from 'ky'
 
 export type { KyInstance, Options }
 
 export interface AuthenticatedClientOptions {
+  /**
+   * The drive this client belongs to, as the category it logs under.
+   *
+   * A library that composes a client per provider names itself here, so
+   * `?log=sozos.cloud=debug` reaches every provider's requests without anyone
+   * maintaining a list of them.
+   */
+  provider?: string
   /** Absent or undefined means the platform's own fetch. */
   fetch?: typeof globalThis.fetch | undefined
   getAccessToken: () => string | undefined
@@ -26,10 +35,22 @@ export function createAuthenticatedClient(
     fetch: fetchFn,
     getAccessToken,
     onUnauthorized,
+    provider,
     retry = { limit: 0 },
     timeout = 30_000,
     kyOptions
   } = options
+
+  // The drive names itself, so one spec reaches every provider's requests: the
+  // category is composed here rather than declared in a list somewhere.
+  const log = getLogger([
+    'sozos',
+    'cloud',
+    ...(provider === undefined ? [] : [provider]),
+    'http'
+  ])
+  /** When each request started, so a response can say how long it took. */
+  const started = new WeakMap<Request, number>()
 
   /** Requests that have already been retried once after a renewal. */
   const renewed = new WeakSet<Request>()
@@ -47,6 +68,7 @@ export function createAuthenticatedClient(
   const hooks: Options['hooks'] = {
     beforeRequest: [
       ({ request }) => {
+        started.set(request, Date.now())
         const token = getAccessToken()
         if (token) request.headers.set('Authorization', `Bearer ${token}`)
         return request
@@ -54,6 +76,19 @@ export function createAuthenticatedClient(
     ],
     afterResponse: [
       async ({ request, options: resolved, response }) => {
+        // The path, never the query: a signed URL carries the signature there, and
+        // the sink is the wrong place to rely on for that.
+        const url = new URL(request.url)
+        const took = Date.now() - (started.get(request) ?? Date.now())
+        const line = `{method} {path} {status} in {ms}ms`
+        const detail = {
+          method: request.method,
+          path: `${url.origin}${url.pathname}`,
+          status: response.status,
+          ms: took
+        }
+        if (response.status >= 500) log.warning(line, detail)
+        else log.debug(line, detail)
         // Once per request. A retried request that is refused again is a real
         // 401; re-entering this branch would start a renewal per retry, and each
         // renewal can open a sign-in window.
@@ -71,6 +106,9 @@ export function createAuthenticatedClient(
           body instanceof Blob
         if (!replayable) return response
         renewed.add(request)
+        log.debug('renewing the session for {path}', {
+          path: `${url.origin}${url.pathname}`
+        })
         const token = await (renewal ??= onUnauthorized().finally(() => {
           // Cleared on success and on failure: a later refusal starts its own
           // renewal.

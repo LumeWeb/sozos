@@ -31,6 +31,15 @@ import type { ConnectionId, SessionId } from './addresses'
 
 const log = getLogger(['sozos', 'sia', 'access'])
 
+/** The host of an endpoint, because the port and path say nothing a report needs. */
+function hostOf(endpoint: string): string {
+  try {
+    return new URL(endpoint).host
+  } catch {
+    return endpoint
+  }
+}
+
 /**
  * The outcome as an error, recorded where the caller turns it into a sentence.
  *
@@ -225,6 +234,7 @@ export function createWorkerApi<
       return own(async () => {
         await initialize()
         assertOpen()
+        log.info('connecting to {host}', { host: hostOf(endpoint) })
         const owned = install(endpoint, selected, intent)
         const id = crypto.randomUUID()
         return new Promise((resolve, reject) => {
@@ -240,7 +250,8 @@ export function createWorkerApi<
           void owned.authorization.then(
             (result) => {
               unsubscribe()
-              if (result.kind !== AccessOutcome.Approved) reject(refused(result))
+              if (result.kind !== AccessOutcome.Approved)
+                reject(refused(result))
             },
             (error: unknown) => {
               unsubscribe()
@@ -258,6 +269,7 @@ export function createWorkerApi<
           connections.delete(id)
           throw refused(result)
         }
+        log.info('the destination approved the connection')
       })
     },
     register(id, phrase, options) {
@@ -267,6 +279,7 @@ export function createWorkerApi<
           throw admissionRejected(
             'Existing-only intent must be selected before approval'
           )
+        log.info('registering the account')
         const approval = await owned.authorization!
         if (approval.kind !== AccessOutcome.Approved) {
           connections.delete(id)

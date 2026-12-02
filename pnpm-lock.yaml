@@ -370,6 +370,9 @@ importers:
 
   libs/cloud:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@openpgp/web-stream-tools':
         specifier: 'catalog:'
         version: 0.3.1(@types/node@26.6.11)(typescript@6.0.3)
@@ -417,6 +420,9 @@ importers:
 
   libs/dropbox:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../cloud
@@ -433,6 +439,9 @@ importers:
 
   libs/google-drive:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../cloud
@@ -487,6 +496,9 @@ importers:
       '@azure/msal-browser':
         specifier: 'catalog:'
         version: 5.30.0
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../cloud

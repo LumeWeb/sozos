@@ -158,10 +158,50 @@ it('records the outcome a spent connection was spent on', async () => {
     serviceUrl: 'https://example.invalid'
   })
   await api.waitForApproval(connection.connectionId)
-  await expect(api.register(connection.connectionId, 'phrase')).rejects.toThrow()
+  await expect(
+    api.register(connection.connectionId, 'phrase')
+  ).rejects.toThrow()
 
   const logged = records.find((record) => record.level === 'warning')
   expect(logged, 'a warning record').toBeDefined()
-  expect(String(logged?.message.join(''))).toContain('Registration outcome unknown')
+  expect(String(logged?.message.join(''))).toContain(
+    'Registration outcome unknown'
+  )
   expect(String(logged?.message.join(''))).toContain('403 Forbidden')
+})
+
+/**
+ * The worker is where a connect attempt spends its time, and the only place that
+ * knows which host it is talking to when nothing appears to happen.
+ */
+it('records the host a connect attempt went to', async () => {
+  const records = collect()
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => ({}),
+      reconnect: async () => ({})
+    })
+  })
+  void api
+    .connect('https://sia.example:9980', {
+      id: new Uint8Array(32),
+      name: 'Test',
+      description: 'Fixture',
+      serviceUrl: 'https://sia.example:9980'
+    })
+    .catch(() => {})
+  // The connect promise settles when the approval screen appears, which this
+  // fixture never does: let the attempt reach the line it logs.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  const logged = records.find((record) =>
+    String(record.message.join('')).includes('sia.example')
+  )
+  expect(logged, 'a record naming the host').toBeDefined()
+  expect(logged?.level).toBe('info')
 })

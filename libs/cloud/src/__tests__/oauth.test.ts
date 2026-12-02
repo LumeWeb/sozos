@@ -1,3 +1,4 @@
+import { configureSync, resetSync, type LogRecord } from '@logtape/logtape'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   OAuthCallbackResult,
@@ -14,7 +15,17 @@ const origin = 'https://app.example'
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  resetSync()
 })
+
+function collect(): LogRecord[] {
+  const records: LogRecord[] = []
+  configureSync({
+    sinks: { collect: (record: LogRecord) => records.push(record) },
+    loggers: [{ category: ['sozos'], lowestLevel: 'debug', sinks: ['collect'] }]
+  })
+  return records
+}
 function popup() {
   vi.useFakeTimers()
   const handle = { closed: false, close: vi.fn() }
@@ -282,4 +293,46 @@ it('refuses unknown providers, missing openers, and closed openers without forwa
     OAuthCallbackResult.MissingOpener
   )
   expect(c.postMessage).not.toHaveBeenCalled()
+})
+
+/**
+ * A sign-in that does not open is the commonest failure in this flow, and the one
+ * with no trace: the window never arrives, the promise rejects, the panel shows a
+ * sentence, and nothing says the popup was blocked.
+ */
+it('records a blocked popup as a warning', async () => {
+  const records = collect()
+  vi.stubGlobal('location', { origin })
+  vi.stubGlobal(
+    'open',
+    vi.fn(() => null)
+  )
+  await expect(
+    openOAuthPopup(
+      POPUP,
+      'https://auth.example/authorize',
+      '/redirect.html',
+      's'
+    )
+  ).rejects.toThrow('Check popup blocker')
+
+  const logged = records.find((record) => record.level === 'warning')
+  expect(logged?.category.join('.')).toBe('sozos.cloud.auth')
+  expect(logged?.message.join('')).toContain('Dropbox')
+})
+
+it('records a denied authorization as a warning, without the code', async () => {
+  const records = collect()
+  const { send } = popup()
+  const signIn = openOAuthPopup(
+    POPUP,
+    'https://auth.example/authorize',
+    '/redirect.html',
+    'state-value'
+  )
+  send({ type: 'dropbox-auth-callback', state: 'state-value', error: 'denied' })
+  await expect(signIn).rejects.toThrow('denied or failed')
+
+  const logged = records.find((record) => record.level === 'warning')
+  expect(logged?.message.join('')).toContain('Dropbox')
 })

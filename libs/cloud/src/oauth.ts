@@ -4,10 +4,22 @@
  * open. A provider library states its own identity, so this file holds no list
  * of providers.
  */
+import { getLogger } from '@logtape/logtape'
+
 export interface OAuthPopupIdentity {
   name: string
   label: string
 }
+
+/**
+ * A sign-in is the part of connecting a person watches happen, and the part with
+ * no trace when it quietly does not: a blocked window, a closed one, a denial and a
+ * timeout all end in the same sentence on the panel.
+ *
+ * Nothing here is logged but the provider's label and which of those four it was —
+ * the authorization URL carries a client id and a state, and the code is a credential.
+ */
+const log = getLogger(['sozos', 'cloud', 'auth'])
 const text = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= max
 function popupChannel(
@@ -55,10 +67,15 @@ export async function openOAuthPopup(
     '_blank',
     'popup,width=600,height=700'
   )
-  if (!opened)
+  if (!opened) {
+    log.warning('{provider} sign-in window was blocked', {
+      provider: identity.label
+    })
     throw new Error(
       `Failed to open ${identity.label} auth popup. Check popup blocker.`
     )
+  }
+  log.info('{provider} sign-in window opened', { provider: identity.label })
   const popup = opened
   const channel = popupChannel(identity.name, state)
   return new Promise<string>((resolve, reject) => {
@@ -76,6 +93,7 @@ export async function openOAuthPopup(
       else resolve(result)
     }
     function onAbort() {
+      log.info('{provider} sign-in was cancelled', { provider: identity.label })
       finish(new Error('Sign-in cancelled'))
     }
     function accept(data: unknown) {
@@ -88,24 +106,34 @@ export async function openOAuthPopup(
       )
         return
       const result = reply(fields)
-      if (!result)
+      if (!result) {
+        log.warning('{provider} sign-in answered with something unreadable', {
+          provider: identity.label
+        })
         finish(new Error(`Invalid ${identity.label} authorization response`))
-      else if ('error' in result)
+      } else if ('error' in result) {
+        log.warning('{provider} sign-in was denied or failed', {
+          provider: identity.label
+        })
         finish(
           new Error(`${identity.label} authorization was denied or failed`)
         )
-      else finish(result.code)
+      } else {
+        log.info('{provider} sign-in returned a code', {
+          provider: identity.label
+        })
+        finish(result.code)
+      }
     }
     function onMessage(event: MessageEvent) {
       if (event.origin !== origin || event.source !== popup) return
       accept(event.data)
     }
     if (channel) channel.onmessage = (event) => accept(event.data)
-    const timeout = setTimeout(
-      () =>
-        finish(new Error('Authentication timed out — no auth code received')),
-      300_000
-    )
+    const timeout = setTimeout(() => {
+      log.warning('{provider} sign-in timed out', { provider: identity.label })
+      finish(new Error('Authentication timed out — no auth code received'))
+    }, 300_000)
     globalThis.addEventListener('message', onMessage)
     signal?.addEventListener('abort', onAbort, { once: true })
     if (signal?.aborted) onAbort()

@@ -1,3 +1,4 @@
+import { configureSync, resetSync, type LogRecord } from '@logtape/logtape'
 import { delay, type PackedMetadataDraft } from '@sozos/contracts'
 import { SiaStorageWriter } from '@sozos/sia-storage'
 import { createWorkerApi } from './test-utils/controlled-factory'
@@ -957,6 +958,37 @@ describe('BrowserSiaTransport', () => {
     await expect(transport.initSia()).rejects.toThrow(
       'Failed to initialize Sia SDK'
     )
+  })
+
+  /**
+   * The panel says the same sentence whatever the reason was, so the reason has to
+   * reach the report or it reaches nobody: this is the shape of the failure that
+   * hid a blocked `wasm-unsafe-eval` behind "Preparation failed".
+   */
+  it('records why initialization failed, not only that it did', async () => {
+    const records: LogRecord[] = []
+    configureSync({
+      sinks: { collect: (record: LogRecord) => records.push(record) },
+      loggers: [
+        { category: ['sozos'], lowestLevel: 'debug', sinks: ['collect'] }
+      ]
+    })
+    try {
+      boundary.api.initSia.mockRejectedValue(
+        new Error('wasm failed to compile')
+      )
+      await expect(transport.initSia()).rejects.toThrow(
+        'Failed to initialize Sia SDK'
+      )
+
+      const logged = records.find((record) => record.level === 'warning')
+      expect(logged?.category.join('.')).toBe('sozos.sia.worker')
+      expect(String(logged?.message.join(''))).toContain(
+        'wasm failed to compile'
+      )
+    } finally {
+      resetSync()
+    }
   })
 })
 // A contract check that this facade still satisfies the worker's own API shape.

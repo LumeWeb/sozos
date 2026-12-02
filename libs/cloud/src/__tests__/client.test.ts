@@ -1,5 +1,19 @@
-import { expect, it, vi } from 'vitest'
+import { configureSync, resetSync, type LogRecord } from '@logtape/logtape'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createAuthenticatedClient } from '../client'
+
+afterEach(() => {
+  resetSync()
+})
+
+function collect(): LogRecord[] {
+  const records: LogRecord[] = []
+  configureSync({
+    sinks: { collect: (record: LogRecord) => records.push(record) },
+    loggers: [{ category: ['sozos'], lowestLevel: 'debug', sinks: ['collect'] }]
+  })
+  return records
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -198,4 +212,41 @@ it('does not truncate a renewed response body at the client timeout', async () =
   })
   const response = await client.get('https://example.invalid/file')
   expect(await response.text()).toBe('body')
+})
+
+/**
+ * A request is what a connection is made of, and the report has to be able to say
+ * which request failed without carrying the query string that signed it.
+ */
+it('records each response with its path and without its query', async () => {
+  const records = collect()
+  const { fetchFn } = recorder(() => json({ ok: true }))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token',
+    provider: 'dropbox'
+  })
+  await client.get('https://api.example.com/2/files/list?sv=secret&path=%2Fa')
+
+  const logged = records.find(
+    (record) => record.category.join('.') === 'sozos.cloud.dropbox.http'
+  )
+  expect(logged?.level).toBe('debug')
+  expect(logged?.message.join('')).toContain('/2/files/list')
+  expect(String(logged?.message.join(''))).not.toContain('sv=secret')
+})
+
+it('records a server error as a warning, which is what a person asks about', async () => {
+  const records = collect()
+  const { fetchFn } = recorder(() => json({ error: 'down' }, 503))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token',
+    provider: 'google-drive'
+  })
+  await client.get('https://api.example.com/files')
+
+  const logged = records.find((record) => record.level === 'warning')
+  expect(logged?.message.join('')).toContain('503')
+  expect(logged?.category.join('.')).toBe('sozos.cloud.google-drive.http')
 })
