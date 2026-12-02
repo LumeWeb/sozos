@@ -1,4 +1,5 @@
 /** Job-owned addresses select independent access controllers; libraries own native authorization and borrows. */
+import { getLogger } from '@logtape/logtape'
 import {
   AccessIntent,
   AccessOutcome,
@@ -27,6 +28,31 @@ import type {
   RegistrationOptions
 } from './index'
 import type { ConnectionId, SessionId } from './addresses'
+
+const log = getLogger(['sozos', 'sia', 'access'])
+
+/**
+ * The outcome as an error, recorded where the caller turns it into a sentence.
+ *
+ * A refusal is the one thing a person cannot reconstruct afterwards: the connection
+ * is spent, the panel repeats the same words, and this record is the only place that
+ * says which outcome it was and what the provider answered.
+ */
+function refused(result: {
+  readonly kind: AccessOutcome
+  readonly failure?: string
+  readonly effects?: { readonly registration: RegistrationEffect }
+  readonly refusal?: { readonly message: string }
+}): Error {
+  const error = outcomeError(result)
+  log.warning('{outcome}', {
+    outcome: error.message,
+    kind: result.kind,
+    ...(result.failure ? { failure: result.failure } : {}),
+    ...(result.effects ? { registration: result.effects.registration } : {})
+  })
+  return error
+}
 
 function outcomeError(result: {
   readonly kind: AccessOutcome
@@ -214,8 +240,7 @@ export function createWorkerApi<
           void owned.authorization.then(
             (result) => {
               unsubscribe()
-              if (result.kind !== AccessOutcome.Approved)
-                reject(outcomeError(result))
+              if (result.kind !== AccessOutcome.Approved) reject(refused(result))
             },
             (error: unknown) => {
               unsubscribe()
@@ -231,7 +256,7 @@ export function createWorkerApi<
         const result = await owned.authorization!
         if (result.kind !== AccessOutcome.Approved) {
           connections.delete(id)
-          throw outcomeError(result)
+          throw refused(result)
         }
       })
     },
@@ -245,7 +270,7 @@ export function createWorkerApi<
         const approval = await owned.authorization!
         if (approval.kind !== AccessOutcome.Approved) {
           connections.delete(id)
-          throw outcomeError(approval)
+          throw refused(approval)
         }
         const result = await owned.access.submitRecoveryPhrase(phrase)
         if (result.kind !== AccessOutcome.Ready) {
@@ -254,11 +279,12 @@ export function createWorkerApi<
             result.kind === AccessOutcome.InvalidPhrase ||
             result.kind === AccessOutcome.PhraseMismatch
           )
-            throw admissionRejected(outcomeError(result).message)
+            throw admissionRejected(refused(result).message)
           connections.delete(id)
-          throw outcomeError(result)
+          throw refused(result)
         }
         connections.delete(id)
+        log.info('Sia access ready')
         return publish(owned)
       })
     },
@@ -275,7 +301,8 @@ export function createWorkerApi<
           await owned.credentials.write(owned.access.getSnapshot().scope, bytes)
           assertOpen()
           const result = await owned.access.reconnect()
-          if (result.kind !== AccessOutcome.Ready) throw outcomeError(result)
+          if (result.kind !== AccessOutcome.Ready) throw refused(result)
+          log.info('Sia access ready')
           return publish(owned)
         })
       } finally {

@@ -240,6 +240,9 @@ importers:
       '@base-ui/react':
         specifier: 'catalog:'
         version: 1.9.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../../libs/cloud
@@ -547,6 +550,9 @@ importers:
 
   libs/sia-worker:
     dependencies:
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@lumeweb/sia-app-access':
         specifier: 'catalog:'
         version: 0.0.3(@siafoundation/sia-storage@0.2.0)(react@19.3.1)(unstorage@1.17.6(idb-keyval@6.3.0))

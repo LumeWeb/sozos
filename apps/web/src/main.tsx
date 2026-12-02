@@ -11,6 +11,7 @@ import App from '@/App'
 import { AppErrorBoundary } from '@/components/AppErrorBoundary'
 import { ThemeProvider } from '@/context/ThemeProvider'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { reportBrowserFailures } from '@/logging'
 import '@/index.css'
 
 const root = document.getElementById('root')
@@ -32,6 +33,8 @@ const { spec, remember } = resolveSpec({
 })
 if (remember) rememberSpec(spec)
 configureDiagnostics({ spec })
+// Before mount, so a failure during the first render is recorded like any other.
+reportBrowserFailures()
 
 // Hash routing, because the built app is served as one static file with no
 // rewrite rule behind it: a refresh on a wizard step has to reach the same

@@ -1,6 +1,8 @@
 import type { PackedMetadataDraft } from '@sozos/contracts'
 
-import { expect, it, vi } from 'vitest'
+import { resetSync, type LogRecord } from '@logtape/logtape'
+import { configureSync } from '@logtape/logtape'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkerApi } from './test-utils/controlled-factory'
 
 const draft: PackedMetadataDraft = {
@@ -113,4 +115,53 @@ it('repeats the provider refusal when a registration is refused', async () => {
   await expect(api.register(connection.connectionId, 'phrase')).rejects.toThrow(
     'Sia access registration. Registration outcome unknown. Do not retry this connection. The provider said: client error: indexd responded with an error: 403 Forbidden: app is not preauthorized'
   )
+})
+
+/** Records what the worker would have forwarded to the app. */
+function collect(): LogRecord[] {
+  const records: LogRecord[] = []
+  configureSync({
+    sinks: { collect: (record: LogRecord) => records.push(record) },
+    loggers: [{ category: ['sozos'], lowestLevel: 'debug', sinks: ['collect'] }]
+  })
+  return records
+}
+
+afterEach(() => {
+  resetSync()
+})
+
+/**
+ * A refusal is the one thing a person cannot reconstruct after the fact: the
+ * connection is spent, the panel says the same sentence, and the record has to say
+ * which outcome it was and what the provider said.
+ */
+it('records the outcome a spent connection was spent on', async () => {
+  const records = collect()
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => {
+        throw new Error('403 Forbidden: app is not preauthorized')
+      },
+      reconnect: async () => ({})
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  await expect(api.register(connection.connectionId, 'phrase')).rejects.toThrow()
+
+  const logged = records.find((record) => record.level === 'warning')
+  expect(logged, 'a warning record').toBeDefined()
+  expect(String(logged?.message.join(''))).toContain('Registration outcome unknown')
+  expect(String(logged?.message.join(''))).toContain('403 Forbidden')
 })
