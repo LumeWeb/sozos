@@ -416,9 +416,15 @@ export class OneDriveProvider implements CloudProvider {
    */
   authenticate(signal?: AbortSignal): Promise<AuthSession> {
     const epoch = this.#signInEpoch
-    this.#signIn ??= this.#signInOnce(epoch).finally(() => {
-      this.#signIn = null
-    })
+    if (!this.#signIn) {
+      // The attempt clears this only while it is still the shared one: a
+      // cancelled attempt can settle after the next press has started its own,
+      // and clearing then would leave that press undeduplicated.
+      const attempt = this.#signInOnce(epoch).finally(() => {
+        if (this.#signIn === attempt) this.#signIn = null
+      })
+      this.#signIn = attempt
+    }
     const shared = this.#signIn
     if (!signal) return shared
     return untilAborted(shared, signal).catch(async (cause: unknown) => {
@@ -441,6 +447,10 @@ export class OneDriveProvider implements CloudProvider {
     try {
       return await this.#requestSignIn(epoch)
     } catch (cause) {
+      // An attempt somebody cancelled is not a stale interaction: recovery here
+      // would discard the client a live attempt is using, clear the flag its
+      // open window owns, and open a window nobody asked for.
+      if (epoch !== this.#signInEpoch) throw new Error(SIGN_IN_CANCELLED)
       // Reaching here with `interaction_in_progress` means no live attempt exists:
       // a live one would have been returned above. The flag is therefore a leftover
       // from a popup this page lost track of (a closed window, a reload mid-redirect),

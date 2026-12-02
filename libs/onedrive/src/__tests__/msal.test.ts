@@ -37,6 +37,12 @@ const result = (token: string, id = 'personal-account') => ({
   scopes: ['Files.Read', 'User.Read']
 })
 
+/** Lets every pending microtask and timer in the attempt run out. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 beforeEach(() => {
   msal.initialize.mockResolvedValue(undefined)
   msal.getAllAccounts.mockReturnValue([])
@@ -46,6 +52,93 @@ beforeEach(() => {
 afterEach(() => {
   resetSync()
   vi.clearAllMocks()
+})
+
+it("does not let the abandoned attempt take the next press' shared promise", async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  await provider.preparePopupAuth()
+
+  let abandon: (value: unknown) => void = () => {}
+  msal.loginPopup.mockReturnValueOnce(
+    new Promise((resolve) => {
+      abandon = resolve
+    })
+  )
+  const controller = new AbortController()
+  const first = provider.authenticate(controller.signal)
+  controller.abort()
+  await expect(first).rejects.toThrow('Sign-in cancelled')
+
+  // A live attempt of its own, which the abandoned one must not disturb.
+  let live: (value: unknown) => void = () => {}
+  msal.loginPopup.mockReturnValueOnce(
+    new Promise((resolve) => {
+      live = resolve
+    })
+  )
+  const second = provider.authenticate()
+  await settle()
+  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
+
+  // The abandoned window answers now. Its bookkeeping must leave the live
+  // attempt's promise alone, or the next press opens a second Microsoft window.
+  abandon(result('abandoned'))
+  await settle()
+  const third = provider.authenticate()
+  await settle()
+  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
+
+  live(result('live'))
+  await expect(second).resolves.toMatchObject({ accessToken: 'live' })
+  await expect(third).resolves.toMatchObject({ accessToken: 'live' })
+})
+
+it('does not run stale-interaction recovery for an attempt somebody cancelled', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  await provider.preparePopupAuth()
+
+  let refuse: (cause: unknown) => void = () => {}
+  msal.loginPopup.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      refuse = reject
+    })
+  )
+  const controller = new AbortController()
+  const first = provider.authenticate(controller.signal)
+  controller.abort()
+  await expect(first).rejects.toThrow('Sign-in cancelled')
+
+  let live: (value: unknown) => void = () => {}
+  msal.loginPopup.mockReturnValueOnce(
+    new Promise((resolve) => {
+      live = resolve
+    })
+  )
+  const second = provider.authenticate()
+  await settle()
+
+  // The cancelled attempt fails the way a popup left behind does. Recovery here
+  // would throw away the live client, clear the flag its open window owns, and
+  // open a window nobody asked for.
+  refuse({
+    errorCode: 'interaction_in_progress',
+    errorMessage: 'Interaction is currently in progress'
+  })
+  await settle()
+  await expect(first).rejects.toThrow('Sign-in cancelled')
+  // Recovery would have cleared the interaction flag and started a third
+  // `loginPopup` by now.
+  await settle()
+  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
+
+  live(result('live'))
+  await expect(second).resolves.toMatchObject({ accessToken: 'live' })
 })
 
 it('says a cancelled sign-in was cancelled, drops the abandoned answer, and leaves no second step', async () => {
