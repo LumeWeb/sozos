@@ -23,6 +23,36 @@ describe('cleanText', () => {
     )
   })
 
+  it('takes the path in front of an address rather than print part of it', () => {
+    // The shipped local part runs over `/`, `?` and `=`, so an address in a query
+    // is not separable from the path it sits on. Cutting at the separators would
+    // print the head of the address and redact only the tail.
+    expect(
+      cleanText(
+        'GET https://drive.example/files?user=someone@example.com failed'
+      )
+    ).toBe('GET https:[redacted] failed')
+  })
+
+  it('drops an address whose local part runs over a separator', () => {
+    const refused = '/statements/john.smith/jsmith@example.com.pdf'
+    expect(cleanText(refused)).not.toContain('john.smith')
+  })
+
+  it('drops a card number the file was named after', () => {
+    const record = redactRecord(
+      recordWith({ path: '/statements/4111 1111 1111 1111.pdf' }, [
+        'could not import {path}',
+        '/statements/4111 1111 1111 1111.pdf'
+      ])
+    )
+    expect(record.properties).toEqual({ path: '/statements/[redacted].pdf' })
+    expect(record.message).toEqual([
+      'could not import {path}',
+      '/statements/[redacted].pdf'
+    ])
+  })
+
   it('drops a bearer token that was copied into a message', () => {
     // The header rule takes the whole value, scheme word included.
     expect(cleanText('Authorization: Bearer abcdefghijklmnop')).toBe(
@@ -304,6 +334,22 @@ describe('a recovery phrase with no name in front of it', () => {
     expect(cleanText(longer)).toBe('[redacted]')
   })
 
+  it('leaves a number that is not a card alone', () => {
+    // The shipped pattern runs the Luhn check, so an order number does not read as
+    // a card and is not worth losing from a report.
+    expect(cleanText('refused /orders/4111 1111 1111 1112.pdf')).toBe(
+      'refused /orders/4111 1111 1111 1112.pdf'
+    )
+  })
+
+  it('takes a token out of the parameter that carried it before it looks at the shape', () => {
+    expect(
+      cleanText(
+        'GET /files?access_token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc&page=2'
+      )
+    ).toBe('GET /files?access_token=[redacted]&page=2')
+  })
+
   it('leaves an ordinary sentence alone', () => {
     const sentence =
       'the destination refused the connection and the app said to wait before trying again'
@@ -339,6 +385,27 @@ describe('the text rule list', () => {
       input:
         'abandon ability able about above absent absorb abstract absurd abuse access accident',
       gone: 'abandon'
+    },
+    email: {
+      input: 'the account holder is someone@example.com and asked why',
+      gone: 'someone@example.com'
+    },
+    card: {
+      input: 'refused /statements/4111 1111 1111 1111.pdf',
+      gone: '4111 1111 1111 1111'
+    },
+    jwt: {
+      input:
+        'sent eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+      gone: 'eyJhbGciOiJIUzI1NiJ9'
+    },
+    ssn: {
+      input: 'refused /taxes/return-123-45-6789.pdf',
+      gone: '123-45-6789'
+    },
+    rrn: {
+      input: 'refused /residency/900101-1234567.pdf',
+      gone: '900101-1234567'
     }
   }
 

@@ -1,4 +1,11 @@
 import type { LogRecord, Sink } from '@logtape/logtape'
+import {
+  CREDIT_CARD_NUMBER_PATTERN,
+  EMAIL_ADDRESS_PATTERN,
+  JWT_PATTERN,
+  KR_RRN_PATTERN,
+  US_SSN_PATTERN
+} from '@logtape/redaction'
 
 /**
  * The signed fields a storage provider hands back.
@@ -103,6 +110,35 @@ const MIN_SECRET = 8
 /** How many remembered values are worth checking on every string. */
 const MAX_SECRETS = 8
 
+/**
+ * The shapes a value arrives in as personal data rather than as a credential.
+ *
+ * A file the app imports is named by whoever made it, and a refusal quotes the name
+ * it refused. `@logtape/redaction` curates what those look like, and the credit card
+ * one is handled apart below: it is the only pattern whose replacement decides
+ * whether a match is worth redacting.
+ */
+const SHIPPED = [
+  { name: 'email', pattern: EMAIL_ADDRESS_PATTERN },
+  { name: 'jwt', pattern: JWT_PATTERN },
+  { name: 'ssn', pattern: US_SSN_PATTERN },
+  { name: 'rrn', pattern: KR_RRN_PATTERN }
+] as const
+
+/**
+ * Whether the card pattern would redact this match.
+ *
+ * The pattern matches any 13-19 digit run, and its replacement decides: it hands the
+ * match back untouched when no card in it passes the Luhn check. It is asked through
+ * `String.replace` so it sees the same arguments the library gives it — the match,
+ * then the capture groups, the offset and the whole string.
+ */
+function redactsCard(match: string): boolean {
+  const { pattern, replacement } = CREDIT_CARD_NUMBER_PATTERN
+  if (typeof replacement !== 'function') return true
+  return match.replace(pattern, replacement) !== match
+}
+
 /** One thing a string can say that has to be replaced before it is printed. */
 export interface TextRule {
   /** The name a test and a comment can point at. */
@@ -138,7 +174,18 @@ export const TEXT_RULES: readonly TextRule[] = [
     name: 'bearer',
     scrub: (text) => text.replace(BEARER, `$1${MARK.redacted}`)
   },
-  { name: 'phrase', scrub: (text) => text.replace(PHRASE, MARK.redacted) }
+  { name: 'phrase', scrub: (text) => text.replace(PHRASE, MARK.redacted) },
+  ...SHIPPED.map(({ name, pattern }) => ({
+    name,
+    scrub: (text: string) => text.replace(pattern.pattern, MARK.redacted)
+  })),
+  {
+    name: 'card',
+    scrub: (text: string) =>
+      text.replace(CREDIT_CARD_NUMBER_PATTERN.pattern, (match: string) =>
+        redactsCard(match) ? MARK.redacted : match
+      )
+  }
 ]
 
 /**
