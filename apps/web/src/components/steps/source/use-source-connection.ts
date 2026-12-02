@@ -62,6 +62,12 @@ export interface SignInAsk {
   error: string | null
 }
 
+/** A drive built before its press, and whether its preparation has finished. */
+interface Warm {
+  provider: CloudProvider
+  settled: boolean
+}
+
 /** A sign-in in progress: its drive, and whether it is waiting for a click. */
 interface SignInProgress {
   provider: string
@@ -139,6 +145,11 @@ export function useSourceConnection() {
   const prepared = useRef<{ name: string; provider: CloudProvider } | null>(
     null
   )
+  // One prepared provider per drive, kept for the press that signs in: a second
+  // instance would start its script and its client over, and the click would
+  // spend itself on that wait. `settled` says whether that wait is over, so a
+  // press that beats it still gets the window it can open.
+  const warm = useRef(new Map<string, Warm>())
   // A consent is read once per page load: a permission explained twice is a
   // permission nobody reads the second time.
   const consented = useRef(new Set<string>())
@@ -150,21 +161,20 @@ export function useSourceConnection() {
       popupAbort.current?.abort()
       popupAbort.current = null
       prepared.current = null
+      warm.current.clear()
     },
     []
   )
 
-  // A consent screen cannot explain itself. Reading the explanation is also the
-  // wait for the drive's script: by the time its button is pressed,
-  // preparePopupAuth resolves without a promise and the click itself opens the
-  // window.
-  useEffect(() => {
-    if (signIn?.request.kind !== SignInKind.Popup) return
-    const plugin = cloudRegistry.getPlugin(signIn.provider)
-    if (!plugin) return
-    const built = buildDrive(plugin)
-    if (built.ok) void built.provider.preparePopupAuth?.()
-  }, [signIn])
+  // A window opened after an await is a window a browser may refuse: the click
+  // that opened it is spent by the time the drive's script has loaded. A drive is
+  // therefore prepared as soon as somebody reaches for it, which is before the
+  // press that would spend itself waiting; nothing is loaded for a drive nobody
+  // reached for.
+  function prepare(name: string) {
+    const plugin = cloudRegistry.getPlugin(name)
+    prepareDrive(plugin?.name ?? name)
+  }
 
   // A reload should not cost a consent screen. Any drive this tab signed into
   // still has a live bearer credential in sessionStorage, so the provider is
@@ -295,12 +305,40 @@ export function useSourceConnection() {
     // MSAL keeps its account cache in its own keys; clearing only this app's store would
     // sign the same person straight back in on the next Connect.
     sourceProvider?.disconnect?.()
+    // The prepared instance holds the account cache that was just cleared, so the
+    // press after this one is answered by a new one.
+    warm.current.delete(sourceProvider?.name ?? '')
+    prepareDrive(sourceProvider?.name ?? '')
     clearDriveSessions()
     closeSource()
     setSelectedFiles([])
     setTransferPlan(null)
     setNotice(null)
     setExpiredProvider(null)
+  }
+
+  /**
+   * Builds a drive once and prepares it, so the press that follows waits for
+   * nothing: a window opened after an await is a window a browser may refuse.
+   */
+  function prepareDrive(name: string) {
+    if (!name || warm.current.has(name)) return
+    const plugin = cloudRegistry.getPlugin(name)
+    if (!plugin) return
+    const built = buildDrive(plugin)
+    if (!built.ok) return
+    // A drive that takes its values from a form is built around them, so it is
+    // prepared by the press that has them, not before it.
+    if (!built.provider.preparePopupAuth) return
+    const entry: Warm = { provider: built.provider, settled: false }
+    warm.current.set(name, entry)
+    const preparation = built.provider.preparePopupAuth?.()
+    if (!preparation) entry.settled = true
+    else
+      void preparation.then(
+        () => (entry.settled = true),
+        () => {}
+      )
   }
 
   async function connect(name: string, credentials?: Record<string, unknown>) {
@@ -348,8 +386,13 @@ export function useSourceConnection() {
     try {
       if (isResuming && plugin.name !== migrationPlan?.source.adapter)
         throw new Error('Source does not match the saved import')
-      const previous =
-        prepared.current?.name === name ? prepared.current.provider : null
+      const preparedFor = prepared.current
+      const continued = preparedFor?.name === name ? preparedFor.provider : null
+      const warmed = continued ? undefined : warm.current.get(name)
+      const previous = continued ?? warmed?.provider ?? null
+      // Prepared but not finished: the press that reached here spent itself on
+      // the wait, so the window it opens would be one a browser may refuse.
+      const warming = warmed && !warmed.settled
       prepared.current = null
       setProgress((open) => (open ? { ...open, paused: false } : open))
       // A drive being continued was already built for its preparation, and
@@ -364,11 +407,15 @@ export function useSourceConnection() {
         }
         provider = built.provider
       }
-      if (!previous) {
+      // A drive prepared for this press opens its window inside the click; one
+      // that is still preparing, or was just built, has to spend the click on
+      // that wait, and asks for a fresh one rather than opening into a refusal.
+      if (!previous || warming) {
         const preparation = provider.preparePopupAuth?.()
         if (preparation) {
           await preparation
           if (attempt !== connectionAttempt.current) return
+          if (warmed) warmed.settled = true
           prepared.current = { name, provider }
           setProgress({ provider: name, paused: true })
           return
@@ -476,6 +523,7 @@ export function useSourceConnection() {
     signIn,
     connect,
     continueSignIn,
+    prepare,
     cancelSignIn,
     switchDrive,
     disconnect,

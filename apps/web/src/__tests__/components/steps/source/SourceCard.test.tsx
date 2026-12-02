@@ -370,6 +370,28 @@ it('cancels a pending Nextcloud check without adopting late credentials', async 
   expect(state.openSource).not.toHaveBeenCalled()
 })
 
+it('opens a popup drive sign-in from the one press that reaches for it', async () => {
+  popupPreparation.enabled = true
+  // The ready instance: `preparePopupAuth` resolved before the press, which is
+  // what lets the click itself open the window.
+  let ready!: () => void
+  popupPreparation.prepare.mockReturnValue(
+    new Promise<void>((resolve) => {
+      ready = resolve
+    })
+  )
+  await mount()
+  // Reaching for the drive is what prepares it, before anything is clicked.
+  await userEvent.hover(page.getByRole('button', { name: 'Connect Dropbox' }))
+  await act(async () => ready())
+  await userEvent.click(page.getByRole('button', { name: 'Connect Dropbox' }))
+  // No "Continue Dropbox sign-in" step: the window opens inside the press.
+  await expect
+    .element(page.getByRole('button', { name: 'Continue Dropbox sign-in' }))
+    .not.toBeInTheDocument()
+  expect(authenticate).toHaveBeenCalledOnce()
+})
+
 it('waits for a prepared popup provider and asks for a fresh click before opening sign-in', async () => {
   popupPreparation.enabled = true
   let finish!: () => void

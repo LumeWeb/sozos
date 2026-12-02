@@ -38,6 +38,7 @@ export function SourceDriveList({
     busy,
     connect,
     continueSignIn,
+    prepare,
     switchDrive,
     disconnect
   } = connection
@@ -74,6 +75,10 @@ export function SourceDriveList({
             key={key}
             className={row}
             aria-current={connected ? 'true' : undefined}
+            // Reaching for a drive prepares it, so the press that follows opens
+            // its window inside the click instead of waiting for a script.
+            onPointerEnter={() => prepare(key)}
+            onFocus={() => prepare(key)}
           >
             <span className={avatar} aria-hidden="true">
               {label.slice(0, 1)}
