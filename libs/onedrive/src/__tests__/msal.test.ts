@@ -1,3 +1,5 @@
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { OneDriveProvider } from '..'
 
@@ -41,7 +43,10 @@ beforeEach(() => {
   msal.loginPopup.mockResolvedValue(result('first'))
   msal.acquireTokenSilent.mockResolvedValue(result('renewed'))
 })
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  resetSync()
+  vi.clearAllMocks()
+})
 
 it('initializes the Microsoft popup client before requesting a fresh sign-in gesture', async () => {
   const provider = new OneDriveProvider({
@@ -277,4 +282,76 @@ it('does not renew a restored session as the account an earlier sign-in named', 
   expect((await provider.refreshAuth()).accessToken).toBe('refreshed')
   // The cached account belongs to the session the restore replaced.
   expect(msal.acquireTokenSilent).not.toHaveBeenCalled()
+})
+
+it('records whether a reload reused the cached account or gave up on it', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  msal.getAllAccounts.mockReturnValue([account])
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  await provider.refreshAuth()
+
+  expect(logs.filter({ categoryPrefix: 'sozos.cloud.onedrive' })).toHaveLength(
+    1
+  )
+  logs.assertLogged({
+    category: 'sozos.cloud.onedrive',
+    level: 'info',
+    message: /cached account/,
+    properties: { accounts: 1, matched: 'only' }
+  })
+})
+
+it('records a cache that could not be read instead of renewing as if it were empty', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html',
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'refreshed',
+          expires_in: 3600,
+          scope: 'Files.Read User.Read'
+        })
+      )
+  })
+  msal.initialize.mockRejectedValue(new Error('cache is unreadable'))
+  provider.restoreSession({
+    accessToken: 'from-tab',
+    refreshToken: 'tab-refresh',
+    expiresAt: Date.now() + 60_000,
+    scopes: ['Files.Read']
+  })
+  await provider.refreshAuth()
+
+  // The retry fails the same way, and says so once.
+  expect(logs.filter({ level: 'warning' })).toHaveLength(1)
+  logs.assertLogged({
+    category: 'sozos.cloud.onedrive',
+    level: 'warning',
+    message: /cache is unreadable/
+  })
+  expect(logs.filter({ level: 'debug' }).length).toBeGreaterThan(0)
 })

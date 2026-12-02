@@ -1,14 +1,17 @@
+import { getLogger } from '@logtape/logtape'
 import {
   PublicClientApplication,
   type AccountInfo,
   type AuthenticationResult
 } from '@azure/msal-browser'
-import { validBinding } from '@sozos/contracts'
+import { messageOf, validBinding } from '@sozos/contracts'
 import {
   reviewedChildPath,
   checkListingChild,
   currentAncestorPath
 } from '@sozos/contracts'
+const log = getLogger(['sozos', 'cloud', 'onedrive'])
+
 /** The folder answers an ancestry walk reads: id, name and the parent it reports. */
 type AncestryRow = { id: string; name: string; parentId: string }
 
@@ -268,6 +271,8 @@ export class OneDriveProvider implements CloudProvider {
   #msalAccount: AccountInfo | null = null
   /** In flight while a restored session looks for its cached MSAL account. */
   #accountRestore: Promise<void> | null = null
+  /** The last cache failure, so a retry does not report the same news twice. */
+  #cacheFailure: string | null = null
   #homeRoot: { token: string; id: string } | null = null
   #signIn: Promise<AuthSession> | null = null
   /** Bumped whenever the session is replaced or cleared. */
@@ -773,18 +778,62 @@ export class OneDriveProvider implements CloudProvider {
       const client = await this.#browserClient()
       const accounts = client.getAllAccounts()
       if (epoch !== this.#sessionEpoch) return
+      this.#cacheFailure = null
       // A session names its account from the answer that made it. Without one, the
       // cache is the tab's own history rather than this session's, so it is adopted only
       // when the session has no token of its own to renew with.
       const known = this.#sessionAccountId
       if (known) {
         const own = accounts.find((entry) => entry.homeAccountId === known)
-        if (own) this.#msalAccount = own
+        if (own) {
+          this.#msalAccount = own
+          log.info(
+            'renewing from the cached account this session names: {accounts} cached',
+            {
+              accounts: accounts.length,
+              matched: 'session'
+            }
+          )
+        } else
+          log.debug(
+            'the cached accounts name no session account: {accounts} cached',
+            {
+              accounts: accounts.length,
+              matched: 'none'
+            }
+          )
       } else if (!this.#session?.refreshToken && accounts.length === 1) {
         this.#msalAccount = accounts[0]!
+        log.info('renewing from the only cached account: {accounts} cached', {
+          accounts: accounts.length,
+          matched: 'only'
+        })
+      } else
+        log.debug(
+          'no cached account was adopted: {accounts} cached, refreshable: {refreshable}',
+          {
+            accounts: accounts.length,
+            refreshable: Boolean(this.#session?.refreshToken)
+          }
+        )
+    } catch (cause) {
+      // No usable cache: the session's own token is the only one available. That
+      // is why a reload asks for a sign-in it did not ask for yesterday. A retry
+      // that fails the same way is the same news, so only the first says it.
+      const message = messageOf(cause)
+      if (this.#cacheFailure === message)
+        log.debug('the cached account still could not be read: {message}', {
+          message
+        })
+      else {
+        this.#cacheFailure = message
+        log.warning(
+          'the cached OneDrive account could not be read: {message}',
+          {
+            message
+          }
+        )
       }
-    } catch {
-      // No usable cache: the session's own token is the only one available.
     }
   }
 

@@ -15,6 +15,9 @@ catalogs:
     '@logtape/logtape':
       specifier: 2.4.3
       version: 2.4.3
+    '@logtape/testing':
+      specifier: 2.4.3
+      version: 2.4.3
     '@lumeweb/sia-app-access':
       specifier: 0.0.3
       version: 0.0.3
@@ -484,6 +487,9 @@ importers:
       '@azure/msal-browser':
         specifier: 'catalog:'
         version: 5.30.0
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../cloud
@@ -491,6 +497,9 @@ importers:
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
+      '@logtape/testing':
+        specifier: 'catalog:'
+        version: 2.4.3(@logtape/logtape@2.4.3)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -1120,6 +1129,11 @@ packages:
 
   '@logtape/logtape@2.4.3':
     resolution: {integrity: sha512-EkXZ9QjKT3yTeA3HN3eCNlMJ0heTx3+WIC1RUAH68qvkqIZRwIbRSBzM7vBXSjtf4qSON9h0j9X1gvQeIywr+w==}
+
+  '@logtape/testing@2.4.3':
+    resolution: {integrity: sha512-13kNl8USguXeg5Wca+bxEN/dP9N1by8M9udllhHD7DBT8hD26QPPbEd+s1jiUSwFWr1qlbpwelxRZPRHeOE3/g==}
+    peerDependencies:
+      '@logtape/logtape': ^2.4.3
 
   '@lumeweb/sia-app-access@0.0.3':
     resolution: {integrity: sha512-/set1XhP3jJPBVw6cdElt9kK7d1dQrt6Tenmo7XWhZPGFctM06sH2JMRHK3eqVx41TZBywAbA2ViE7S6YqKVvQ==}
@@ -4212,6 +4226,10 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   '@logtape/logtape@2.4.3': {}
+
+  '@logtape/testing@2.4.3(@logtape/logtape@2.4.3)':
+    dependencies:
+      '@logtape/logtape': 2.4.3
 
   '@lumeweb/sia-app-access@0.0.3(@siafoundation/sia-storage@0.2.0)(react@19.3.1)(unstorage@1.17.6(idb-keyval@6.3.0))':
     dependencies:
