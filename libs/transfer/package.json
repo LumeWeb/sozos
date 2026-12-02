@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@logtape/logtape": "catalog:",
     "@sozos/contracts": "workspace:*",
     "@sozos/persist": "workspace:*",
     "unstorage": "catalog:"

@@ -41,10 +41,13 @@ import {
   NOT_COMMITTED,
   OUTCOME
 } from '@sozos/contracts'
+import { getLogger } from '@logtape/logtape'
 import { reviewedIntent, assertReviewedFiles } from './reviewed-intent'
 import { planWriteGroups } from './grouping'
 import { compareText } from './order'
 import type { JobLease, HeldJobLease } from './lease'
+const log = getLogger(['sozos', 'transfer'])
+
 interface Operation {
   mechanism: PlanMechanism
   verify(plan: TransferPlan): Promise<void>
@@ -1731,6 +1734,15 @@ export class TransferCoordinator {
             `Final status persistence failed: ${messageOf(error)}`,
             { cause: error }
           )
+          // The items say the import finished; the record that would let a reload
+          // agree does not. Whoever reads the report needs both halves.
+          log.error(
+            'a finished import could not be recorded as finished: {message}',
+            {
+              plan: plan.id,
+              message: failure.message
+            }
+          )
           this.#publish(
             plan,
             ExecutionStatus.Interrupted,
@@ -1740,6 +1752,21 @@ export class TransferCoordinator {
           throw failure
         }
         this.#publish(plan, terminal, true, undefined, this.#blockFailure)
+        const committed = plan.items.filter(
+          (item) => outcome(item) === OUTCOME.committed
+        ).length
+        // "Ended", not "finished": a halted run reports its counts too, and the
+        // warning above says which file made it stop.
+        log.info('the import ended: {committed} of {total} files committed', {
+          plan: plan.id,
+          status: terminal,
+          committed,
+          failed: plan.items.filter((item) => item.state === ItemState.Failed)
+            .length,
+          skipped: plan.items.filter((item) => item.state === ItemState.Skipped)
+            .length,
+          total: plan.items.length
+        })
         return structuredClone(results)
       })
     } catch (error) {
@@ -1793,6 +1820,15 @@ export class TransferCoordinator {
       kind: OUTCOME.knownNotCommitted,
       reason: NOT_COMMITTED.freshReviewRequired
     }
+    // Nothing was written and the run halts here, so this line is the only
+    // account of why 40 files went through and the 41st stopped everything.
+    log.warning('the run stopped at {path}: {message}', {
+      plan: plan.id,
+      path: item.selection.kind === 'file' ? item.selection.file.path : item.id,
+      reason: NOT_COMMITTED.freshReviewRequired,
+      retryable: item.retryable,
+      message: item.error
+    })
     await this.#save(plan, ExecutionStatus.Running, held)
     this.#publish(plan, ExecutionStatus.Running)
   }

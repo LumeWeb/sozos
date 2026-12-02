@@ -1,6 +1,9 @@
-import { Component, type ReactNode } from 'react'
+import { getLogger } from '@logtape/logtape'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
+
+const log = getLogger(['sozos', 'app', 'ui'])
 
 interface AppErrorBoundaryState {
   cause: Error | null
@@ -27,6 +30,19 @@ export class AppErrorBoundary extends Component<
 
   static getDerivedStateFromError(cause: Error): AppErrorBoundaryState {
     return { cause }
+  }
+
+  /**
+   * A render that threw took the console with it: the panel is the last thing this
+   * screen does, so the record has to be written before it is shown. The message
+   * and the top of the component stack are what a report can carry; the cause's own
+   * stack belongs to the console that is no longer there.
+   */
+  override componentDidCatch(cause: Error, info: ErrorInfo): void {
+    log.error('a screen stopped rendering: {message}', {
+      message: cause.message,
+      component: info.componentStack?.trim().split('\n')[0]?.trim() ?? 'unknown'
+    })
   }
 
   override render() {
