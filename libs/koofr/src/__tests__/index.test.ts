@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KoofrProvider, koofrPlugin } from '..'
 
 const base = 'https://app.koofr.net'
@@ -69,6 +71,22 @@ async function collect<T>(items: AsyncIterable<T>): Promise<T[]> {
   return all
 }
 
+afterEach(() => {
+  resetSync()
+})
+
+function collectLogs() {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  return logs
+}
+
 describe('Koofr browser source', () => {
   it('rejects missing app credentials without making a request', () => {
     expect(() => koofrPlugin.create({ email: user.email })).toThrow(
@@ -95,6 +113,48 @@ describe('Koofr browser source', () => {
     })
     expect(JSON.stringify(session)).not.toContain('app-pass')
     expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('records the mount a connection settled on, and how many it chose between', async () => {
+    const logs = collectLogs()
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      responses(input, init)
+    )
+    await provider(fetch).authenticate()
+
+    expect(logs.records).toHaveLength(1)
+    logs.assertLogged({
+      category: 'sozos.cloud.koofr',
+      level: 'info',
+      properties: { mounts: 2, primary: 'primary-123' }
+    })
+  })
+
+  it('records why a primary mount could not be chosen, not only that it failed', async () => {
+    const logs = collectLogs()
+    const twoPrimaries = {
+      mounts: [
+        { id: 'primary-123', isPrimary: true, online: true },
+        { id: 'primary-456', isPrimary: true, online: true }
+      ]
+    }
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(urlOf(input))
+      if (url.pathname === '/api/v2.1/user') return json(user)
+      if (url.pathname === '/api/v2.1/mounts') return json(twoPrimaries)
+      throw new Error(`Unexpected request: ${url.pathname}`)
+    }) as unknown as typeof globalThis.fetch
+
+    await expect(provider(fetch).authenticate()).rejects.toThrow(
+      /primary storage is unavailable/i
+    )
+
+    expect(logs.records).toHaveLength(1)
+    logs.assertLogged({
+      category: 'sozos.cloud.koofr',
+      level: 'warning',
+      properties: { mounts: 2, primaries: 2 }
+    })
   })
 
   it('lists folders and files under primary storage without making any provider writes', async () => {

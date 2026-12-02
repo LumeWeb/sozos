@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import {
   checkListingChild,
   reviewedChildPath,
@@ -19,6 +20,8 @@ import {
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
+
+const log = getLogger(['sozos', 'cloud', 'koofr'])
 
 const BASE = 'https://app.koofr.net'
 type Config = {
@@ -177,8 +180,26 @@ export class KoofrProvider implements CloudProvider {
       typeof mount?.id !== 'string' ||
       !/^[a-zA-Z0-9_-]+$/.test(mount.id) ||
       mount.online !== true
-    )
+    ) {
+      // The sentence asks for a reconnect, which is not what fixes two primaries or
+      // an offline mount. The counts are what tell them apart.
+      log.warning(
+        'Koofr primary storage is unavailable: {primaries} primaries in {mounts} mounts, online: {online}',
+        {
+          mounts: mounts.mounts.length,
+          primaries: primary.length,
+          online: mount?.online === true
+        }
+      )
       throw new Error('Koofr primary storage is unavailable')
+    }
+    log.info(
+      'Koofr connected to its primary mount: {primary} of {mounts} mounts',
+      {
+        mounts: mounts.mounts.length,
+        primary: mount.id
+      }
+    )
     return { userId: user.id, mountId: mount.id }
   }
   async authenticate(signal?: AbortSignal): Promise<AuthSession> {

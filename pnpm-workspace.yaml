@@ -14,6 +14,7 @@ catalog:
   '@lumeweb/sia-app-access': 0.0.3
   '@lumeweb/sia-testing': 0.0.6
   '@logtape/logtape': 2.4.3
+  '@logtape/testing': 2.4.3
   '@noble/hashes': 1.8.0
   '@playwright/test': 1.65.1
   playwright: 1.65.1
