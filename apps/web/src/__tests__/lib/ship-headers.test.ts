@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import {
   BRIDGE_PATH,
   POPUP_COOP,
+  RELAY_PATH,
   contentSecurityPolicy,
   headersFile
 } from '@/../vite-headers'
@@ -95,6 +96,26 @@ it('sends the popup policy everywhere, and detaches it for the bridge', () => {
   // Detaching it is the whole point of the bridge's block; the bridge gets no
   // second rule that hands it back.
   expect(file.slice(detach)).not.toContain('Cross-Origin-Opener-Policy:')
+})
+
+it('serves the relay page without COOP, and reaches nothing of its own', () => {
+  const file = headersFile(source)
+  const block = file.slice(file.indexOf(RELAY_PATH))
+  const lines = block.split('\n')
+  // The relay page opens the provider's window and asks whether it is still
+  // open, which is the read COOP forbids: it gets the bridge's detach, and no
+  // second rule that hands the policy back.
+  expect(lines[1]).toBe('  ! Cross-Origin-Opener-Policy')
+  const policy = lines
+    .find((line) => line.startsWith('  Content-Security-Policy: '))
+    ?.slice('  Content-Security-Policy: '.length)
+  // It is a page of this origin that runs one module: no Google client, no
+  // https at large, and nothing frames it.
+  expect(sources(policy!, 'script-src')).toEqual(["'self'"])
+  expect(policy).not.toContain('https:')
+  expect(sources(policy!, 'frame-ancestors')).toEqual(["'none'"])
+  // The app's own policy still names the Google client it does load.
+  expect(contentSecurityPolicy(source)).toContain('https://accounts.google.com')
 })
 
 it('caches a fingerprinted asset, and lets the document be rechecked', () => {

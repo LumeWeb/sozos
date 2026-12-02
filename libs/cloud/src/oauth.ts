@@ -5,6 +5,7 @@
  * of providers.
  */
 import { getLogger } from '@logtape/logtape'
+import { SIGN_IN_CANCELLED } from './abort'
 
 export interface OAuthPopupIdentity {
   name: string
@@ -61,7 +62,7 @@ export async function openOAuthPopup(
     throw new Error(
       'OAuth callback must use the application origin and a nonempty state'
     )
-  if (signal?.aborted) throw new Error('Sign-in cancelled')
+  if (signal?.aborted) throw new Error(SIGN_IN_CANCELLED)
   const opened = globalThis.open(
     authUrl,
     '_blank',
@@ -94,7 +95,7 @@ export async function openOAuthPopup(
     }
     function onAbort() {
       log.info('{provider} sign-in was cancelled', { provider: identity.label })
-      finish(new Error('Sign-in cancelled'))
+      finish(new Error(SIGN_IN_CANCELLED))
     }
     function accept(data: unknown) {
       if (settled || typeof data !== 'object' || !data || Array.isArray(data))

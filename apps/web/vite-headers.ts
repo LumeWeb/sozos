@@ -23,6 +23,17 @@ export const POPUP_COOP = 'same-origin-allow-popups'
 export const BRIDGE_PATH = '/redirect.html'
 
 /**
+ * The page a drive's sign-in library opens in place of the provider, so the
+ * window watching the sign-in stays on this origin.
+ *
+ * It is the second page here that must be served without COOP: under that policy
+ * a cross-origin window's `closed` cannot be read, so a person who closes the
+ * provider's window leaves the library waiting out its timeout for one that is
+ * gone. What runs on the page is the drive's, not the site's.
+ */
+export const RELAY_PATH = '/popup-relay.html'
+
+/**
  * The hash of the text that gets inlined into `<head>`.
  *
  * The policy has to name the exact bytes of that script, so the bytes and the
@@ -108,6 +119,14 @@ ${BRIDGE_PATH}
   ! Cross-Origin-Opener-Policy
   Content-Security-Policy: ${bridgePolicy()}
 
+# The relay page opens the provider's window and then asks it, over the opener,
+# whether it is still open. Same detach, same reason: the read that notices a
+# closed window is the one COOP forbids. It is served for one provider and runs
+# that provider's module; nothing frames it.
+${RELAY_PATH}
+  ! Cross-Origin-Opener-Policy
+  Content-Security-Policy: ${relayPolicy()}
+
 # Every file in here carries a content hash in its name.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -125,9 +144,22 @@ function bridgePolicy(): string {
   ].join('; ')
 }
 
+/** The relay page's own policy: one module of its own, and no frame around it. */
+function relayPolicy(): string {
+  return [
+    "default-src 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "frame-ancestors 'none'"
+  ].join('; ')
+}
+
 function servePopupCoop(middlewares: Connect.Server) {
   middlewares.use((req, res, next) => {
-    if (new URL(req.url ?? '/', 'http://localhost').pathname !== BRIDGE_PATH)
+    const { pathname } = new URL(req.url ?? '/', 'http://localhost')
+    if (pathname !== BRIDGE_PATH && pathname !== RELAY_PATH)
       res.setHeader('Cross-Origin-Opener-Policy', POPUP_COOP)
     next()
   })
@@ -158,9 +190,11 @@ export function shipHeaders(): Plugin {
     configureServer: (server) => servePopupCoop(server.middlewares),
     configurePreviewServer: (server) => servePopupCoop(server.middlewares),
     transformIndexHtml: (html, context) => {
-      // The bridge is not this app: it loads one module, hands a reply over and
-      // closes. A policy and a first-paint theme there decide nothing.
-      if (context.path === BRIDGE_PATH) return html
+      // The bridge and the relay page are not this app: each loads one module
+      // and is gone. A policy and a first-paint theme there decide nothing, and
+      // the app's policy names sources neither of them may reach.
+      if (context.path === BRIDGE_PATH || context.path === RELAY_PATH)
+        return html
       // A policy for the built app: the dev server runs hot replacement over a
       // socket and an inline bootstrap, which this policy refuses by design.
       if (!build) return html
