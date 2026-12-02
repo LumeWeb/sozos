@@ -999,7 +999,9 @@ describe('Dropbox documents converted on demand', () => {
 
     await collectItems(createAuthenticatedProvider(fetchMock).listFolder(''))
 
-    expect(logs.records).toHaveLength(1)
+    // The listing's own request is recorded under `.http` by the client; this is
+    // about the one record the import makes, so the request is not counted.
+    expect(logs.filter({ category: 'sozos.cloud.dropbox' })).toHaveLength(1)
     logs.assertLogged({
       category: 'sozos.cloud.dropbox',
       level: 'info',
@@ -1436,4 +1438,31 @@ it('keeps searching when a match cannot be described as a file', async () => {
     createAuthenticatedProvider(fetchMock).searchFiles('sunflower')
   )
   expect(found.map((entry) => entry.path)).toEqual(['/docs/sunflower.mp4'])
+})
+
+afterEach(() => {
+  resetSync()
+})
+
+it('names itself in the category its requests are logged under', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { recorder: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['recorder'] }
+    ]
+  })
+  const fetchMock = vi.fn(async (input: FetchInput) => {
+    if (extractUrl(input).includes('list_folder'))
+      return Response.json(
+        makeListResponse([], { cursor: 'cursor-1', has_more: false })
+      )
+    return new Response(null, { status: 404 })
+  }) as unknown as typeof globalThis.fetch
+
+  await collectItems(createAuthenticatedProvider(fetchMock).listFolder(''))
+
+  logs.assertLogged({ category: 'sozos.cloud.dropbox.http', level: 'debug' })
+  expect(logs.filter({ category: /^sozos\.cloud\.http$/ })).toHaveLength(0)
 })
