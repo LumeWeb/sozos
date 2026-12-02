@@ -1,4 +1,6 @@
+import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
+import { messageOf } from '@sozos/contracts'
 import {
   sameBinding,
   validBinding,
@@ -64,6 +66,8 @@ function exact(value: unknown, allowed: readonly string[]): boolean {
     record(value) && Object.keys(value).every((key) => allowed.includes(key))
   )
 }
+
+const log = getLogger(['sozos', 'persist'])
 
 /** Stored bindings carry exactly the public observations the comparison uses. */
 function normalise(binding: EndpointBinding): EndpointBinding {
@@ -152,7 +156,14 @@ export async function confirmedCopyHistory(
   let parsed: ConfirmedCopies
   try {
     parsed = parseConfirmedCopies(stored)
-  } catch {
+  } catch (error) {
+    // Answering "no history" and answering "no record" are the same answer to the
+    // caller and not to a person: the first means this app never confirmed a copy,
+    // the second means it did and the record no longer reads.
+    log.warning('a stored {records} record could not be read: {message}', {
+      records: 'confirmed copies',
+      message: messageOf(error)
+    })
     return history
   }
   if (
