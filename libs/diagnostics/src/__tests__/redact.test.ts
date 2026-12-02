@@ -472,3 +472,20 @@ describe('the window a rule reads', () => {
     expect(Math.max(...seen)).toBeLessThanOrEqual(600)
   })
 })
+
+/**
+ * One value can carry the same shape twice.
+ *
+ * Every shipped pattern is global, and `String.replace` with a global pattern walks
+ * the whole string and resets `lastIndex`, so the second occurrence is scrubbed on
+ * the same pass and on the next record through the same rule.
+ */
+describe('a shape that appears twice', () => {
+  it('drops both numbers a refusal quoted', () => {
+    const refused =
+      'could not import /taxes/123-45-6789.pdf and /taxes/987-65-4321.pdf'
+    const written = cleanText(refused)
+    expect(written).not.toContain('123-45-6789')
+    expect(written).not.toContain('987-65-4321')
+  })
+})
