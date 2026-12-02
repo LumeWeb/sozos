@@ -47,7 +47,26 @@ const newProvider = () =>
     redirectUri: 'https://sozos.example/'
   })
 
+/** The tab's storage, as a Map: this suite runs where no browser provides one. */
+function fakeStorage(): Storage {
+  const entries = new Map<string, string>()
+  return {
+    get length() {
+      return entries.size
+    },
+    clear: () => entries.clear(),
+    getItem: (key) => entries.get(key) ?? null,
+    key: (index) => [...entries.keys()][index] ?? null,
+    removeItem: (key) => void entries.delete(key),
+    setItem: (key, value) => void entries.set(key, value)
+  }
+}
+
+let store: Storage
+
 beforeEach(() => {
+  store = fakeStorage()
+  vi.stubGlobal('sessionStorage', store)
   msal.initialize.mockResolvedValue(undefined)
   msal.getAllAccounts.mockReturnValue([])
   msal.loginRedirect.mockResolvedValue(undefined)
@@ -57,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
   resetSync()
   vi.clearAllMocks()
+  vi.unstubAllGlobals()
 })
 
 it('leaves for Microsoft’s sign-in page instead of opening a window', async () => {
@@ -108,7 +128,7 @@ it('clears a stale interaction and leaves once more', async () => {
   })
   await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
   // The flag lives in the tab's storage; clearing it is the reset.
-  expect(sessionStorage.getItem('msal.interaction.status')).toBeNull()
+  expect(store.getItem('msal.interaction.status')).toBeNull()
   expect(msal.loginRedirect).toHaveBeenCalledTimes(2)
 })
 
@@ -140,7 +160,7 @@ it('keeps a stale interaction off the returning page, and out of the next press'
   })
   // Not a session, and not a failure the person caused: the next press works.
   await expect(drive.completeSignIn()).resolves.toBeNull()
-  expect(sessionStorage.getItem('msal.interaction.status')).toBeNull()
+  expect(store.getItem('msal.interaction.status')).toBeNull()
   await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
   expect(msal.loginRedirect).toHaveBeenCalledOnce()
 })
