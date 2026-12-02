@@ -29,7 +29,9 @@ import {
   createAuthenticatedClient,
   missingVariable,
   parseCloudTimestamp,
+  SIGN_IN_CANCELLED,
   SignInKind,
+  untilAborted,
   type KyInstance,
   type CloudProvider,
   type CloudProviderPlugin
@@ -275,6 +277,8 @@ export class OneDriveProvider implements CloudProvider {
   #cacheFailure: string | null = null
   #homeRoot: { token: string; id: string } | null = null
   #signIn: Promise<AuthSession> | null = null
+  /** Bumped when a sign-in is cancelled, so a late answer is not a connection. */
+  #signInEpoch = 0
   /** Bumped whenever the session is replaced or cleared. */
   #sessionEpoch = 0
 
@@ -410,16 +414,32 @@ export class OneDriveProvider implements CloudProvider {
    * otherwise open two popups, and the second is the one MSAL reports as
    * `interaction_in_progress`. Sharing the promise makes a double press harmless.
    */
-  authenticate(): Promise<AuthSession> {
-    this.#signIn ??= this.#signInOnce().finally(() => {
+  authenticate(signal?: AbortSignal): Promise<AuthSession> {
+    const epoch = this.#signInEpoch
+    this.#signIn ??= this.#signInOnce(epoch).finally(() => {
       this.#signIn = null
     })
-    return this.#signIn
+    const shared = this.#signIn
+    if (!signal) return shared
+    return untilAborted(shared, signal).catch(async (cause: unknown) => {
+      // A cancelled sign-in is not a failed one, and MSAL keeps the interaction
+      // it thinks is running: left there, the next Connect becomes a second step
+      // the person never asked for. The epoch makes the abandoned attempt, which
+      // MSAL may still answer, drop its result instead of connecting them.
+      if (cause instanceof Error && cause.message === SIGN_IN_CANCELLED) {
+        this.#signInEpoch++
+        // The abandoned attempt may never answer, so the next press starts its own
+        // rather than waiting on one nobody is watching.
+        this.#signIn = null
+        await this.#forgetInteraction().catch(() => {})
+      }
+      throw cause
+    })
   }
 
-  async #signInOnce(): Promise<AuthSession> {
+  async #signInOnce(epoch: number): Promise<AuthSession> {
     try {
-      return await this.#requestSignIn()
+      return await this.#requestSignIn(epoch)
     } catch (cause) {
       // Reaching here with `interaction_in_progress` means no live attempt exists:
       // a live one would have been returned above. The flag is therefore a leftover
@@ -428,7 +448,7 @@ export class OneDriveProvider implements CloudProvider {
       if (!isInteractionInProgress(cause)) throw signInFailure(cause)
       await this.#forgetInteraction()
       try {
-        return await this.#requestSignIn()
+        return await this.#requestSignIn(epoch)
       } catch (retried) {
         throw isInteractionInProgress(retried)
           ? STALE_INTERACTION
@@ -437,12 +457,15 @@ export class OneDriveProvider implements CloudProvider {
     }
   }
 
-  async #requestSignIn(): Promise<AuthSession> {
+  async #requestSignIn(epoch: number): Promise<AuthSession> {
     const client = await this.#browserClient()
     const result = await client.loginPopup({
       scopes: ['Files.Read', 'User.Read'],
       redirectUri: this.#redirectUri
     })
+    // Answered after the person cancelled it: the window they closed is not a
+    // connection they made.
+    if (epoch !== this.#signInEpoch) throw new Error(SIGN_IN_CANCELLED)
     const session = this.#sessionFrom(result)
     this.#msalAccount = result.account
     this.#session = session

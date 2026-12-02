@@ -48,6 +48,46 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it('says a cancelled sign-in was cancelled, drops the abandoned answer, and leaves no second step', async () => {
+  const provider = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/redirect.html'
+  })
+  await provider.preparePopupAuth()
+
+  let answer: (value: unknown) => void = () => {}
+  msal.loginPopup.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve
+    })
+  )
+  const controller = new AbortController()
+  const pending = provider.authenticate(controller.signal)
+  controller.abort()
+  await expect(pending).rejects.toThrow('Sign-in cancelled')
+
+  // The window the person closed answers anyway; it is not a connection.
+  answer(result('late'))
+  await Promise.resolve()
+  await Promise.resolve()
+  await expect(
+    (async () => {
+      for await (const entry of provider.listFolder('root')) {
+        void entry
+        // Draining the listing is what asks the drive for a session.
+      }
+    })()
+  ).rejects.toThrow('Not authenticated')
+
+  // And the next press signs in, rather than asking to continue the one they
+  // cancelled.
+  msal.loginPopup.mockResolvedValueOnce(result('second'))
+  await expect(provider.authenticate()).resolves.toMatchObject({
+    accessToken: 'second'
+  })
+  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
+})
+
 it('initializes the Microsoft popup client before requesting a fresh sign-in gesture', async () => {
   const provider = new OneDriveProvider({
     clientId: 'public-app-id',
