@@ -1,4 +1,6 @@
-import { expect, it } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, expect, it } from 'vitest'
 import type { Storage } from 'unstorage'
 import { createTransferStorage } from '../storage'
 import {
@@ -190,5 +192,34 @@ it('bounds the ledger by keeping the newest confirmations', async () => {
   expect(stored.copies).toHaveLength(20_000)
   expect(stored.copies[0]!.fileId).toBe('file-20001')
   expect(stored.copies.at(-1)!.fileId).toBe('file-2')
+  await storage.dispose()
+})
+
+afterEach(() => {
+  resetSync()
+})
+
+it('records a ledger it had to ignore, instead of answering "no history"', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  const storage = await fixture()
+  await storage.setItem(confirmedCopiesKey(source, destination), 'not a record')
+
+  expect((await confirmedCopyHistory(storage, source, destination)).size).toBe(
+    0
+  )
+
+  expect(logs.records).toHaveLength(1)
+  logs.assertLogged({
+    category: 'sozos.persist',
+    level: 'warning',
+    properties: { records: 'confirmed copies' }
+  })
   await storage.dispose()
 })

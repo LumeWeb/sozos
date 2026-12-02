@@ -12,10 +12,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@logtape/logtape": "catalog:",
     "@sozos/contracts": "workspace:*",
     "unstorage": "catalog:"
   },
   "devDependencies": {
+    "@logtape/testing": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
