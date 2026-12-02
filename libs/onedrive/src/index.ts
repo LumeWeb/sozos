@@ -246,6 +246,12 @@ function signInFailure(cause: unknown): Error {
   const text = typeof message === 'string' ? message : ''
   if (errorCode === undefined)
     return cause instanceof Error ? cause : new Error(text)
+  // The reason, kept beside the sentence a person reads: an error code nobody
+  // can see is an error nobody can report.
+  log.warn('sign-in failed: {code}', {
+    code: String(errorCode),
+    detail: text.slice(0, 200)
+  })
   if (/popup_window_error|user_cancel/i.test(`${errorCode} ${text}`))
     return new Error(
       'The Microsoft sign-in window closed before it finished. Try connecting again.'

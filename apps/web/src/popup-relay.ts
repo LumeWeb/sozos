@@ -18,9 +18,27 @@ export const RELAY_FAILED =
 export function startRelay(report: (message: string) => void): void {
   try {
     openSignInRelay()
-  } catch {
-    report(RELAY_FAILED)
+  } catch (cause) {
+    report(failureSentence(cause))
   }
+}
+
+/**
+ * The sentence, with the library's own reason when it gave one.
+ *
+ * This page is opened *as* the sign-in window, so a person reading a failure
+ * here is the only chance to learn why: `popup_relay_no_opener` and
+ * `popup_blocked_by_browser` mean different things and need different fixes.
+ */
+function failureSentence(cause: unknown): string {
+  const { errorCode, subError } = (cause ?? {}) as {
+    errorCode?: unknown
+    subError?: unknown
+  }
+  const reason = [errorCode, subError]
+    .filter((part): part is string => typeof part === 'string' && part !== '')
+    .join(' / ')
+  return reason ? `${RELAY_FAILED} (${reason})` : RELAY_FAILED
 }
 
 // The site serves one popup relay page; which drive needs it, and which

@@ -31,3 +31,18 @@ it('reports a sign-in window that could not open, in words a person can act on',
   // Nothing about the drive is named: this page belongs to the site.
   expect(RELAY_FAILED).not.toMatch(/microsoft|onedrive|msal/i)
 })
+
+it("names the library's own reason, so a failure here can be reported", async () => {
+  relay.openSignInRelay.mockImplementation(() => {
+    throw Object.assign(new Error('nope'), {
+      errorCode: 'popup_relay_unsupported_flow',
+      subError: 'popup_relay_no_opener'
+    })
+  })
+  const { startRelay } = await import('../popup-relay')
+  const report = vi.fn()
+  startRelay(report)
+  expect(report).toHaveBeenCalledWith(
+    `${RELAY_FAILED} (popup_relay_unsupported_flow / popup_relay_no_opener)`
+  )
+})
