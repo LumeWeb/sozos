@@ -11,6 +11,12 @@ import { useMigration } from '@/context'
 import { cloudRegistry } from '@/plugins'
 import { buildHost } from '@/lib/build-host'
 import {
+  logConnectionFailed,
+  logConnectionRefused,
+  logConnectionStarted,
+  logConnectionSucceeded
+} from '@/lib/connection-log'
+import {
   buildProvider,
   refusalFor,
   type ProviderBuild,
@@ -310,6 +316,7 @@ export function useSourceConnection() {
     // version of this bug.
     const refusal = refusalFor(plugin, buildHost(window.location.origin))
     if (refusal) {
+      logConnectionRefused(name, `${refusal.headline} ${refusal.detail}`)
       setNotice(null)
       setProblem(refusal)
       return
@@ -332,6 +339,7 @@ export function useSourceConnection() {
       openForm(plugin, request)
       return
     }
+    logConnectionStarted(name)
     const attempt = ++connectionAttempt.current
     const controller = new AbortController()
     popupAbort.current = controller
@@ -381,10 +389,12 @@ export function useSourceConnection() {
       if (request.kind === SignInKind.Popup) saveDriveSession(name, session)
       setExpiredProvider(null)
       setSignIn(null)
+      logConnectionSucceeded(name)
       setNotice({ tone: 'ok', message: `Connected to ${plugin.label}` })
     } catch (cause) {
       if (attempt === connectionAttempt.current) {
         const message = messageOf(cause, 'Could not connect the drive')
+        logConnectionFailed(name, message)
         // A drive that asked through a form reports its failure in the form,
         // where the field that caused it is still on screen.
         if (request.kind === SignInKind.Prompt)
