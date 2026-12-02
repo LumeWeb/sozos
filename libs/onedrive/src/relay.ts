@@ -2,6 +2,14 @@ import { runPopupRelay } from '@azure/msal-browser/popup-relay'
 import { MS_AUTHORITY_ORIGIN } from './authority'
 
 /**
+ * The page the site serves for this relay, at the root of the site.
+ *
+ * The client configures MSAL with it and the site serves it; a test in the app
+ * reads both, so the two cannot name different pages.
+ */
+export const SIGN_IN_RELAY_PAGE = 'popup-relay.html'
+
+/**
  * Runs the page MSAL opens in place of the provider.
  *
  * Microsoft's window is cross-origin, and a page carrying the app's COOP policy

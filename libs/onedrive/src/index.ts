@@ -1,5 +1,6 @@
 import { getLogger } from '@logtape/logtape'
 import { MS_AUTHORITY } from './authority'
+import { SIGN_IN_RELAY_PAGE } from './relay'
 import {
   PublicClientApplication,
   type AccountInfo,
@@ -38,7 +39,7 @@ import {
   type CloudProviderPlugin
 } from '@sozos/cloud'
 
-export { openSignInRelay } from './relay'
+export { SIGN_IN_RELAY_PAGE, openSignInRelay } from './relay'
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0'
 
@@ -350,6 +351,21 @@ export class OneDriveProvider implements CloudProvider {
     return root.id
   }
 
+  /**
+   * The relay page's address, at the root of the site the redirect returns to.
+   *
+   * The page sits beside the document, not beside the redirect: an app whose
+   * `redirectUri` is another file — or another directory — still serves it from
+   * the root, and a relative `redirectUri` has no path of its own to climb from.
+   */
+  #relayUri(): string {
+    const redirect = new URL(
+      this.#redirectUri,
+      globalThis.location?.href ?? 'http://localhost/'
+    )
+    return new URL(SIGN_IN_RELAY_PAGE, redirect.origin).href
+  }
+
   async #browserClient(): Promise<PublicClientApplication> {
     if (!this.#msal) {
       const client = new PublicClientApplication({
@@ -361,7 +377,7 @@ export class OneDriveProvider implements CloudProvider {
           // forbids reading whether that window is still open: MSAL then waits
           // out its timeout for a window somebody already closed. Relay opens
           // the popup from a page of this origin, which may look.
-          popupRelayUri: new URL('popup-relay.html', this.#redirectUri).href,
+          popupRelayUri: this.#relayUri(),
           popupRelayProtocolVersion: 2
         },
         // MSAL's own cache, held for the tab: a reload then renews from the

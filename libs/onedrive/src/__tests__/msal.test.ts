@@ -181,6 +181,44 @@ it('says a cancelled sign-in was cancelled, drops the abandoned answer, and leav
   expect(msal.loginPopup).toHaveBeenCalledTimes(2)
 })
 
+it('points the relay at the site root, wherever the redirect comes back to', async () => {
+  // A configured redirect in another directory still comes back to a site that
+  // serves the relay page at its root; climbing from the redirect's own path
+  // would name a page nothing serves, and the person would get a 404 window.
+  const nested = new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/auth/callback.html'
+  })
+  await nested.preparePopupAuth()
+  expect(msal.create).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      auth: expect.objectContaining({
+        popupRelayUri: 'https://sozos.example/popup-relay.html'
+      })
+    })
+  )
+
+  // A relative redirect has no origin of its own, so the page's is the one used
+  // rather than a parse failure the person cannot read.
+  vi.stubGlobal('location', { href: 'https://drive.example/redirect.html' })
+  try {
+    const relative = new OneDriveProvider({
+      clientId: 'public-app-id',
+      redirectUri: '/redirect.html'
+    })
+    await relative.preparePopupAuth()
+    expect(msal.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        auth: expect.objectContaining({
+          popupRelayUri: 'https://drive.example/popup-relay.html'
+        })
+      })
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('initializes the Microsoft popup client before requesting a fresh sign-in gesture', async () => {
   const provider = new OneDriveProvider({
     clientId: 'public-app-id',
