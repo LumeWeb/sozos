@@ -50,10 +50,15 @@ export async function completeReturningSignIn(): Promise<void> {
   if (!built.ok) return
   const provider = built.provider
   if (!provider.completeSignIn) return
-  const session = await provider.completeSignIn()
   // The answer is read once. Whether it was a session or a refusal, the URL is
-  // put back to the screen the person left rather than the one Microsoft sent.
-  scrub(url, returning.route)
+  // put back to the screen the person left rather than the one Microsoft sent:
+  // a drive that throws is still not a route the router may read.
+  let session: AuthSession | null = null
+  try {
+    session = await provider.completeSignIn()
+  } finally {
+    scrub(url, returning.route)
+  }
   if (!session) return
   completed = { name: plugin.name, session, route: returning.route }
 }

@@ -1,7 +1,15 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { OneDriveProvider } from '..'
+import { MSAL_INTERACTION_KEY, OneDriveProvider } from '..'
+
+/** MSAL's flag, in the tab's storage, as the library leaves it behind. */
+const anInteractionInProgress = (): void => {
+  store.setItem(
+    MSAL_INTERACTION_KEY,
+    JSON.stringify({ clientId: 'public-app-id', type: 'redirect' })
+  )
+}
 
 const msal = vi.hoisted(() => ({
   create: vi.fn(),
@@ -41,10 +49,12 @@ const result = (token: string, id = 'personal-account') => ({
   scopes: ['Files.Read', 'User.Read']
 })
 
+// What the plugin hands a provider: the bridge page, which is what MSAL's
+// hidden renewal frame loads.
 const newProvider = () =>
   new OneDriveProvider({
     clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/'
+    redirectUri: 'https://sozos.example/redirect.html'
   })
 
 /** The tab's storage, as a Map: this suite runs where no browser provides one. */
@@ -122,13 +132,36 @@ it('does not leave the page when the press was already abandoned', async () => {
 
 it('clears a stale interaction and leaves once more', async () => {
   const drive = newProvider()
+  // Seeded, because a flag that was never written proves nothing about clearing it.
+  anInteractionInProgress()
+  expect(store.getItem(MSAL_INTERACTION_KEY)).not.toBeNull()
   msal.loginRedirect.mockRejectedValueOnce({
     errorCode: 'interaction_in_progress',
     message: 'Interaction is currently in progress'
   })
   await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
   // The flag lives in the tab's storage; clearing it is the reset.
-  expect(store.getItem('msal.interaction.status')).toBeNull()
+  expect(store.getItem(MSAL_INTERACTION_KEY)).toBeNull()
+  expect(msal.loginRedirect).toHaveBeenCalledTimes(2)
+})
+
+it('says what went wrong when the retry after a stale flag fails too', async () => {
+  const drive = newProvider()
+  anInteractionInProgress()
+  msal.loginRedirect
+    .mockRejectedValueOnce({
+      errorCode: 'interaction_in_progress',
+      message: 'Interaction is currently in progress'
+    })
+    .mockRejectedValueOnce({
+      errorCode: 'endpoint_resolution_error',
+      message: 'Network request failed'
+    })
+  const failure = await drive.authenticate().catch((cause: unknown) => cause)
+  // The second attempt is MSAL's as well: its plain object is not a sentence a
+  // person can read, so it is answered the same way the first one is.
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toMatch(/could not be reached/i)
   expect(msal.loginRedirect).toHaveBeenCalledTimes(2)
 })
 
@@ -154,13 +187,15 @@ it('reports Microsoft’s service being unreachable as the thing to check', asyn
 
 it('keeps a stale interaction off the returning page, and out of the next press', async () => {
   const drive = newProvider()
+  anInteractionInProgress()
+  expect(store.getItem(MSAL_INTERACTION_KEY)).not.toBeNull()
   msal.handleRedirectPromise.mockRejectedValueOnce({
     errorCode: 'interaction_in_progress',
     message: 'Interaction is currently in progress'
   })
   // Not a session, and not a failure the person caused: the next press works.
   await expect(drive.completeSignIn()).resolves.toBeNull()
-  expect(store.getItem('msal.interaction.status')).toBeNull()
+  expect(store.getItem(MSAL_INTERACTION_KEY)).toBeNull()
   await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
   expect(msal.loginRedirect).toHaveBeenCalledOnce()
 })
@@ -168,13 +203,34 @@ it('keeps a stale interaction off the returning page, and out of the next press'
 it('builds the browser-only Microsoft client without exposing a refresh token', async () => {
   const drive = newProvider()
   await drive.completeSignIn()
+  // The bridge, not the app: MSAL loads this URI in a hidden same-origin frame
+  // for a silent renewal, and only the bridge is served frameable.
   expect(msal.create).toHaveBeenCalledWith({
     auth: {
       clientId: 'public-app-id',
       authority: 'https://login.microsoftonline.com/common',
-      redirectUri: 'https://sozos.example/'
+      redirectUri: 'https://sozos.example/redirect.html'
     },
     cache: { cacheLocation: 'sessionStorage' }
+  })
+})
+
+it('defaults to the bridge, and lands the press on the app beside it', async () => {
+  vi.stubGlobal('location', { origin: 'https://sozos.example' })
+  const drive = new OneDriveProvider({ clientId: 'public-app-id' })
+  await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
+  expect(msal.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      auth: expect.objectContaining({
+        redirectUri: 'https://sozos.example/redirect.html'
+      })
+    })
+  )
+  // A person is left on the app, which reads the answer: the bridge hands a
+  // reply back to an opener and is no screen to land on.
+  expect(msal.loginRedirect).toHaveBeenCalledWith({
+    scopes: ['Files.Read', 'User.Read'],
+    redirectUri: 'https://sozos.example/'
   })
 })
 

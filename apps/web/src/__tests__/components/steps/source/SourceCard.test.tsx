@@ -4,7 +4,10 @@ import { SourceCard } from '@/components/steps/source/SourceCard'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 import { act } from '@/__tests__/test-utils/act'
-import { completeReturningSignIn } from '@/lib/complete-sign-in'
+import {
+  completeReturningSignIn,
+  takeCompletedSignIn
+} from '@/lib/complete-sign-in'
 import { rememberReturningDrive } from '@/lib/returning-drive'
 
 /**
@@ -843,7 +846,30 @@ it('connects the drive whose sign-in finished on the way back', async () => {
       })
     )
   )
+  // The provider is handed the session it came back with, not just the card: a
+  // drive installed without its token answers the first read as nobody.
+  expect(restoreSession).toHaveBeenCalledWith(
+    expect.objectContaining({ accessToken: 'from-redirect' })
+  )
   expect(sessionStorage.getItem('sozos.returning-drive')).toBeNull()
+})
+
+it('puts the address bar back even when the drive refuses the answer', async () => {
+  rememberReturningDrive('onedrive', '#/connect')
+  history.replaceState(null, '', '/#error=access_denied&state=synthetic-state')
+  completeSignIn.mockRejectedValue(
+    new Error(
+      'The Microsoft sign-in page was left before it finished. Try connecting again.'
+    )
+  )
+  await expect(completeReturningSignIn()).rejects.toThrow(
+    /was left before it finished/i
+  )
+  // A refusal is still not a route: Microsoft's answer leaves the address bar
+  // either way, or the router reads `#error=…` as a screen.
+  expect(window.location.href).toBe(`${window.location.origin}/#/connect`)
+  // Nothing finished, so nothing waits for the app to draw it.
+  expect(takeCompletedSignIn()).toBeNull()
 })
 
 it('renews a lapsed OneDrive token from its cached account instead of asking again', async () => {

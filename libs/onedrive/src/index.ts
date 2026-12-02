@@ -251,6 +251,20 @@ function signInFailure(cause: unknown): Error {
   )
 }
 
+/**
+ * The root of the app a redirect URI belongs to, which is where a press lands.
+ *
+ * A relative URI has no origin to climb from, so the document's own origin
+ * stands in: the app and its bridge are one deployment either way.
+ */
+function landingUri(redirectUri: string, origin: string): string {
+  try {
+    return new URL('/', redirectUri).href
+  } catch {
+    return `${origin}/`
+  }
+}
+
 export class OneDriveProvider implements CloudProvider {
   readonly name = 'onedrive'
   readonly capabilities: ProviderCapabilities = {
@@ -259,7 +273,10 @@ export class OneDriveProvider implements CloudProvider {
   }
 
   #clientId: string
+  /** MSAL's configured redirect: the bridge frame, not a page a person lands on. */
   #redirectUri: string
+  /** Where the press goes back to: the app, which reads the answer. */
+  #landingUri: string
   #session: AuthSession | null = null
   #client: KyInstance
   #fetchFn: typeof globalThis.fetch
@@ -281,7 +298,11 @@ export class OneDriveProvider implements CloudProvider {
         ? ((globalThis as unknown as { location?: { origin?: string } })
             .location?.origin ?? '')
         : ''
-    this.#redirectUri = config.redirectUri ?? `${origin}/`
+    // The bridge is what MSAL loads in a hidden same-origin frame for a silent
+    // renewal, and it is the one page served frameable here; the root is
+    // `frame-ancestors 'none'`, so a renewal that loaded it would be blocked.
+    this.#redirectUri = config.redirectUri ?? `${origin}/redirect.html`
+    this.#landingUri = landingUri(this.#redirectUri, origin)
     this.#client = createAuthenticatedClient({
       provider: 'onedrive',
       ...(config.fetch ? { fetch: config.fetch } : {}),
@@ -407,7 +428,13 @@ export class OneDriveProvider implements CloudProvider {
       if (!isInteractionInProgress(cause)) throw signInFailure(cause)
       await this.#forgetInteraction()
       if (signal?.aborted) throw new Error(SIGN_IN_CANCELLED, { cause })
-      await this.#requestRedirect()
+      try {
+        await this.#requestRedirect()
+      } catch (retried) {
+        // The retry is MSAL's too, so it fails the same way: a plain object
+        // thrown here would reach the card as an unreadable refusal.
+        throw signInFailure(retried)
+      }
     }
     // Only reachable when the browser refused to leave; a returning page is the
     // one that has the answer.
@@ -452,7 +479,9 @@ export class OneDriveProvider implements CloudProvider {
     const client = await this.#browserClient()
     await client.loginRedirect({
       scopes: ['Files.Read', 'User.Read'],
-      redirectUri: this.#redirectUri
+      // The app, not the configured bridge: the bridge hands a reply back to a
+      // window that opened it, and has nothing to show a person who lands on it.
+      redirectUri: this.#landingUri
     })
   }
 
@@ -976,13 +1005,15 @@ export const onedrivePlugin: CloudProviderPlugin = {
   name: 'onedrive',
   label: 'OneDrive',
   signIn: () => ({ kind: SignInKind.Redirect }),
-  // A redirect comes back to this app itself, which is where it is read.
+  // MSAL's configured redirect is its silent-renewal frame: a silent renewal
+  // loads that URI in a hidden iframe of this origin, and only the bridge is
+  // served frameable. The press itself lands on the app root.
   configure: (host) => {
     const clientId = host.variable('VITE_ONEDRIVE_CLIENT_ID')
     if (!clientId)
       return { refusal: missingVariable('VITE_ONEDRIVE_CLIENT_ID') }
     return {
-      config: { clientId, redirectUri: `${host.origin}/` }
+      config: { clientId, redirectUri: `${host.origin}/redirect.html` }
     }
   },
   create(config?: Record<string, unknown>): CloudProvider {

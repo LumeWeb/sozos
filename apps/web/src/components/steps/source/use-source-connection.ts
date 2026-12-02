@@ -184,6 +184,10 @@ export function useSourceConnection() {
       if (plugin) {
         const built = buildDrive(plugin)
         if (built.ok) {
+          // The provider is what the card reads through, so it is given the
+          // session before it is opened: a drive without its token answers the
+          // first read as nobody while the card says connected.
+          built.provider.restoreSession?.(finished.session)
           saveDriveSession(finished.name, finished.session)
           openSource({ provider: built.provider, auth: finished.session })
           setNotice({ tone: 'ok', message: `Connected to ${plugin.label}` })
