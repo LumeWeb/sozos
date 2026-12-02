@@ -387,7 +387,11 @@ describe('GoogleDriveProvider', () => {
       await collectItems(provider.listFolder('root'))
       resetSync()
 
-      expect(logs.records).toHaveLength(1)
+      // The listing's own request is recorded under `.http` by the client; this is
+      // about the one record the conversion makes, so the request is not counted.
+      expect(
+        logs.filter({ category: 'sozos.cloud.google-drive' })
+      ).toHaveLength(1)
       logs.assertLogged({
         category: 'sozos.cloud.google-drive',
         level: 'info',
@@ -1477,4 +1481,23 @@ it('names two converted documents that would land on one path', async () => {
   ).rejects.toThrow()
   // The second is a duplicate of the first, not a stored file the export would replace.
   expect(skipped.join(' ')).not.toContain('already has a file')
+})
+
+it('names itself in the category its requests are logged under', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { recorder: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['recorder'] }
+    ]
+  })
+  const fetchMock = mockFetchQueue([driveFileResponse([])])
+  await collectItems(makeProvider(fetchMock).listFolder('root'))
+
+  logs.assertLogged({
+    category: 'sozos.cloud.google-drive.http',
+    level: 'debug'
+  })
+  expect(logs.filter({ category: /^sozos\.cloud\.http$/ })).toHaveLength(0)
 })

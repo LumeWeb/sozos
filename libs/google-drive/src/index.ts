@@ -110,6 +110,7 @@ export class GoogleDriveProvider implements CloudProvider {
   constructor(config: GoogleDriveConfig) {
     this.#clientId = config.clientId
     this.#client = createAuthenticatedClient({
+      provider: 'google-drive',
       fetch: config.fetch,
       getAccessToken: () => this.#session?.accessToken,
       onUnauthorized: async () => {
