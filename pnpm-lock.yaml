@@ -496,6 +496,9 @@ importers:
       '@azure/msal-browser':
         specifier: 'catalog:'
         version: 5.30.0
+      '@logtape/logtape':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@sozos/cloud':
         specifier: workspace:*
         version: link:../cloud
@@ -503,6 +506,9 @@ importers:
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
+      '@logtape/testing':
+        specifier: 'catalog:'
+        version: 2.4.3(@logtape/logtape@2.4.3)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
