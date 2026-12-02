@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { collectItems } from '@sozos/cloud/testing'
 import { NextcloudProvider, nextcloudPlugin } from '..'
 
@@ -45,6 +47,10 @@ async function ready(fetch: typeof globalThis.fetch) {
   await source.authenticate()
   return source
 }
+
+afterEach(() => {
+  resetSync()
+})
 
 describe('Nextcloud browser WebDAV source', () => {
   it('rejects non-HTTPS and URL-embedded credentials before sending an app password', () => {
@@ -137,6 +143,38 @@ describe('Nextcloud browser WebDAV source', () => {
     expect(failure?.message).toMatch(/WebAppPassword|proxy rule/i)
     expect(failure?.message).toMatch(/admin/i)
     expect(failure?.message).not.toMatch(/app-secret/)
+  })
+
+  it('records the network failure whose cause the advice replaces', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+      ]
+    })
+    const blocked = provider(
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+    )
+
+    await expect(blocked.authenticate()).rejects.toThrow(/stock Nextcloud/i)
+
+    expect(logs.filter({ level: 'warning' })).toHaveLength(1)
+    // The advice is a guess between CORS and an offline browser; the record keeps
+    // the evidence the guess was made from.
+    logs.assertLogged({
+      category: 'sozos.cloud.nextcloud',
+      level: 'warning',
+      message: /Failed to fetch/
+    })
+    // The record is about the failure, not about the request that carried it: the
+    // app password and the Basic header built from it are in neither spelling.
+    const written = JSON.stringify(logs.records)
+    expect(written).not.toContain('app-secret')
+    expect(written).not.toContain(btoa('alice:app-secret'))
   })
 
   it('refuses a root with no globally unique DAV identity', async () => {
