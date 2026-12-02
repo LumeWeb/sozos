@@ -46,3 +46,26 @@ describe('a spec that asks for detail', () => {
     expect(seen.join('\n')).toContain('the destination is asking')
   })
 })
+
+/**
+ * The one sink a person reads while it leaks. A key logged at the level the spec
+ * enabled is on its way to devtools, and nothing between the logger and the screen
+ * knows what a key looks like: only `suspect()` does.
+ */
+describe('a secret named before the record was logged', () => {
+  it('reaches the console as a marker, never as the value', () => {
+    const seen = writes()
+    const appKey =
+      'ac38d91cfb250d50820a0c658628662b8c2dcfc6a5f3fe4d5755eb0a7b67eeac'
+    const diagnostics = configureDiagnostics({ spec: 'sozos=debug' })
+    diagnostics.suspect(appKey)
+    getLogger(['sozos', 'sia', 'access']).debug(`storing the app key ${appKey}`)
+
+    const printed = seen.join('\n')
+    // The record got through, so the assertions below are about redaction rather
+    // than about the level filter hiding the line as well as the secret.
+    expect(printed).toContain('storing the app key')
+    expect(printed).toContain('[redacted]')
+    expect(printed).not.toContain(appKey)
+  })
+})
