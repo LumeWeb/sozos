@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@logtape/logtape": "catalog:",
     "@lumeweb/sia-app-access": "catalog:",
     "@siafoundation/sia-storage": "catalog:",
     "@sozos/contracts": "workspace:*",
@@ -23,6 +24,7 @@
     "comlink": "catalog:"
   },
   "devDependencies": {
+    "@logtape/testing": "catalog:",
     "@lumeweb/sia-testing": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",

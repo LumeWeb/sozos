@@ -84,9 +84,9 @@ describe('a secret remembered after configuration', () => {
 })
 
 /**
- * The window and the console trail are filled before the person types a key, and a
- * report is written after. Redacting on the way into a buffer would freeze the
- * knowledge the logger had at that moment, so both are scrubbed on the way out.
+ * The window is filled before the person types a key, and a report is written after.
+ * Redacting on the way into the buffer would freeze the knowledge the logger had at
+ * that moment, so the window is scrubbed when it is read.
  */
 describe('a secret learned after the record was logged', () => {
   it('is gone from the window by the time it is read', () => {

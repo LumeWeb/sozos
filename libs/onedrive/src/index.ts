@@ -288,6 +288,7 @@ export class OneDriveProvider implements CloudProvider {
         : ''
     this.#redirectUri = config.redirectUri ?? `${origin}/redirect.html`
     this.#client = createAuthenticatedClient({
+      provider: 'onedrive',
       ...(config.fetch ? { fetch: config.fetch } : {}),
       getAccessToken: () => this.#session?.accessToken,
       onUnauthorized: async () => {

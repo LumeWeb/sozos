@@ -1,5 +1,20 @@
-import { expect, it, vi } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder, type LogRecorder } from '@logtape/testing/recorder'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createAuthenticatedClient } from '../client'
+
+afterEach(() => {
+  resetSync()
+})
+
+function collect(): LogRecorder {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [{ category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }]
+  })
+  return logs
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -149,25 +164,50 @@ it('ends a renewal that never answers', async () => {
   // ky's timeout races the fetch ky issues and clears itself once a response
   // arrives, so a retry issued from a hook carries no bound of its own. The
   // client's controller is what ends it, which the reason below names.
-  let calls = 0
-  const client = createAuthenticatedClient({
-    timeout: 20,
-    getAccessToken: () => 'old',
-    onUnauthorized: async () => 'new',
-    fetch: async (input) => {
-      calls += 1
-      if (calls === 1) return new Response(null, { status: 401 })
-      const signal = (input as Request).signal
-      if (signal.aborted) return Promise.reject(signal.reason)
-      return new Promise<Response>((_, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason))
-      })
-    }
-  })
-  await expect(client.get('https://example.invalid/file')).rejects.toThrow(
-    'Retry timed out'
-  )
-}, 1000)
+  vi.useFakeTimers()
+  try {
+    let calls = 0
+    let dispatched!: (request: Request) => void
+    const retried = new Promise<Request>((resolve) => {
+      dispatched = resolve
+    })
+    const client = createAuthenticatedClient({
+      timeout: 20,
+      getAccessToken: () => 'old',
+      onUnauthorized: async () => 'new',
+      fetch: async (input) => {
+        calls += 1
+        if (calls === 1) return new Response(null, { status: 401 })
+        const request = input as Request
+        const { signal } = request
+        dispatched(request)
+        if (signal.aborted) return Promise.reject(signal.reason)
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason))
+        })
+      }
+    })
+
+    const pending = client.get('https://example.invalid/file')
+    const request = await retried
+    // The renewal is out with a bound of its own, and it has not fired yet.
+    expect(request.signal.aborted).toBe(false)
+
+    // Racing a later flush keeps a client that never ends the renewal a failing
+    // assertion instead of a hanging test.
+    const settled = await Promise.race([
+      pending.then(
+        () => 'answered',
+        (reason: Error) => reason.message
+      ),
+      vi.advanceTimersByTimeAsync(60_000).then(() => 'still waiting')
+    ])
+
+    expect(settled).toBe('Retry timed out')
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('does not truncate a renewed response body at the client timeout', async () => {
   let calls = 0
@@ -198,4 +238,45 @@ it('does not truncate a renewed response body at the client timeout', async () =
   })
   const response = await client.get('https://example.invalid/file')
   expect(await response.text()).toBe('body')
+})
+
+/**
+ * A request is what a connection is made of, and the report has to be able to say
+ * which request failed without carrying the query string that signed it.
+ */
+it('records each response with its path and without its query', async () => {
+  const logs = collect()
+  const { fetchFn } = recorder(() => json({ ok: true }))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token',
+    provider: 'dropbox'
+  })
+  await client.get('https://api.example.com/2/files/list?sv=secret&path=%2Fa')
+
+  logs.assertLogged({
+    category: 'sozos.cloud.dropbox.http',
+    level: 'debug',
+    message: /\/2\/files\/list/
+  })
+  expect(logs.records).toHaveLength(1)
+  expect(logs.records[0]?.message.join('')).not.toContain('sv=secret')
+})
+
+it('records a server error as a warning, which is what a person asks about', async () => {
+  const logs = collect()
+  const { fetchFn } = recorder(() => json({ error: 'down' }, 503))
+  const client = createAuthenticatedClient({
+    fetch: fetchFn,
+    getAccessToken: () => 'token',
+    provider: 'google-drive'
+  })
+  await client.get('https://api.example.com/files')
+
+  logs.assertLogged({
+    category: 'sozos.cloud.google-drive.http',
+    level: 'warning',
+    message: /503/
+  })
+  expect(logs.records).toHaveLength(1)
 })

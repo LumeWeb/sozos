@@ -1,3 +1,5 @@
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import type { Mock } from 'vitest'
 import { OneDriveProvider, onedrivePlugin } from '..'
@@ -8,7 +10,10 @@ import {
   collectItems
 } from '@sozos/cloud/testing'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  resetSync()
+  vi.unstubAllGlobals()
+})
 
 /** The answer `/me/drive/root` gives: the root item, as Graph reports it. */
 function rootResponse(): Response {
@@ -1222,4 +1227,32 @@ it('reads a folder once for the hits a search resolves in it', async () => {
     '/clips/b.txt'
   ])
   expect(folderReads).toBe(1)
+})
+
+it('names itself in the category its requests are logged under', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { recorder: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['recorder'] }
+    ]
+  })
+  const fetchMock = vi.fn<typeof globalThis.fetch>()
+  const provider = new OneDriveProvider({
+    clientId: 'test-client-id',
+    fetch: fetchMock
+  })
+  provider.restoreSession(createTestSession())
+  fetchMock
+    .mockResolvedValueOnce(rootResponse())
+    .mockResolvedValueOnce(jsonResponse({ value: [] }))
+
+  await collectItems(provider.listFolder('root'))
+
+  logs.assertLogged({
+    category: 'sozos.cloud.onedrive.http',
+    level: 'debug'
+  })
+  expect(logs.filter({ category: /^sozos\.cloud\.http$/ })).toHaveLength(0)
 })

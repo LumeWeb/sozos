@@ -1,8 +1,6 @@
 import {
   configureSync,
-  fingersCrossed,
   getConsoleSink,
-  type Drainable,
   type LogRecord,
   type Sink
 } from '@logtape/logtape'
@@ -60,25 +58,6 @@ export interface Diagnostics {
   readonly clear: () => void
 }
 
-/**
- * A console sink that shows the trail once something is worth showing.
- *
- * `fingersCrossed` is LogTape's own answer to "keep the boring part, print it when
- * it matters": a `warning` prints the `debug` records that led to it, and a quiet
- * session prints nothing. The buffer is bounded because a tab can run for days.
- */
-function consoleWithTrail(): Sink {
-  const sink = getConsoleSink() as Sink
-  const drainable = Object.assign(sink, {
-    drain: () => Promise.resolve()
-  }) as Sink & Drainable
-  return fingersCrossed(drainable, {
-    triggerLevel: 'warning',
-    maxBufferSize: 50,
-    afterTrigger: 'passthrough'
-  })
-}
-
 export function configureDiagnostics(
   options: DiagnosticsOptions = {}
 ): Diagnostics {
@@ -94,7 +73,10 @@ export function configureDiagnostics(
   const sinks: Record<string, Sink> = { [MEMORY]: bounded }
   const reached: Sink[] = [bounded]
   if (options.console !== false) {
-    sinks[CONSOLE] = redacting(consoleWithTrail(), secrets.values)
+    // Plain, not buffered: the level filter is the logger's, so a record that is
+    // quiet never reaches a sink at all. A buffer here would hold records that are
+    // already enabled — which is to say, records somebody asked to see.
+    sinks[CONSOLE] = redacting(getConsoleSink(), secrets.values)
     reached.push(sinks[CONSOLE])
   }
   if (options.sink) {

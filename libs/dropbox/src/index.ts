@@ -325,6 +325,7 @@ export class DropboxProvider implements CloudProvider {
     this.#fetchFn =
       config.fetch ?? ((input, init) => globalThis.fetch(input, init))
     this.#client = createAuthenticatedClient({
+      provider: 'dropbox',
       fetch: this.#fetchFn,
       getAccessToken: () => {
         this.#scopes()
