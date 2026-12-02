@@ -5,13 +5,15 @@
  * the answer against what a browser reports and then watch a real plan of bins go
  * out over a fake destination, which is the only way to see two commits overlap.
  */
-import { expect, it } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, expect, it } from 'vitest'
 import { delay, type DeviceSignals } from '@sozos/contracts'
 import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
 import { TransferCoordinator, type JobLease } from '@sozos/transfer'
 import { BIN_BYTES, BIN_LIMITS } from '@/lib/bins'
-import { transferLanes } from '@/lib/lanes'
+import { deviceLanes, resetDeviceLanes, transferLanes } from '@/lib/lanes'
 import type {
   FileReader,
   FileResource,
@@ -175,4 +177,37 @@ it('sends one bin at a time where the budget buys one', async () => {
   expect(bins).toBe(4)
   expect(results.every((result) => result.success)).toBe(true)
   expect(peak).toBe(1)
+})
+
+afterEach(() => {
+  resetSync()
+  resetDeviceLanes()
+})
+
+it('records the budget the device settled on, and what it was read from', () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  // No memory reported: the budget comes from the allocator probe, which is the
+  // case a report has to be able to see.
+  const budget = deviceLanes()
+
+  expect(logs.records).toHaveLength(1)
+  logs.assertLogged({
+    category: 'sozos.app.run',
+    level: 'info',
+    properties: {
+      rails: budget.rails,
+      uploadSlabs: budget.uploadSlabs,
+      memory: 'unreported'
+    }
+  })
+  // Asked once per page load: a second read is the same answer, not a second line.
+  deviceLanes()
+  expect(logs.records).toHaveLength(1)
 })

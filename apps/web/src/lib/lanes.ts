@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import {
   laneBudget,
   readDeviceSignals,
@@ -36,9 +37,32 @@ export function transferLanes(
   })
 }
 
+const log = getLogger(['sozos', 'app', 'run'])
+
 let settled: LaneBudget | undefined
 /** The answer for this device, measured once and kept for the run. */
 export function deviceLanes(): LaneBudget {
-  settled ??= transferLanes()
+  if (!settled) {
+    settled = transferLanes()
+    const reported = readDeviceSignals().memoryBytes !== undefined
+    // One line per page load: the rail count is why a run is slow, and a browser
+    // that reports no memory is why the answer came from the allocator instead.
+    log.info(
+      'this device runs {rails} commits at once, {slabs} slab buffers each',
+      {
+        rails: settled.rails,
+        uploadSlabs: settled.uploadSlabs,
+        cpuLanes: settled.cpuLanes,
+        totalBytes: settled.totalBytes,
+        overBudget: settled.overBudget,
+        memory: reported ? 'reported' : 'unreported'
+      }
+    )
+  }
   return settled
+}
+
+/** Forgets the measured answer, so the next read measures again. */
+export function resetDeviceLanes(): void {
+  settled = undefined
 }
