@@ -260,6 +260,25 @@ it('names the page origin the relay needs, and refuses one that has none', async
   } finally {
     vi.unstubAllGlobals()
   }
+
+  // A shell document is opaque but real, and a relative redirect there has no
+  // origin to name a page from: resolving it against a made-up base would point
+  // the sign-in window at a host nothing runs on.
+  vi.stubGlobal('location', {
+    href: 'file:///sozos/index.html',
+    origin: 'null'
+  })
+  try {
+    const shell = new OneDriveProvider({
+      clientId: 'public-app-id',
+      redirectUri: '/redirect.html'
+    })
+    await expect(shell.preparePopupAuth()).rejects.toThrow(
+      'OneDrive sign-in needs a page origin to relay through'
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('initializes the Microsoft popup client before requesting a fresh sign-in gesture', async () => {

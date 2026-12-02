@@ -364,8 +364,15 @@ export class OneDriveProvider implements CloudProvider {
   #relayUri(): string {
     const page = globalThis.location?.origin
     if (page && page !== 'null') return new URL(SIGN_IN_RELAY_PAGE, page).href
-    const redirect = new URL(this.#redirectUri, 'http://localhost/')
-    if (redirect.origin === 'null')
+    let redirect: URL | null = null
+    try {
+      // The document's own address is the base: a made-up one would name a host
+      // nothing runs on and hide the refusal below.
+      redirect = new URL(this.#redirectUri, globalThis.location?.href)
+    } catch {
+      // An opaque base cannot resolve a relative redirect; the refusal says so.
+    }
+    if (!redirect || redirect.origin === 'null')
       throw new Error(
         'OneDrive sign-in needs a page origin to relay through, and this document has none.'
       )
