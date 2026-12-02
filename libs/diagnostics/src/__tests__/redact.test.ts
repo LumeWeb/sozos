@@ -1,7 +1,13 @@
 import type { LogRecord } from '@logtape/logtape'
 import { describe, expect, it } from 'vitest'
 import type { TextRule } from '../redact'
-import { cleanText, redactRecord, redacting, TEXT_RULES } from '../redact'
+import {
+  cleanText,
+  MAX_STORED_TEXT,
+  redactRecord,
+  redacting,
+  TEXT_RULES
+} from '../redact'
 
 const recordWith = (
   properties: Record<string, unknown>,
@@ -451,6 +457,9 @@ describe('the window a rule reads', () => {
     // its comment names: 300 printed, and 300 more for a secret that starts before
     // the cut, which `redactLiterals` will not consider longer than `MAX_TEXT`.
     const seen: number[] = []
+    // `margin` is `MAX_TEXT`: the file's own unexported window, the extra a secret
+    // may start before the cut. Named once so the two bounds cannot drift apart.
+    const margin = 300
     const rules = TEXT_RULES as TextRule[]
     rules.push({
       name: 'probe',
@@ -469,12 +478,12 @@ describe('the window a rule reads', () => {
       // The stored copy runs at its own length, and a shard buffer is the value
       // that reaches it: 2,000 printed plus the same 300 for a secret.
       seen.length = 0
-      cleanText(text, [], 2_000)
+      cleanText(text, [], MAX_STORED_TEXT)
       // No rule matches the filler, so the longest read is the window itself: the
       // bound is asserted in both directions, so a window that grows or shrinks
       // without the constant changing fails here.
       expect(printed).toBe(600)
-      expect(Math.max(...seen)).toBe(2_300)
+      expect(Math.max(...seen)).toBe(MAX_STORED_TEXT + margin)
     } finally {
       // The list is the package's, and the sample test above counts its names.
       rules.pop()
