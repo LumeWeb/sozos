@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import { reviewedChildPath, checkListingChild } from '@sozos/contracts'
 import type {
   AuthSession,
@@ -213,6 +214,8 @@ function conversionFor(
 }
 
 /** `Notes.paper` becomes `Notes.md`: the export replaces Dropbox's own extension. */
+const log = getLogger(['sozos', 'cloud', 'dropbox'])
+
 function convertedName(name: string, suffix: string): string {
   const lower = name.toLowerCase()
   const original = DROPBOX_DOCUMENT_SUFFIXES.find((extension) =>
@@ -244,6 +247,13 @@ function mapDropboxItem(
     file.is_downloadable === false ? conversionFor(file) : undefined
   if (conversion) {
     const name = convertedName(file.name, conversion.suffix)
+    // A document takes the name its export replaces, so the file a person picked
+    // and the file they get do not share a suffix. That is a decision, not a copy.
+    log.info('{label} is imported as its export: {form}', {
+      id: file.id,
+      form: conversion.suffix,
+      label: conversion.label
+    })
     const document: FileResource = {
       id: file.id,
       name,
