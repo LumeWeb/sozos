@@ -44,9 +44,17 @@ take away the part that was right.
   and then one line per record.
 
 Values are scrubbed at the edge, where a record leaves the process: signed query
-fields, bearer tokens, anything named like a phrase or a key, errors reduced to
-their name and message, and long strings cut. A report is a file a person may hand
-to somebody else.
+fields, bearer tokens, anything named like a phrase or a key, addresses and card,
+Social Security and resident-registration numbers, JSON Web Tokens, errors reduced
+to their name and message, and long strings cut. A report is a file a person may
+hand to somebody else.
+
+The last five are `@logtape/redaction`'s patterns rather than ours: they are the
+shapes a name a person typed can arrive in, and its card pattern only replaces a
+digit run that passes the Luhn check, so an order number stays readable. Its
+field-name decorator is not used — it walks a record without breaking a cycle and
+prints a byte key as an object of numbers, which are the two leaks this file exists
+to stop.
 
 The text rules live in one list, `TEXT_RULES` in `src/redact.ts`, applied in the
 order they appear; a test gives each rule a sample and fails a rule that arrives

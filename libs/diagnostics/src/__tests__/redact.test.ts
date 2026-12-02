@@ -1,6 +1,13 @@
 import type { LogRecord } from '@logtape/logtape'
 import { describe, expect, it } from 'vitest'
-import { cleanText, redactRecord, redacting, TEXT_RULES } from '../redact'
+import type { TextRule } from '../redact'
+import {
+  cleanText,
+  MAX_STORED_TEXT,
+  redactRecord,
+  redacting,
+  TEXT_RULES
+} from '../redact'
 
 const recordWith = (
   properties: Record<string, unknown>,
@@ -21,6 +28,36 @@ describe('cleanText', () => {
     expect(cleanText(text)).toBe(
       'POST https://sia.storage/register?sv=[redacted]&sc=[redacted]&ss=[redacted] failed'
     )
+  })
+
+  it('takes the path in front of an address rather than print part of it', () => {
+    // The shipped local part runs over `/`, `?` and `=`, so an address in a query
+    // is not separable from the path it sits on. Cutting at the separators would
+    // print the head of the address and redact only the tail.
+    expect(
+      cleanText(
+        'GET https://drive.example/files?user=someone@example.com failed'
+      )
+    ).toBe('GET https:[redacted] failed')
+  })
+
+  it('drops an address whose local part runs over a separator', () => {
+    const refused = '/statements/john.smith/jsmith@example.com.pdf'
+    expect(cleanText(refused)).not.toContain('john.smith')
+  })
+
+  it('drops a card number the file was named after', () => {
+    const record = redactRecord(
+      recordWith({ path: '/statements/4111 1111 1111 1111.pdf' }, [
+        'could not import {path}',
+        '/statements/4111 1111 1111 1111.pdf'
+      ])
+    )
+    expect(record.properties).toEqual({ path: '/statements/[redacted].pdf' })
+    expect(record.message).toEqual([
+      'could not import {path}',
+      '/statements/[redacted].pdf'
+    ])
   })
 
   it('drops a bearer token that was copied into a message', () => {
@@ -304,6 +341,22 @@ describe('a recovery phrase with no name in front of it', () => {
     expect(cleanText(longer)).toBe('[redacted]')
   })
 
+  it('leaves a number that is not a card alone', () => {
+    // The shipped pattern runs the Luhn check, so an order number does not read as
+    // a card and is not worth losing from a report.
+    expect(cleanText('refused /orders/4111 1111 1111 1112.pdf')).toBe(
+      'refused /orders/4111 1111 1111 1112.pdf'
+    )
+  })
+
+  it('takes a token out of the parameter that carried it before it looks at the shape', () => {
+    expect(
+      cleanText(
+        'GET /files?access_token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc&page=2'
+      )
+    ).toBe('GET /files?access_token=[redacted]&page=2')
+  })
+
   it('leaves an ordinary sentence alone', () => {
     const sentence =
       'the destination refused the connection and the app said to wait before trying again'
@@ -339,6 +392,27 @@ describe('the text rule list', () => {
       input:
         'abandon ability able about above absent absorb abstract absurd abuse access accident',
       gone: 'abandon'
+    },
+    email: {
+      input: 'the account holder is someone@example.com and asked why',
+      gone: 'someone@example.com'
+    },
+    card: {
+      input: 'refused /statements/4111 1111 1111 1111.pdf',
+      gone: '4111 1111 1111 1111'
+    },
+    jwt: {
+      input:
+        'sent eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+      gone: 'eyJhbGciOiJIUzI1NiJ9'
+    },
+    ssn: {
+      input: 'refused /taxes/return-123-45-6789.pdf',
+      gone: '123-45-6789'
+    },
+    rrn: {
+      input: 'refused /residency/900101-1234567.pdf',
+      gone: '900101-1234567'
     }
   }
 
@@ -366,5 +440,70 @@ describe('the text rule list', () => {
     expect(cleanText('Authorization: Bearer abcdefghijklmnop')).toBe(
       'Authorization: [redacted]'
     )
+  })
+})
+
+/**
+ * How much text a rule is allowed to read.
+ *
+ * A record can carry a shard buffer, and a pattern whose local part runs to the end
+ * of a string looking for its `@` costs more on one of those than the printed line
+ * is worth, so 300 characters are read out of a window and the rest never reaches a
+ * rule.
+ */
+describe('the window a rule reads', () => {
+  it('stops every rule at 600 characters: the 300 it prints plus the 300 a secret needs', () => {
+    // `MAX_TEXT` is the file's own and not exported, so the bound is the two lengths
+    // its comment names: 300 printed, and 300 more for a secret that starts before
+    // the cut, which `redactLiterals` will not consider longer than `MAX_TEXT`.
+    const seen: number[] = []
+    // `margin` is `MAX_TEXT`: the file's own unexported window, the extra a secret
+    // may start before the cut. Named once so the two bounds cannot drift apart.
+    const margin = 300
+    const rules = TEXT_RULES as TextRule[]
+    rules.push({
+      name: 'probe',
+      scrub: (text) => {
+        seen.push(text.length)
+        return text
+      }
+    })
+    try {
+      // Filler no rule matches, so every rule reads a value of this length and the
+      // probe is the length of all of them rather than only of the last one.
+      const text = `${'x '.repeat(499_990)} someone@example.com`
+      expect(text).toHaveLength(1_000_000)
+      cleanText(text)
+      const printed = Math.max(...seen)
+      // The stored copy runs at its own length, and a shard buffer is the value
+      // that reaches it: 2,000 printed plus the same 300 for a secret.
+      seen.length = 0
+      cleanText(text, [], MAX_STORED_TEXT)
+      // No rule matches the filler, so the longest read is the window itself: the
+      // bound is asserted in both directions, so a window that grows or shrinks
+      // without the constant changing fails here.
+      expect(printed).toBe(600)
+      expect(Math.max(...seen)).toBe(MAX_STORED_TEXT + margin)
+    } finally {
+      // The list is the package's, and the sample test above counts its names.
+      rules.pop()
+    }
+  })
+})
+
+/**
+ * One value can carry the same shape twice.
+ *
+ * Every shipped pattern is global, and `String.replace` with a global pattern walks
+ * the whole string and resets `lastIndex`, so the second occurrence is scrubbed on
+ * the same pass and on the next record through the same rule.
+ */
+describe('a shape that appears twice', () => {
+  it('drops both numbers a refusal quoted', () => {
+    const refused =
+      'could not import /taxes/123-45-6789.pdf and /taxes/987-65-4321.pdf'
+    const written = cleanText(refused)
+    expect(written).not.toContain('123-45-6789')
+    expect(written).not.toContain('987-65-4321')
   })
 })
