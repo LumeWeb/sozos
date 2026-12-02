@@ -20,15 +20,22 @@ export function driveLabel(name: string): string {
   return cloudRegistry.getPlugin(name)?.label ?? name
 }
 
-/** The drives that sign in through their own window, and so can sign in again. */
-export function popupDrives(
+/**
+ * The drives that sign in from the build rather than from a form.
+ *
+ * A window or a redirect both end with a session this tab keeps, so both can be
+ * asked to renew it on the next load. A drive whose credentials a person types
+ * has nothing stored to renew, and is left out.
+ */
+export function renewableDrives(
   keys: string[] = cloudRegistry.listProviders()
 ): string[] {
   return keys.filter((key) => {
     const plugin = cloudRegistry.getPlugin(key)
     if (!plugin) return false
     return (
-      plugin.signIn(buildHost(window.location.origin)).kind === SignInKind.Popup
+      plugin.signIn(buildHost(window.location.origin)).kind !==
+      SignInKind.Prompt
     )
   })
 }

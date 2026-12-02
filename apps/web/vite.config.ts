@@ -7,9 +7,8 @@ import { shipHeaders } from './vite-headers'
 /**
  * Google and Dropbox sign in through a popup that has to be able to talk back
  * to the window that opened it, so the app allows popups of the same origin.
- * A drive's redirect bridge and its relay page are the exceptions: one *is* the
- * opener's response relay, the other watches the window it opens, and a COOP
- * header on either severs exactly the connection it exists to make.
+ * MSAL's redirect bridge is the exception: it *is* the opener's response relay,
+ * and a COOP header there would sever exactly the connection it exists to make.
  *
  * The two halves travel together: the header on every response, and none on
  * `/redirect.html`. `vite-headers.ts` owns the pair and applies it three ways —
@@ -24,9 +23,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         // The bridge is served beside the app and publishes nothing of its own.
-        redirect: fileURLToPath(new URL('./redirect.html', import.meta.url)),
-        // The relay page a drive's sign-in library opens: it watches the popup.
-        relay: fileURLToPath(new URL('./popup-relay.html', import.meta.url))
+        redirect: fileURLToPath(new URL('./redirect.html', import.meta.url))
       }
     }
   },

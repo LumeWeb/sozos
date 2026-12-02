@@ -4,6 +4,8 @@ import { SourceCard } from '@/components/steps/source/SourceCard'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 import { act } from '@/__tests__/test-utils/act'
+import { completeReturningSignIn } from '@/lib/complete-sign-in'
+import { rememberReturningDrive } from '@/lib/returning-drive'
 
 /**
  * A drive session opened whole: the provider and the account it reads as.
@@ -36,6 +38,7 @@ const state = vi.hoisted(() => ({
   setMigrationError: vi.fn()
 }))
 const authenticate = vi.hoisted(() => vi.fn())
+const completeSignIn = vi.hoisted(() => vi.fn())
 const restoreSession = vi.hoisted(() => vi.fn())
 const disconnect = vi.hoisted(() => vi.fn())
 const renew = vi.hoisted(() => vi.fn())
@@ -94,6 +97,7 @@ vi.mock('@/plugins', async () => {
       onedrive: () => ({
         name: 'onedrive',
         authenticate,
+        completeSignIn,
         restoreSession,
         renewsFromCache: true,
         refreshAuth: renew
@@ -125,6 +129,10 @@ beforeEach(() => {
   // A drive sign-in now survives a reload, so one test must not hand a session
   // to the next one.
   sessionStorage.clear()
+  // A returning page's URL is the test's to set, and one test must not leave
+  // Microsoft's answer in the address bar for the next one.
+  history.replaceState(null, '', '/#/connect')
+  completeSignIn.mockReset()
   popupPreparation.enabled = false
   googleScript.loaded = false
   nextcloudCreate.mockImplementation(() => ({
@@ -797,6 +805,45 @@ it('asks the provider to forget its own cache, not just our session store', asyn
   // otherwise restore the account the person just disconnected.
   expect(disconnect).toHaveBeenCalledOnce()
   expect(sessionStorage.getItem('sozos.drive-session.dropbox')).toBeNull()
+})
+
+it('leaves the page for Microsoft and writes down where the press happened', async () => {
+  await mount()
+  await act(async () => {
+    await page.getByRole('button', { name: 'Connect OneDrive' }).click()
+  })
+  // No window, no second press: the drive sends the tab to Microsoft, so what
+  // the returning load needs is written before anything leaves.
+  expect(completeSignIn).not.toHaveBeenCalled()
+  expect(authenticate).toHaveBeenCalledOnce()
+  expect(JSON.parse(sessionStorage.getItem('sozos.returning-drive')!)).toEqual({
+    name: 'onedrive',
+    route: '#/connect'
+  })
+})
+
+it('connects the drive whose sign-in finished on the way back', async () => {
+  rememberReturningDrive('onedrive', '#/connect')
+  history.replaceState(null, '', '/#code=synthetic-code&state=synthetic-state')
+  completeSignIn.mockResolvedValue({
+    accessToken: 'from-redirect',
+    expiresAt: Date.now() + 3600_000,
+    scopes: []
+  })
+  await completeReturningSignIn()
+  // The answer is out of the address bar before the app draws: the router would
+  // otherwise read Microsoft's `#code` as a screen.
+  expect(window.location.href).toBe(`${window.location.origin}/#/connect`)
+  await mount()
+  await vi.waitFor(() =>
+    expect(state.openSource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: expect.objectContaining({ name: 'onedrive' }),
+        auth: expect.objectContaining({ accessToken: 'from-redirect' })
+      })
+    )
+  )
+  expect(sessionStorage.getItem('sozos.returning-drive')).toBeNull()
 })
 
 it('renews a lapsed OneDrive token from its cached account instead of asking again', async () => {

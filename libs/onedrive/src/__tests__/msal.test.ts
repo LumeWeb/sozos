@@ -6,7 +6,8 @@ import { OneDriveProvider } from '..'
 const msal = vi.hoisted(() => ({
   create: vi.fn(),
   initialize: vi.fn(),
-  loginPopup: vi.fn(),
+  loginRedirect: vi.fn(),
+  handleRedirectPromise: vi.fn(),
   acquireTokenSilent: vi.fn(),
   getAllAccounts: vi.fn()
 }))
@@ -18,8 +19,11 @@ vi.mock('@azure/msal-browser', () => ({
     initialize() {
       return msal.initialize()
     }
-    loginPopup(request: unknown) {
-      return msal.loginPopup(request)
+    loginRedirect(request: unknown) {
+      return msal.loginRedirect(request)
+    }
+    handleRedirectPromise(options: unknown) {
+      return msal.handleRedirectPromise(options)
     }
     acquireTokenSilent(request: unknown) {
       return msal.acquireTokenSilent(request)
@@ -37,16 +41,17 @@ const result = (token: string, id = 'personal-account') => ({
   scopes: ['Files.Read', 'User.Read']
 })
 
-/** Lets every pending microtask and timer in the attempt run out. */
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < 5; turn += 1)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-}
+const newProvider = () =>
+  new OneDriveProvider({
+    clientId: 'public-app-id',
+    redirectUri: 'https://sozos.example/'
+  })
 
 beforeEach(() => {
   msal.initialize.mockResolvedValue(undefined)
   msal.getAllAccounts.mockReturnValue([])
-  msal.loginPopup.mockResolvedValue(result('first'))
+  msal.loginRedirect.mockResolvedValue(undefined)
+  msal.handleRedirectPromise.mockResolvedValue(null)
   msal.acquireTokenSilent.mockResolvedValue(result('renewed'))
 })
 afterEach(() => {
@@ -54,383 +59,103 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it("does not let the abandoned attempt take the next press' shared promise", async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  await provider.preparePopupAuth()
-
-  let abandon: (value: unknown) => void = () => {}
-  msal.loginPopup.mockReturnValueOnce(
-    new Promise((resolve) => {
-      abandon = resolve
-    })
-  )
-  const controller = new AbortController()
-  const first = provider.authenticate(controller.signal)
-  controller.abort()
-  await expect(first).rejects.toThrow('Sign-in cancelled')
-
-  // A live attempt of its own, which the abandoned one must not disturb.
-  let live: (value: unknown) => void = () => {}
-  msal.loginPopup.mockReturnValueOnce(
-    new Promise((resolve) => {
-      live = resolve
-    })
-  )
-  const second = provider.authenticate()
-  await settle()
-  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
-
-  // The abandoned window answers now. Its bookkeeping must leave the live
-  // attempt's promise alone, or the next press opens a second Microsoft window.
-  abandon(result('abandoned'))
-  await settle()
-  const third = provider.authenticate()
-  await settle()
-  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
-
-  live(result('live'))
-  await expect(second).resolves.toMatchObject({ accessToken: 'live' })
-  await expect(third).resolves.toMatchObject({ accessToken: 'live' })
-})
-
-it('does not run stale-interaction recovery for an attempt somebody cancelled', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  await provider.preparePopupAuth()
-
-  let refuse: (cause: unknown) => void = () => {}
-  msal.loginPopup.mockReturnValueOnce(
-    new Promise((_resolve, reject) => {
-      refuse = reject
-    })
-  )
-  const controller = new AbortController()
-  const first = provider.authenticate(controller.signal)
-  controller.abort()
-  await expect(first).rejects.toThrow('Sign-in cancelled')
-
-  let live: (value: unknown) => void = () => {}
-  msal.loginPopup.mockReturnValueOnce(
-    new Promise((resolve) => {
-      live = resolve
-    })
-  )
-  const second = provider.authenticate()
-  await settle()
-
-  // The cancelled attempt fails the way a popup left behind does. Recovery here
-  // would throw away the live client, clear the flag its open window owns, and
-  // open a window nobody asked for.
-  refuse({
-    errorCode: 'interaction_in_progress',
-    errorMessage: 'Interaction is currently in progress'
-  })
-  await settle()
-  await expect(first).rejects.toThrow('Sign-in cancelled')
-  // Recovery would have cleared the interaction flag and started a third
-  // `loginPopup` by now.
-  await settle()
-  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
-
-  live(result('live'))
-  await expect(second).resolves.toMatchObject({ accessToken: 'live' })
-})
-
-it('says a cancelled sign-in was cancelled, drops the abandoned answer, and leaves no second step', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  await provider.preparePopupAuth()
-
-  let answer: (value: unknown) => void = () => {}
-  msal.loginPopup.mockReturnValueOnce(
-    new Promise((resolve) => {
-      answer = resolve
-    })
-  )
-  const controller = new AbortController()
-  const pending = provider.authenticate(controller.signal)
-  controller.abort()
-  await expect(pending).rejects.toThrow('Sign-in cancelled')
-
-  // The window the person closed answers anyway; it is not a connection.
-  answer(result('late'))
-  await Promise.resolve()
-  await Promise.resolve()
-  await expect(
-    (async () => {
-      for await (const entry of provider.listFolder('root')) {
-        void entry
-        // Draining the listing is what asks the drive for a session.
-      }
-    })()
-  ).rejects.toThrow('Not authenticated')
-
-  // And the next press signs in, rather than asking to continue the one they
-  // cancelled.
-  msal.loginPopup.mockResolvedValueOnce(result('second'))
-  await expect(provider.authenticate()).resolves.toMatchObject({
-    accessToken: 'second'
-  })
-  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
-})
-
-it('points the relay at the site root, wherever the redirect comes back to', async () => {
-  // A configured redirect in another directory still comes back to a site that
-  // serves the relay page at its root; climbing from the redirect's own path
-  // would name a page nothing serves, and the person would get a 404 window.
-  const nested = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/auth/callback.html'
-  })
-  await nested.preparePopupAuth()
-  expect(msal.create).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      auth: expect.objectContaining({
-        popupRelayUri: 'https://sozos.example/popup-relay.html'
-      })
-    })
-  )
-
-  // A relative redirect has no origin of its own, so the page's is the one used
-  // rather than a parse failure the person cannot read.
-  vi.stubGlobal('location', {
-    href: 'https://drive.example/redirect.html',
-    origin: 'https://drive.example'
-  })
-  try {
-    const relative = new OneDriveProvider({
-      clientId: 'public-app-id',
-      redirectUri: '/redirect.html'
-    })
-    await relative.preparePopupAuth()
-    expect(msal.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        auth: expect.objectContaining({
-          popupRelayUri: 'https://drive.example/popup-relay.html'
-        })
-      })
-    )
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
-
-it('names the page origin the relay needs, and refuses one that has none', async () => {
-  // The relay page is opened from the document, so its origin is the one MSAL
-  // accepts; a redirect on another origin cannot move it.
-  vi.stubGlobal('location', {
-    href: 'https://app.example/',
-    origin: 'https://app.example'
-  })
-  try {
-    const elsewhere = new OneDriveProvider({
-      clientId: 'public-app-id',
-      redirectUri: 'https://sozos.example/auth/callback.html'
-    })
-    await elsewhere.preparePopupAuth()
-    expect(msal.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        auth: expect.objectContaining({
-          popupRelayUri: 'https://app.example/popup-relay.html'
-        })
-      })
-    )
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  // A custom scheme has no origin to serve a page from. That is a refusal with
-  // a name, not a parse failure out of a URL constructor.
-  vi.stubGlobal('location', { href: 'sozos://callback', origin: 'null' })
-  try {
-    const native = new OneDriveProvider({
-      clientId: 'public-app-id',
-      redirectUri: 'sozos://callback'
-    })
-    await expect(native.preparePopupAuth()).rejects.toThrow(
-      'OneDrive sign-in needs a page origin to relay through, and none is available here.'
-    )
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  // A shell document is opaque but real, and a relative redirect there has no
-  // origin to name a page from: resolving it against a made-up base would point
-  // the sign-in window at a host nothing runs on.
-  vi.stubGlobal('location', {
-    href: 'file:///sozos/index.html',
-    origin: 'null'
-  })
-  try {
-    const shell = new OneDriveProvider({
-      clientId: 'public-app-id',
-      redirectUri: '/redirect.html'
-    })
-    await expect(shell.preparePopupAuth()).rejects.toThrow(
-      'OneDrive sign-in needs a page origin to relay through, and none is available here.'
-    )
-
-    // A shell document that does name an absolute redirect keeps it: the page
-    // named there is the one MSAL is told, and MSAL refuses it itself for not
-    // being the document's — a named refusal, not a second opinion here.
-    const named = new OneDriveProvider({
-      clientId: 'public-app-id',
-      redirectUri: 'https://sozos.example/redirect.html'
-    })
-    await named.preparePopupAuth()
-    expect(msal.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        auth: expect.objectContaining({
-          popupRelayUri: 'https://sozos.example/popup-relay.html'
-        })
-      })
-    )
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
-
-it('initializes the Microsoft popup client before requesting a fresh sign-in gesture', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  await provider.preparePopupAuth()
-  expect(msal.create).toHaveBeenCalledOnce()
-  expect(provider.preparePopupAuth()).toBeUndefined()
-  await provider.authenticate()
-  expect(msal.loginPopup).toHaveBeenCalledOnce()
-  expect(msal.create).toHaveBeenCalledOnce()
-})
-
-it('authenticates through the browser-only Microsoft bridge without exposing a refresh token', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  const session = await provider.authenticate()
-  expect(msal.create).toHaveBeenCalledWith({
-    auth: {
-      clientId: 'public-app-id',
-      authority: 'https://login.microsoftonline.com/common',
-      redirectUri: 'https://sozos.example/redirect.html',
-      // Served beside the bridge, by the site, and opened in place of the
-      // provider so the window that watches the sign-in is of our origin.
-      popupRelayUri: 'https://sozos.example/popup-relay.html',
-      popupRelayProtocolVersion: 2
-    },
-    cache: { cacheLocation: 'sessionStorage' }
-  })
-  expect(msal.loginPopup).toHaveBeenCalledWith({
+it('leaves for Microsoft’s sign-in page instead of opening a window', async () => {
+  const drive = newProvider()
+  await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
+  expect(msal.loginRedirect).toHaveBeenCalledWith({
     scopes: ['Files.Read', 'User.Read'],
-    redirectUri: 'https://sozos.example/redirect.html'
+    redirectUri: 'https://sozos.example/'
+  })
+})
+
+it('reads the answer off the page a redirect came back to', async () => {
+  const drive = newProvider()
+  msal.handleRedirectPromise.mockResolvedValueOnce(result('first'))
+  const session = await drive.completeSignIn()
+  // Where it landed, not after a navigation: a reload loses the answer.
+  expect(msal.handleRedirectPromise).toHaveBeenCalledWith({
+    navigateToLoginRequestUrl: false
   })
   expect(session).toMatchObject({
     accessToken: 'first',
     scopes: ['Files.Read', 'User.Read']
   })
-  expect(session.refreshToken).toBeUndefined()
+  // The connection is the page's, not the press': the drive holds it now.
+  expect((await drive.refreshAuth()).accessToken).toBe('renewed')
 })
 
-it('renews only the same Microsoft account through the browser client', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  await provider.authenticate()
-  expect((await provider.refreshAuth()).accessToken).toBe('renewed')
-  expect(msal.acquireTokenSilent).toHaveBeenCalledWith({
-    account: expect.objectContaining(account),
-    scopes: ['Files.Read', 'User.Read']
-  })
-  msal.acquireTokenSilent.mockResolvedValueOnce(
-    result('foreign', 'another-account')
+it('says this load is not a return, so nothing is adopted', async () => {
+  const drive = newProvider()
+  await expect(drive.completeSignIn()).resolves.toBeNull()
+  expect(msal.handleRedirectPromise).toHaveBeenCalledOnce()
+})
+
+it('does not leave the page when the press was already abandoned', async () => {
+  const drive = newProvider()
+  const controller = new AbortController()
+  controller.abort()
+  await expect(drive.authenticate(controller.signal)).rejects.toThrow(
+    'Sign-in cancelled'
   )
-  await expect(provider.refreshAuth()).rejects.toThrow(/account.*changed/i)
-  expect(msal.loginPopup).toHaveBeenCalledTimes(1)
+  expect(msal.loginRedirect).not.toHaveBeenCalled()
 })
 
-it('requires an explicit reconnect if Microsoft cannot renew silently', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  await provider.authenticate()
-  msal.acquireTokenSilent.mockRejectedValueOnce(
-    new Error('interaction_required')
-  )
-  await expect(provider.refreshAuth()).rejects.toThrow(/reconnect OneDrive/i)
-  expect(msal.loginPopup).toHaveBeenCalledTimes(1)
-})
-
-it('shares one sign-in instead of opening a second popup', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  const [first, second] = await Promise.all([
-    provider.authenticate(),
-    provider.authenticate()
-  ])
-  expect(msal.loginPopup).toHaveBeenCalledOnce()
-  expect(first).toBe(second)
-})
-
-it('rebuilds the client and asks once more when MSAL reports a stale interaction', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
-  })
-  msal.loginPopup.mockRejectedValueOnce({
+it('clears a stale interaction and leaves once more', async () => {
+  const drive = newProvider()
+  msal.loginRedirect.mockRejectedValueOnce({
     errorCode: 'interaction_in_progress',
     message: 'Interaction is currently in progress'
   })
-  const session = await provider.authenticate()
-  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
-  // A fresh client is the reset: the status lived in the cache it was built with.
-  expect(msal.create).toHaveBeenCalledTimes(2)
-  expect(session.accessToken).toBe('first')
-  expect((await provider.refreshAuth()).accessToken).toBe('renewed')
+  await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
+  // The flag lives in the tab's storage; clearing it is the reset.
+  expect(sessionStorage.getItem('msal.interaction.status')).toBeNull()
+  expect(msal.loginRedirect).toHaveBeenCalledTimes(2)
 })
 
-it('retries a stale interaction exactly once, then says what to do', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
+it('reports a redirect that was left behind in words a person can act on', async () => {
+  const drive = newProvider()
+  msal.loginRedirect.mockRejectedValueOnce({
+    errorCode: 'user_cancel',
+    message: 'User cancelled the flow'
   })
-  msal.loginPopup.mockRejectedValue({
+  await expect(drive.authenticate()).rejects.toThrow(
+    /was left before it finished/i
+  )
+})
+
+it('reports Microsoft’s service being unreachable as the thing to check', async () => {
+  const drive = newProvider()
+  msal.loginRedirect.mockRejectedValueOnce({
+    errorCode: 'endpoint_resolution_error',
+    message: 'Network request failed'
+  })
+  await expect(drive.authenticate()).rejects.toThrow(/could not be reached/i)
+})
+
+it('keeps a stale interaction off the returning page, and out of the next press', async () => {
+  const drive = newProvider()
+  msal.handleRedirectPromise.mockRejectedValueOnce({
     errorCode: 'interaction_in_progress',
     message: 'Interaction is currently in progress'
   })
-  await expect(provider.authenticate()).rejects.toThrow(
-    /close any Microsoft sign-in window/i
-  )
-  expect(msal.loginPopup).toHaveBeenCalledTimes(2)
-  // The failed attempt frees the slot: a later press tries again.
-  msal.loginPopup.mockResolvedValueOnce(result('after-reset'))
-  expect((await provider.authenticate()).accessToken).toBe('after-reset')
+  // Not a session, and not a failure the person caused: the next press works.
+  await expect(drive.completeSignIn()).resolves.toBeNull()
+  expect(sessionStorage.getItem('msal.interaction.status')).toBeNull()
+  await expect(drive.authenticate()).rejects.toThrow(/did not open/i)
+  expect(msal.loginRedirect).toHaveBeenCalledOnce()
 })
 
-it('translates a closed sign-in window into something a person can act on', async () => {
-  const provider = new OneDriveProvider({
-    clientId: 'public-app-id',
-    redirectUri: 'https://sozos.example/redirect.html'
+it('builds the browser-only Microsoft client without exposing a refresh token', async () => {
+  const drive = newProvider()
+  await drive.completeSignIn()
+  expect(msal.create).toHaveBeenCalledWith({
+    auth: {
+      clientId: 'public-app-id',
+      authority: 'https://login.microsoftonline.com/common',
+      redirectUri: 'https://sozos.example/'
+    },
+    cache: { cacheLocation: 'sessionStorage' }
   })
-  msal.loginPopup.mockRejectedValueOnce({
-    errorCode: 'popup_window_error',
-    message: 'Popup window was closed'
-  })
-  await expect(provider.authenticate()).rejects.toThrow(
-    /closed before it finished/i
-  )
-  expect(msal.loginPopup).toHaveBeenCalledOnce()
 })
 
 it('renews a restored session from the cached account, without a popup', async () => {
@@ -450,7 +175,7 @@ it('renews a restored session from the cached account, without a popup', async (
     account: expect.objectContaining(account),
     scopes: ['Files.Read', 'User.Read']
   })
-  expect(msal.loginPopup).not.toHaveBeenCalled()
+  expect(msal.loginRedirect).not.toHaveBeenCalled()
 })
 
 it('adopts no cached account for a restored session that names none', async () => {
@@ -524,7 +249,8 @@ it('does not renew a restored session as the account an earlier sign-in named', 
     fetch
   })
   // A sign-in names its account, then the application hands in another session.
-  await provider.authenticate()
+  msal.handleRedirectPromise.mockResolvedValueOnce(result('first'))
+  await provider.completeSignIn()
   msal.getAllAccounts.mockReturnValue([account])
   provider.restoreSession({
     accessToken: 'from-tab',

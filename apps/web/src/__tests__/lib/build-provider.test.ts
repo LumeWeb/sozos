@@ -132,14 +132,14 @@ describe('the drives this build carries', () => {
     )
   })
 
-  it('sends OneDrive back through the popup shim, and Dropbox to the app root', () => {
+  it('returns both browser drives to this app, which reads the answer', () => {
     const oneDrive = onedrivePlugin.configure?.({
       ...host({ VITE_ONEDRIVE_CLIENT_ID: 'synthetic-client' }),
       origin
     })
     expect(oneDrive && 'config' in oneDrive ? oneDrive.config : null).toEqual({
       clientId: 'synthetic-client',
-      redirectUri: `${origin}/redirect.html`
+      redirectUri: `${origin}/`
     })
     const dropbox = dropboxPlugin.configure?.(
       buildHostAt({ VITE_DROPBOX_CLIENT_ID: 'synthetic-client' })

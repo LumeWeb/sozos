@@ -43,7 +43,7 @@ beforeAll(async () => {
   site = await mkdtemp(join(tmpdir(), 'sozos-preview-'))
   await mkdir(join(site, 'dist'))
   await Promise.all(
-    ['index.html', 'redirect.html', 'popup-relay.html'].map((page) =>
+    ['index.html', 'redirect.html'].map((page) =>
       writeFile(join(site, 'dist', page), '<!doctype html><title>sozos</title>')
     )
   )
@@ -72,30 +72,25 @@ async function read(base: string, path: string): Promise<Response> {
 async function policyOf(base: string) {
   const root = await read(base, '/')
   const bridge = await read(base, '/redirect.html')
-  const relay = await read(base, '/popup-relay.html')
   const policy = {
     root: root.headers.get('cross-origin-opener-policy'),
-    bridge: bridge.headers.get('cross-origin-opener-policy'),
-    relay: relay.headers.get('cross-origin-opener-policy')
+    bridge: bridge.headers.get('cross-origin-opener-policy')
   }
   await root.body?.cancel()
   await bridge.body?.cancel()
-  await relay.body?.cancel()
   return policy
 }
 
 it('serves popup-compatible COOP to browser OAuth providers', async () => {
   expect(await policyOf(devBase)).toEqual({
     root: POPUP_COOP,
-    bridge: null,
-    relay: null
+    bridge: null
   })
 })
 
 it('sends the same pair from the server the built output runs on', async () => {
   expect(await policyOf(previewBase)).toEqual({
     root: POPUP_COOP,
-    bridge: null,
-    relay: null
+    bridge: null
   })
 })
