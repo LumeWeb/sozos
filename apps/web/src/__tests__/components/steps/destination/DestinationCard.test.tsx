@@ -116,8 +116,9 @@ it('shows only registered app choices, provider requirements and existing-accoun
   await expect
     .element(page.getByRole('heading', { name: 'Choose a Sia app.' }))
     .toBeVisible()
-  await expect.element(page.getByText(/free account/i)).toBeVisible()
-  await expect.element(page.getByText(/paid account/i)).toBeVisible()
+  await expect.element(page.getByText(/free account/i).first()).toBeVisible()
+  expect(page.getByText(/free account/i).elements()).toHaveLength(2)
+  await expect.element(page.getByText(/paid account/i)).not.toBeInTheDocument()
   await expect
     .element(page.getByText(/example accounts/i))
     .not.toBeInTheDocument()
