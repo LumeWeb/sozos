@@ -48,7 +48,7 @@ export function deviceLanes(): LaneBudget {
     // One line per page load: the rail count is why a run is slow, and a browser
     // that reports no memory is why the answer came from the allocator instead.
     log.info(
-      'this device runs {rails} commits at once, {slabs} slab buffers each',
+      'this device runs {rails} commits at once, {uploadSlabs} slab buffers each',
       {
         rails: settled.rails,
         uploadSlabs: settled.uploadSlabs,
