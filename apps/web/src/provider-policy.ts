@@ -11,18 +11,17 @@ export interface StorageProviderChoice {
   readonly price?: string
 }
 
-// Sia Storage offers a free account. The owner's Pinner portal build manifest
-// includes portal-plugin-sia; Pinner's GetSiaIndexerURL derives sia.pinner.xyz,
-// and Sharething's account policy maps it to a paid account at account.pinner.xyz.
-// These describe the build and the account policy; a live connection and a price
-// are read elsewhere.
+// Both providers open an account without a payment. Pinner serves sia.pinner.xyz
+// from a portal build that opens a free account, and Sia Storage serves
+// sia.storage. These describe the build and the account policy; a live connection
+// is read elsewhere.
 //
 // The first entry is the provider a new connection starts on.
 const providers: readonly StorageProviderChoice[] = [
   {
     name: 'Pinner',
     url: 'https://sia.pinner.xyz',
-    requirement: ProviderRequirement.PaidAccount,
+    requirement: ProviderRequirement.FreeAccount,
     signupUrl: 'https://account.pinner.xyz/'
   },
   {

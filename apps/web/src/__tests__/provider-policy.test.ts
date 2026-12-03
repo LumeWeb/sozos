@@ -137,7 +137,7 @@ it('opens a connection only on an https endpoint, keeping its path', () => {
 })
 
 describe('storage-provider guidance', () => {
-  it('distinguishes a documented free account from a provider requiring a paid plan without inventing prices', () => {
+  it('lists the providers with the account each one needs and no invented prices', () => {
     const providers = getStorageProviders()
     expect(
       providers.map(({ name, requirement, signupUrl }) => [
@@ -148,7 +148,7 @@ describe('storage-provider guidance', () => {
     ).toEqual([
       [
         'Pinner',
-        ProviderRequirement.PaidAccount,
+        ProviderRequirement.FreeAccount,
         'https://account.pinner.xyz/'
       ],
       [
