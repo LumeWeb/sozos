@@ -45,6 +45,10 @@ export function logListing(
   source: Record<string, unknown>,
   entry: ResourceEntry
 ): void {
+  // Nothing is built when nobody is tracing: the default level is a warning, and a
+  // listing is a page of entries, so reading every field to throw the string away
+  // would be work done per file on every import.
+  if (!log.isEnabledFor('debug')) return
   log.debug('the drive answered {source} and it was read as {read}', {
     source: asSent(source),
     read: asRead(entry)

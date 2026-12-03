@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { configureSync, getLogger } from '@logtape/logtape'
+import { afterEach, describe, expect, it } from 'vitest'
+
+afterEach(() => {
+  resetSync()
+})
+import { configureSync, getLogger, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import type { FileResource, FolderResource } from '@sozos/contracts'
 import { asRead, asSent, logListing } from '../listing'
@@ -41,6 +45,31 @@ describe('a listing answer printed beside what was read from it', () => {
     expect(asRead(folder())).toBe(
       'kind="folder" id="d1" name="Plans" path="Plans"'
     )
+  })
+
+  it('costs nothing when nobody is tracing the listing', () => {
+    // The default level is a warning, and a listing is a page of entries: the
+    // strings this record would hold must not be built to be thrown away.
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'warning', sinks: ['logs'] }
+      ]
+    })
+    let reads = 0
+    const source = {
+      get name() {
+        reads++
+        return 'a.txt'
+      }
+    }
+
+    logListing(getLogger(['sozos', 'cloud', 'test']), source, file())
+
+    expect(reads).toBe(0)
+    expect(logs.filter({ category: 'sozos.cloud.test' })).toHaveLength(0)
   })
 
   it('prints the answer and the reading on one record', () => {
