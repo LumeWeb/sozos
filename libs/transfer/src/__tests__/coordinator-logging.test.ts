@@ -106,3 +106,23 @@ it('records a completed import that could not be recorded as completed', async (
     properties: { plan: f.plan.id }
   })
 })
+
+it('says which block stopped the run when a write settles uncertain', async () => {
+  const logs = collect()
+  const f = await fixture(3)
+  vi.mocked(f.target.writeFile).mockImplementation(async (path: string) => {
+    if (path === '/a1') throw new Error('reply lost after write')
+    return { success: true as const, path, objectId: `object:${path}` }
+  })
+
+  await f.engine.executeBytes(f.plan, f.source, f.target)
+
+  // The files after it were never attempted, and this line is the only account of
+  // why: an uncertain commit is not something anyone can reconstruct afterwards.
+  logs.assertLogged({
+    category: 'sozos.transfer',
+    level: 'warning',
+    message: /halted on an uncertain block/,
+    properties: { path: '/a1', files: 1, message: 'reply lost after write' }
+  })
+})

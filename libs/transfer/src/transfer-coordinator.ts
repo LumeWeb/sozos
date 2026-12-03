@@ -1757,16 +1757,20 @@ export class TransferCoordinator {
         ).length
         // "Ended", not "finished": a halted run reports its counts too, and the
         // warning above says which file made it stop.
-        log.info('the import ended: {committed} of {total} files committed', {
-          plan: plan.id,
-          status: terminal,
-          committed,
-          failed: plan.items.filter((item) => item.state === ItemState.Failed)
-            .length,
-          skipped: plan.items.filter((item) => item.state === ItemState.Skipped)
-            .length,
-          total: plan.items.length
-        })
+        log.info(
+          'the import ended: {committed} of {total} files committed, {failed} failed, {skipped} skipped',
+          {
+            plan: plan.id,
+            status: terminal,
+            committed,
+            failed: plan.items.filter((item) => item.state === ItemState.Failed)
+              .length,
+            skipped: plan.items.filter(
+              (item) => item.state === ItemState.Skipped
+            ).length,
+            total: plan.items.length
+          }
+        )
         return structuredClone(results)
       })
     } catch (error) {
@@ -1831,6 +1835,26 @@ export class TransferCoordinator {
     })
     await this.#save(plan, ExecutionStatus.Running, held)
     this.#publish(plan, ExecutionStatus.Running)
+  }
+  /**
+   * Stops dispatching because a commit may have landed.
+   *
+   * The files after it are never attempted, so this line is the only account of
+   * why the run ended short: an uncertain commit is not something a person can
+   * reconstruct afterwards, and the row they see is one of many.
+   */
+  #haltOnUncertain(plan: TransferPlan, items: readonly TransferItem[]): true {
+    const first = items[0]
+    log.warning('the run halted on an uncertain block at {path}: {message}', {
+      plan: plan.id,
+      path:
+        first?.selection.kind === 'file'
+          ? first.selection.file.path
+          : first?.id,
+      files: items.length,
+      message: first?.error ?? 'the destination did not answer'
+    })
+    return true
   }
   /** Applies one destination result to its item, exactly as a single write does. */
   #recordTimings(item: TransferItem, reported?: ItemTimings): void {
@@ -2061,6 +2085,7 @@ export class TransferCoordinator {
         this.#blockWarning(prepared.length, messageOf(error)),
         { count: prepared.length, itemIds: prepared.map((item) => item.id) }
       )
+      this.#haltOnUncertain(plan, prepared)
       return { results, retry, halt: true }
     }
     if (outcomes.length !== prepared.length) {
@@ -2087,6 +2112,7 @@ export class TransferCoordinator {
         ),
         { count: prepared.length, itemIds: prepared.map((item) => item.id) }
       )
+      this.#haltOnUncertain(plan, prepared)
       return { results, retry, halt: true }
     }
     let halt = false
@@ -2412,7 +2438,8 @@ export class TransferCoordinator {
         if (result) settled.set(step.item.id, result)
         else if (step.item.outcome)
           settled.set(step.item.id, this.#itemResult(step.item))
-        if (step.item.outcome?.kind === OUTCOME.unknown) halted = true
+        if (step.item.outcome?.kind === OUTCOME.unknown)
+          halted = this.#haltOnUncertain(plan, [step.item])
         return
       }
       const groupResult = await this.#runGroup(
@@ -2438,7 +2465,8 @@ export class TransferCoordinator {
       const result = await this.#runItem(plan, item, operation, held)
       if (result) settled.set(item.id, result)
       else if (item.outcome) settled.set(item.id, this.#itemResult(item))
-      if (item.outcome?.kind === OUTCOME.unknown) halted = true
+      if (item.outcome?.kind === OUTCOME.unknown)
+        halted = this.#haltOnUncertain(plan, [item])
     }
     /* oxlint-enable no-await-in-loop */
     results.push(
@@ -2500,7 +2528,8 @@ export class TransferCoordinator {
         const work = this.#runItem(plan, item, operation, held).then(
           (result) => {
             if (result) collected.push(result)
-            if (result?.item.outcome?.kind === OUTCOME.unknown) halted = true
+            if (result?.item.outcome?.kind === OUTCOME.unknown)
+              halted = this.#haltOnUncertain(plan, [result.item])
           }
         )
         inFlight.set(work, item)
