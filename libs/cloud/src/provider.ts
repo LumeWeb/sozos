@@ -19,6 +19,15 @@ export interface CloudProvider extends FileReader {
   describe(root: string): Promise<EndpointBinding>
   authenticate(signal?: AbortSignal): Promise<AuthSession>
   /**
+   * Finishes a sign-in that left this page, on the load that comes back.
+   *
+   * A drive that signs in by redirecting cannot answer the press that sent it:
+   * the tab is gone before there is an answer. What it can do is read the answer
+   * off the returning page, which is why this runs before the app draws
+   * anything. Null means this load is not a return, and nothing was stored.
+   */
+  completeSignIn?(): Promise<AuthSession | null>
+  /**
    * Re-enters a session this browser already holds, without a popup.
    *
    * The app stores a bearer credential per provider and passes it back here on

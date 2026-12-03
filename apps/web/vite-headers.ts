@@ -1,13 +1,11 @@
 import { createHash } from 'node:crypto'
-import type { Connect, Plugin } from 'vite'
+import type { Plugin } from 'vite'
 import { themeInitSource } from './vite-theme-init'
 
 /**
  * How this app is served: the headers a browser is given, in one place.
  *
- * Three readers, one list. The dev server and the preview server apply the
- * cross-origin policy themselves, because a window that cannot reach its opener
- * cannot finish a popup sign-in. The build writes the whole list to `_headers`,
+ * Three readers, one list. The build writes the whole list to `_headers`,
  * the file Cloudflare Pages and Netlify read, and inlines the policy into
  * `index.html` as a `<meta>`.
  *
@@ -17,21 +15,8 @@ import { themeInitSource } from './vite-theme-init'
  * and `Etag` rules the content cannot influence. So a policy that has to reach a
  * visitor through IPFS has to travel inside the document.
  */
-export const POPUP_COOP = 'same-origin-allow-popups'
-
 /** OneDrive signs in by redirecting, and this page hands the reply back. */
 export const BRIDGE_PATH = '/redirect.html'
-
-/**
- * The page a drive's sign-in library opens in place of the provider, so the
- * window watching the sign-in stays on this origin.
- *
- * It is the second page here that must be served without COOP: under that policy
- * a cross-origin window's `closed` cannot be read, so a person who closes the
- * provider's window leaves the library waiting out its timeout for one that is
- * gone. What runs on the page is the drive's, not the site's.
- */
-export const RELAY_PATH = '/popup-relay.html'
 
 /**
  * The hash of the text that gets inlined into `<head>`.
@@ -104,28 +89,17 @@ export function headersFile(source: string = themeInitSource()): string {
 # index.html and why the popup path answers over a BroadcastChannel as well.
 
 /*
-  Cross-Origin-Opener-Policy: ${POPUP_COOP}
   Content-Security-Policy: ${contentSecurityPolicy(source)}
   X-Content-Type-Options: nosniff
   Referrer-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 
 # The OneDrive bridge hands a reply to the window that opened it and stops
-# existing. A page with COOP cannot reach that window, so this one is served
-# without it. It is also the page OneDrive's silent renewal loads in a hidden
-# frame of this origin, so it is the one page here that may be framed — by this
-# origin, which is the only one that frames it.
+# existing. It is also the page OneDrive's silent renewal loads in a hidden frame
+# of this origin, so it is the one page here that may be framed — by this origin,
+# which is the only one that frames it.
 ${BRIDGE_PATH}
-  ! Cross-Origin-Opener-Policy
   Content-Security-Policy: ${bridgePolicy()}
-
-# The relay page opens the provider's window and then asks it, over the opener,
-# whether it is still open. Same detach, same reason: the read that notices a
-# closed window is the one COOP forbids. It is served for one provider and runs
-# that provider's module; nothing frames it.
-${RELAY_PATH}
-  ! Cross-Origin-Opener-Policy
-  Content-Security-Policy: ${relayPolicy()}
 
 # Every file in here carries a content hash in its name.
 /assets/*
@@ -142,27 +116,6 @@ function bridgePolicy(): string {
     "script-src 'self'",
     "frame-ancestors 'self'"
   ].join('; ')
-}
-
-/** The relay page's own policy: one module of its own, and no frame around it. */
-function relayPolicy(): string {
-  return [
-    "default-src 'self'",
-    "base-uri 'none'",
-    "object-src 'none'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "frame-ancestors 'none'"
-  ].join('; ')
-}
-
-function servePopupCoop(middlewares: Connect.Server) {
-  middlewares.use((req, res, next) => {
-    const { pathname } = new URL(req.url ?? '/', 'http://localhost')
-    if (pathname !== BRIDGE_PATH && pathname !== RELAY_PATH)
-      res.setHeader('Cross-Origin-Opener-Policy', POPUP_COOP)
-    next()
-  })
 }
 
 /**
@@ -187,14 +140,10 @@ export function shipHeaders(): Plugin {
     configResolved: (config) => {
       build = config.command === 'build'
     },
-    configureServer: (server) => servePopupCoop(server.middlewares),
-    configurePreviewServer: (server) => servePopupCoop(server.middlewares),
     transformIndexHtml: (html, context) => {
-      // The bridge and the relay page are not this app: each loads one module
-      // and is gone. A policy and a first-paint theme there decide nothing, and
-      // the app's policy names sources neither of them may reach.
-      if (context.path === BRIDGE_PATH || context.path === RELAY_PATH)
-        return html
+      // The bridge is not this app: it loads one module, hands a reply over and
+      // closes. A policy and a first-paint theme there decide nothing.
+      if (context.path === BRIDGE_PATH) return html
       // A policy for the built app: the dev server runs hot replacement over a
       // socket and an inline bootstrap, which this policy refuses by design.
       if (!build) return html

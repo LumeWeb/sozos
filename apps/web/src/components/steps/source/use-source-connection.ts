@@ -22,7 +22,7 @@ import {
   type ProviderBuild,
   type ProviderProblem
 } from '@/lib/build-provider'
-import { popupDrives } from '@/lib/drive-names'
+import { renewableDrives } from '@/lib/drive-names'
 import {
   clearDriveSession,
   clearDriveSessions,
@@ -30,6 +30,8 @@ import {
   peekDriveSession,
   saveDriveSession
 } from '@/lib/drive-sessions'
+import { takeCompletedSignIn } from '@/lib/complete-sign-in'
+import { rememberReturningDrive } from '@/lib/returning-drive'
 
 /** What the drive card can say about one drive. */
 export enum SourceState {
@@ -173,9 +175,29 @@ export function useSourceConnection() {
   useEffect(() => {
     if (restored.current || sourceProvider) return
     restored.current = true
+    // A sign-in that left this page finished before mount. Its drive is the one
+    // the person asked for, and its answer outranks anything stored: a stored
+    // token is what this replaces.
+    const finished = takeCompletedSignIn()
+    if (finished) {
+      const plugin = cloudRegistry.getPlugin(finished.name)
+      if (plugin) {
+        const built = buildDrive(plugin)
+        if (built.ok) {
+          // The provider is what the card reads through, so it is given the
+          // session before it is opened: a drive without its token answers the
+          // first read as nobody while the card says connected.
+          built.provider.restoreSession?.(finished.session)
+          saveDriveSession(finished.name, finished.session)
+          openSource({ provider: built.provider, auth: finished.session })
+          setNotice({ tone: 'ok', message: `Connected to ${plugin.label}` })
+          return
+        }
+      }
+    }
     const candidates = isResuming
       ? [migrationPlan?.source.adapter]
-      : popupDrives()
+      : renewableDrives()
     let cancelled = false
     void (async () => {
       /* oxlint-disable no-await-in-loop -- the drives are tried in order and the first that restores wins; a later one must not adopt an earlier one's answer */
@@ -332,7 +354,7 @@ export function useSourceConnection() {
     // A permission screen is read once per page load, and only after the build
     // has said it can open one at all.
     if (
-      request.kind === SignInKind.Popup &&
+      request.kind !== SignInKind.Prompt &&
       request.consent &&
       !consented.current.has(name)
     ) {
@@ -340,6 +362,10 @@ export function useSourceConnection() {
       return
     }
     logConnectionStarted(name)
+    // A drive that redirects takes the page with it. What the returning load
+    // needs — which drive, which screen — is written before anything can leave.
+    if (request.kind === SignInKind.Redirect)
+      rememberReturningDrive(name, window.location.hash || '#/')
     const attempt = ++connectionAttempt.current
     const controller = new AbortController()
     popupAbort.current = controller
@@ -386,7 +412,7 @@ export function useSourceConnection() {
       openSource({ provider, auth: session })
       // Only a drive that signs in without being told anything can sign in
       // again from storage; a form's values are never kept.
-      if (request.kind === SignInKind.Popup) saveDriveSession(name, session)
+      if (request.kind !== SignInKind.Prompt) saveDriveSession(name, session)
       setExpiredProvider(null)
       setSignIn(null)
       logConnectionSucceeded(name)
@@ -418,7 +444,7 @@ export function useSourceConnection() {
 
   /** The click that follows a consent: the drive it was about, from the top. */
   function acceptConsent() {
-    if (!signIn || signIn.request.kind !== SignInKind.Popup) return
+    if (!signIn || signIn.request.kind === SignInKind.Prompt) return
     consented.current.add(signIn.provider)
     const provider = signIn.provider
     setSignIn(null)

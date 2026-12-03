@@ -242,14 +242,6 @@ it('is not frameable, and leaves the one page that is frameable to this origin',
   const bridgePolicy = bridge.headers.get('content-security-policy') ?? ''
   expect(bridgePolicy).toContain("frame-ancestors 'self'")
   expect(bridgePolicy).not.toContain("frame-ancestors 'none'")
-
-  // The relay page is nobody's frame and carries no policy it would have to
-  // break: it is served for one provider and runs that provider's module.
-  const relay = await fetch(`${origin}/popup-relay.html`)
-  const relayPolicy = relay.headers.get('content-security-policy') ?? ''
-  expect(relayPolicy).toContain("script-src 'self'")
-  expect(relayPolicy).toContain("frame-ancestors 'none'")
-  expect(relayPolicy).not.toContain('https:')
 })
 
 it(

@@ -1,6 +1,5 @@
 import { getLogger } from '@logtape/logtape'
 import { MS_AUTHORITY } from './authority'
-import { SIGN_IN_RELAY_PAGE } from './relay'
 import {
   PublicClientApplication,
   type AccountInfo,
@@ -33,13 +32,10 @@ import {
   parseCloudTimestamp,
   SIGN_IN_CANCELLED,
   SignInKind,
-  untilAborted,
   type KyInstance,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
-
-export { SIGN_IN_RELAY_PAGE, openSignInRelay } from './relay'
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0'
 
@@ -228,10 +224,6 @@ function safeSessionStorage(): Storage | undefined {
   }
 }
 
-const STALE_INTERACTION = new Error(
-  'Microsoft is still finishing an earlier sign-in. Close any Microsoft sign-in window that is open, then connect again.'
-)
-
 /**
  * Keeps what the person can act on and drops the library's vocabulary.
  *
@@ -246,9 +238,9 @@ function signInFailure(cause: unknown): Error {
   const text = typeof message === 'string' ? message : ''
   if (errorCode === undefined)
     return cause instanceof Error ? cause : new Error(text)
-  if (/popup_window_error|user_cancel/i.test(`${errorCode} ${text}`))
+  if (/user_cancel|popup_window_error/i.test(`${errorCode} ${text}`))
     return new Error(
-      'The Microsoft sign-in window closed before it finished. Try connecting again.'
+      'The Microsoft sign-in page was left before it finished. Try connecting again.'
     )
   if (/network|endpoint|fetch/i.test(`${errorCode} ${text}`))
     return new Error(
@@ -259,6 +251,20 @@ function signInFailure(cause: unknown): Error {
   )
 }
 
+/**
+ * The root of the app a redirect URI belongs to, which is where a press lands.
+ *
+ * A relative URI has no origin to climb from, so the document's own origin
+ * stands in: the app and its bridge are one deployment either way.
+ */
+function landingUri(redirectUri: string, origin: string): string {
+  try {
+    return new URL('/', redirectUri).href
+  } catch {
+    return `${origin}/`
+  }
+}
+
 export class OneDriveProvider implements CloudProvider {
   readonly name = 'onedrive'
   readonly capabilities: ProviderCapabilities = {
@@ -267,21 +273,20 @@ export class OneDriveProvider implements CloudProvider {
   }
 
   #clientId: string
+  /** MSAL's configured redirect: the bridge frame, not a page a person lands on. */
   #redirectUri: string
+  /** Where the press goes back to: the app, which reads the answer. */
+  #landingUri: string
   #session: AuthSession | null = null
   #client: KyInstance
   #fetchFn: typeof globalThis.fetch
   #msal: Promise<PublicClientApplication> | null = null
-  #msalReady = false
   #msalAccount: AccountInfo | null = null
   /** In flight while a restored session looks for its cached MSAL account. */
   #accountRestore: Promise<void> | null = null
   /** The last cache failure, so a retry does not report the same news twice. */
   #cacheFailure: string | null = null
   #homeRoot: { token: string; id: string } | null = null
-  #signIn: Promise<AuthSession> | null = null
-  /** Bumped when a sign-in is cancelled, so a late answer is not a connection. */
-  #signInEpoch = 0
   /** Bumped whenever the session is replaced or cleared. */
   #sessionEpoch = 0
 
@@ -293,7 +298,11 @@ export class OneDriveProvider implements CloudProvider {
         ? ((globalThis as unknown as { location?: { origin?: string } })
             .location?.origin ?? '')
         : ''
+    // The bridge is what MSAL loads in a hidden same-origin frame for a silent
+    // renewal, and it is the one page served frameable here; the root is
+    // `frame-ancestors 'none'`, so a renewal that loaded it would be blocked.
     this.#redirectUri = config.redirectUri ?? `${origin}/redirect.html`
+    this.#landingUri = landingUri(this.#redirectUri, origin)
     this.#client = createAuthenticatedClient({
       provider: 'onedrive',
       ...(config.fetch ? { fetch: config.fetch } : {}),
@@ -351,53 +360,13 @@ export class OneDriveProvider implements CloudProvider {
     return root.id
   }
 
-  /**
-   * The relay page's address, at the root of the document's own origin.
-   *
-   * The page is opened from the document, so the origin MSAL accepts it from is
-   * the document's: a redirect somewhere else cannot move it, and a relative
-   * `redirectUri` has no origin at all to climb from. Without a document — no
-   * page to serve from, as a custom scheme or an `about:` document has none —
-   * the redirect's origin stands in for a caller that has one, and when neither
-   * offers a page the refusal is named rather than a parse error out of a URL
-   * constructor.
-   *
-   * An opaque document with an absolute `redirectUri` is the one mixed case left:
-   * it names the redirect's origin, and MSAL refuses that page for not being the
-   * document's (`popup_relay_cross_origin`) — its own check, with its own name,
-   * rather than a second opinion here about which of the two is the mistake.
-   */
-  #relayUri(): string {
-    const page = globalThis.location?.origin
-    if (page && page !== 'null') return new URL(SIGN_IN_RELAY_PAGE, page).href
-    let redirect: URL | null = null
-    try {
-      // The document's own address is the base: a made-up one would name a host
-      // nothing runs on and hide the refusal below.
-      redirect = new URL(this.#redirectUri, globalThis.location?.href)
-    } catch {
-      // An opaque base cannot resolve a relative redirect; the refusal says so.
-    }
-    if (!redirect || redirect.origin === 'null')
-      throw new Error(
-        'OneDrive sign-in needs a page origin to relay through, and none is available here.'
-      )
-    return new URL(SIGN_IN_RELAY_PAGE, redirect.origin).href
-  }
-
   async #browserClient(): Promise<PublicClientApplication> {
     if (!this.#msal) {
       const client = new PublicClientApplication({
         auth: {
           clientId: this.#clientId,
           authority: MS_AUTHORITY,
-          redirectUri: this.#redirectUri,
-          // The popup is Microsoft's, and this app is served with COOP, which
-          // forbids reading whether that window is still open: MSAL then waits
-          // out its timeout for a window somebody already closed. Relay opens
-          // the popup from a page of this origin, which may look.
-          popupRelayUri: this.#relayUri(),
-          popupRelayProtocolVersion: 2
+          redirectUri: this.#redirectUri
         },
         // MSAL's own cache, held for the tab: a reload then renews from the
         // cached account, and no popup opens.
@@ -405,10 +374,7 @@ export class OneDriveProvider implements CloudProvider {
       })
       this.#msal = client
         .initialize()
-        .then(() => {
-          this.#msalReady = true
-          return client
-        })
+        .then(() => client)
         .catch((cause: unknown) => {
           this.#msal = null
           throw cause
@@ -445,91 +411,82 @@ export class OneDriveProvider implements CloudProvider {
     }
   }
 
-  preparePopupAuth(): void | Promise<void> {
-    if (this.#msalReady) return
-    return this.#browserClient().then(() => {})
+  /**
+   * Starts a sign-in by leaving this page for Microsoft's.
+   *
+   * There is nothing to wait for here: the tab is gone before Microsoft has an
+   * answer, so this promise only settles if the navigation did not happen. The
+   * answer is read by `completeSignIn()` on the page that comes back.
+   */
+  async authenticate(signal?: AbortSignal): Promise<AuthSession> {
+    if (signal?.aborted) throw new Error(SIGN_IN_CANCELLED)
+    try {
+      await this.#requestRedirect()
+    } catch (cause) {
+      // A redirect that was abandoned leaves MSAL's "an interaction is running"
+      // flag behind, and MSAL refuses every later sign-in until it is cleared.
+      if (!isInteractionInProgress(cause)) throw signInFailure(cause)
+      await this.#forgetInteraction()
+      if (signal?.aborted) throw new Error(SIGN_IN_CANCELLED, { cause })
+      try {
+        await this.#requestRedirect()
+      } catch (retried) {
+        // The retry is MSAL's too, so it fails the same way: a plain object
+        // thrown here would reach the card as an unreadable refusal.
+        throw signInFailure(retried)
+      }
+    }
+    // Only reachable when the browser refused to leave; a returning page is the
+    // one that has the answer.
+    throw new Error(
+      'Microsoft’s sign-in page did not open. Allow this page to leave, then connect again.'
+    )
   }
 
   /**
-   * Signs in once, even when asked twice.
+   * The answer to a sign-in that left this page, on the page that came back.
    *
-   * Two presses of Connect, or a press racing a `preparePopupAuth()`, would
-   * otherwise open two popups, and the second is the one MSAL reports as
-   * `interaction_in_progress`. Sharing the promise makes a double press harmless.
+   * Runs before the app draws anything: the response sits in the address bar
+   * until it is read, and the router would take it for a route.
    */
-  authenticate(signal?: AbortSignal): Promise<AuthSession> {
-    const epoch = this.#signInEpoch
-    if (!this.#signIn) {
-      // The attempt clears this only while it is still the shared one: a
-      // cancelled attempt can settle after the next press has started its own,
-      // and clearing then would leave that press undeduplicated.
-      const attempt = this.#signInOnce(epoch).finally(() => {
-        if (this.#signIn === attempt) this.#signIn = null
-      })
-      this.#signIn = attempt
-    }
-    const shared = this.#signIn
-    if (!signal) return shared
-    return untilAborted(shared, signal).catch(async (cause: unknown) => {
-      // A cancelled sign-in is not a failed one, and MSAL keeps the interaction
-      // it thinks is running: left there, the next Connect becomes a second step
-      // the person never asked for. The epoch makes the abandoned attempt, which
-      // MSAL may still answer, drop its result instead of connecting them.
-      if (cause instanceof Error && cause.message === SIGN_IN_CANCELLED) {
-        this.#signInEpoch++
-        // The abandoned attempt may never answer, so the next press starts its own
-        // rather than waiting on one nobody is watching.
-        this.#signIn = null
-        await this.#forgetInteraction().catch(() => {})
-      }
-      throw cause
-    })
-  }
-
-  async #signInOnce(epoch: number): Promise<AuthSession> {
-    try {
-      return await this.#requestSignIn(epoch)
-    } catch (cause) {
-      // An attempt somebody cancelled is not a stale interaction: recovery here
-      // would discard the client a live attempt is using, clear the flag its
-      // open window owns, and open a window nobody asked for.
-      if (epoch !== this.#signInEpoch)
-        throw new Error(SIGN_IN_CANCELLED, { cause })
-      // Reaching here with `interaction_in_progress` means no live attempt exists:
-      // a live one would have been returned above. The flag is therefore a leftover
-      // from a popup this page lost track of (a closed window, a reload mid-redirect),
-      // and MSAL refuses every future attempt until it is cleared.
-      if (!isInteractionInProgress(cause)) throw signInFailure(cause)
-      await this.#forgetInteraction()
-      try {
-        return await this.#requestSignIn(epoch)
-      } catch (retried) {
-        throw isInteractionInProgress(retried)
-          ? STALE_INTERACTION
-          : signInFailure(retried)
-      }
-    }
-  }
-
-  async #requestSignIn(epoch: number): Promise<AuthSession> {
+  async completeSignIn(): Promise<AuthSession | null> {
     const client = await this.#browserClient()
-    const result = await client.loginPopup({
-      scopes: ['Files.Read', 'User.Read'],
-      redirectUri: this.#redirectUri
-    })
-    // Answered after the person cancelled it: the window they closed is not a
-    // connection they made.
-    if (epoch !== this.#signInEpoch) throw new Error(SIGN_IN_CANCELLED)
+    let result: AuthenticationResult | null
+    try {
+      // Handled where it landed. MSAL's default is to navigate back to the page
+      // that started the sign-in and handle the answer after that reload, which
+      // loses the promise mid-await and the answer with it.
+      result = await client.handleRedirectPromise({
+        navigateToLoginRequestUrl: false
+      })
+    } catch (cause) {
+      // A stale "interaction is running" flag is not this page's answer, and
+      // leaving it there would refuse the sign-in the person asks for next.
+      if (isInteractionInProgress(cause)) {
+        await this.#forgetInteraction()
+        return null
+      }
+      throw signInFailure(cause)
+    }
+    if (!result) return null
     const session = this.#sessionFrom(result)
     this.#msalAccount = result.account
     this.#session = session
     return session
   }
 
-  /** Drops the client and the stale interaction flag it would read back. */
+  async #requestRedirect(): Promise<void> {
+    const client = await this.#browserClient()
+    await client.loginRedirect({
+      scopes: ['Files.Read', 'User.Read'],
+      // The app, not the configured bridge: the bridge hands a reply back to a
+      // window that opened it, and has nothing to show a person who lands on it.
+      redirectUri: this.#landingUri
+    })
+  }
+
   async #forgetInteraction(): Promise<void> {
     this.#msal = null
-    this.#msalReady = false
     forgetMsalInteraction()
     await this.#browserClient()
   }
@@ -1047,8 +1004,10 @@ export class OneDriveProvider implements CloudProvider {
 export const onedrivePlugin: CloudProviderPlugin = {
   name: 'onedrive',
   label: 'OneDrive',
-  signIn: () => ({ kind: SignInKind.Popup }),
-  // OneDrive returns through the popup shim, which is a page of its own.
+  signIn: () => ({ kind: SignInKind.Redirect }),
+  // MSAL's configured redirect is its silent-renewal frame: a silent renewal
+  // loads that URI in a hidden iframe of this origin, and only the bridge is
+  // served frameable. The press itself lands on the app root.
   configure: (host) => {
     const clientId = host.variable('VITE_ONEDRIVE_CLIENT_ID')
     if (!clientId)

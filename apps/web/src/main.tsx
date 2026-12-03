@@ -12,6 +12,7 @@ import { AppErrorBoundary } from '@/components/AppErrorBoundary'
 import { ThemeProvider } from '@/context/ThemeProvider'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { reportBrowserFailures } from '@/logging'
+import { completeReturningSignIn } from '@/lib/complete-sign-in'
 import '@/index.css'
 
 const root = document.getElementById('root')
@@ -63,5 +64,13 @@ function mount(element: HTMLElement) {
 if (window.self !== window.top) {
   root.textContent = 'Sozos runs in its own tab. Open it directly to continue.'
 } else {
-  mount(root)
+  // A sign-in that left this page is finished here, before the first render: the
+  // answer is in the address bar, and the router would take it for a route. A
+  // page that did not come back from a sign-in does nothing here.
+  void completeReturningSignIn()
+    .catch(() => {
+      // A drive that cannot finish says so when it is next asked; a page that
+      // cannot draw says nothing at all.
+    })
+    .finally(() => mount(root))
 }

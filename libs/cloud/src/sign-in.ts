@@ -10,6 +10,11 @@
 export enum SignInKind {
   /** The drive opens its own window; this app supplies the build configuration. */
   Popup = 'popup',
+  /**
+   * The drive leaves this page and comes back to it, so the answer arrives on
+   * the next load rather than the press that started it.
+   */
+  Redirect = 'redirect',
   /** The drive needs values typed into a form this app draws. */
   Prompt = 'prompt'
 }
@@ -68,6 +73,7 @@ export interface SignInConsent {
 /** The one thing a drive's sign-in can be. */
 export type SignInRequest =
   | { kind: SignInKind.Popup; consent?: SignInConsent }
+  | { kind: SignInKind.Redirect; consent?: SignInConsent }
   | { kind: SignInKind.Prompt; prompt: SignInPrompt }
 
 /**

@@ -1,10 +1,11 @@
 /**
- * The header pair the popup providers need, read off the server that sends it.
+ * What the servers that serve this app send with it.
  *
- * It lives in a Vite middleware rather than in the app, so nothing in the page
- * can observe it, and both ways of getting it wrong fail silently: without
- * `same-origin-allow-popups` a provider popup loses its opener, and with the
- * header on the redirect bridge that page cannot answer the tab that opened it.
+ * One rule holds here now: no cross-origin opener policy. A provider's window is
+ * cross-origin, and under COOP its `closed` reads as false forever, so a sign-in
+ * library watching that read cannot tell a closed window from an open one. Both
+ * servers and the built output have to agree, because a policy present in one
+ * and absent in the other is a sign-in that works in development only.
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,7 +23,6 @@ const appRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const config = fileURLToPath(
   new URL('../../../vite.config.ts', import.meta.url)
 )
-const POPUP_COOP = 'same-origin-allow-popups'
 
 let dev: ViteDevServer
 let built: PreviewServer
@@ -35,15 +35,14 @@ beforeAll(async () => {
   await dev.listen()
   devBase = dev.resolvedUrls!.local[0]!
 
-  // The build is served by the preview server, and it is the plugin's
-  // `configurePreviewServer` that puts the pair there — a place no page can
-  // observe. A two-page site stands in for `dist`: the preview server needs
-  // files to serve, not the app's own build, and reading the same two URLs off it
-  // is what keeps the built output from sending no COOP at all.
+  // The build is served by the preview server. A two-page site stands in for
+  // `dist`: the preview server needs files to serve, not the app's own build, and
+  // reading the same two URLs off it is what keeps the built output from
+  // disagreeing with the servers about the headers.
   site = await mkdtemp(join(tmpdir(), 'sozos-preview-'))
   await mkdir(join(site, 'dist'))
   await Promise.all(
-    ['index.html', 'redirect.html', 'popup-relay.html'].map((page) =>
+    ['index.html', 'redirect.html'].map((page) =>
       writeFile(join(site, 'dist', page), '<!doctype html><title>sozos</title>')
     )
   )
@@ -72,30 +71,19 @@ async function read(base: string, path: string): Promise<Response> {
 async function policyOf(base: string) {
   const root = await read(base, '/')
   const bridge = await read(base, '/redirect.html')
-  const relay = await read(base, '/popup-relay.html')
   const policy = {
     root: root.headers.get('cross-origin-opener-policy'),
-    bridge: bridge.headers.get('cross-origin-opener-policy'),
-    relay: relay.headers.get('cross-origin-opener-policy')
+    bridge: bridge.headers.get('cross-origin-opener-policy')
   }
   await root.body?.cancel()
   await bridge.body?.cancel()
-  await relay.body?.cancel()
   return policy
 }
 
-it('serves popup-compatible COOP to browser OAuth providers', async () => {
-  expect(await policyOf(devBase)).toEqual({
-    root: POPUP_COOP,
-    bridge: null,
-    relay: null
-  })
+it('sends no opener policy, so a drive can watch the window it opened', async () => {
+  expect(await policyOf(devBase)).toEqual({ root: null, bridge: null })
 })
 
-it('sends the same pair from the server the built output runs on', async () => {
-  expect(await policyOf(previewBase)).toEqual({
-    root: POPUP_COOP,
-    bridge: null,
-    relay: null
-  })
+it('sends the same from the server the built output runs on', async () => {
+  expect(await policyOf(previewBase)).toEqual({ root: null, bridge: null })
 })

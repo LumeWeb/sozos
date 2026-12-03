@@ -4,7 +4,7 @@ import {
   driveLabel,
   drivesIntro,
   joinNames,
-  popupDrives
+  renewableDrives
 } from '@/lib/drive-names'
 
 beforeAll(() => registerAllPlugins())
@@ -48,9 +48,16 @@ describe('driveLabel', () => {
   })
 })
 
-describe('popupDrives', () => {
-  it('lists the drives that sign in through their own window', () => {
-    expect(popupDrives(ALL)).toEqual(['google-drive', 'dropbox', 'onedrive'])
+describe('renewableDrives', () => {
+  it('lists the drives whose sign-in leaves a session to renew', () => {
+    // Google and Dropbox open a window, OneDrive leaves the page: all three come
+    // back with a token this tab keeps. Nextcloud and Koofr are typed in, so
+    // there is nothing stored for them to renew.
+    expect(renewableDrives(ALL)).toEqual([
+      'google-drive',
+      'dropbox',
+      'onedrive'
+    ])
   })
 })
 

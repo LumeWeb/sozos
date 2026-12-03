@@ -1000,9 +1000,9 @@ describe('GoogleDriveProvider', () => {
 
       errorCallback({ type: 'popup_closed' })
 
-      await expect(authenticatePromise).rejects.toThrow(
-        'OAuth error: popup_closed'
-      )
+      // The one event Google reports about the window is the person closing it,
+      // and that is a cancellation, not a library error to show.
+      await expect(authenticatePromise).rejects.toThrow('Sign-in cancelled')
     })
 
     it('rejects on error_callback with message', async () => {

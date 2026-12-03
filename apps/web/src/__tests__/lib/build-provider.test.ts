@@ -132,11 +132,13 @@ describe('the drives this build carries', () => {
     )
   })
 
-  it('sends OneDrive back through the popup shim, and Dropbox to the app root', () => {
+  it('returns both browser drives to this app, which reads the answer', () => {
     const oneDrive = onedrivePlugin.configure?.({
       ...host({ VITE_ONEDRIVE_CLIENT_ID: 'synthetic-client' }),
       origin
     })
+    // OneDrive's own answers are read by the app, but its silent renewal runs in
+    // MSAL's hidden frame, and only the bridge page is served frameable.
     expect(oneDrive && 'config' in oneDrive ? oneDrive.config : null).toEqual({
       clientId: 'synthetic-client',
       redirectUri: `${origin}/redirect.html`
