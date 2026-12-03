@@ -227,6 +227,37 @@ describe('Nextcloud browser WebDAV source', () => {
     expect(source.capabilities.supportsRangeRequests).toBe(false)
   })
 
+  it('records the answer the DAV listing gave beside what was read from it', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+      ]
+    })
+    const fetch = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Headers(init?.headers).get('Depth') === '0'
+          ? listing(rootRow())
+          : listing(
+              rootRow(),
+              entry(`${root}README%20notes.txt`, '102', { size: '4' })
+            )
+    )
+    await collectItems((await ready(fetch)).listFolder('root'))
+    resetSync()
+
+    const answer = logs
+      .filter({ category: 'sozos.cloud.nextcloud', level: 'debug' })
+      .filter((record) => record.properties.source !== undefined)
+    expect(answer).toHaveLength(1)
+    // The DAV answer names the child by path; the name on the screen is read off it.
+    expect(answer[0]?.properties.source).toContain('path="/README notes.txt"')
+    expect(answer[0]?.properties.read).toContain('name="README notes.txt"')
+    expect(answer[0]?.properties.read).toContain('size=4')
+  })
+
   it('rejects conflicting self rows rather than quietly excluding one', async () => {
     const fetch = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) =>

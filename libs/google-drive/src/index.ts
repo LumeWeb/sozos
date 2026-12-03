@@ -27,6 +27,7 @@ import {
   createAuthenticatedClient,
   drainStream,
   isConverted,
+  logListing,
   missingVariable,
   parseCloudTimestamp,
   SIGN_IN_CANCELLED,
@@ -75,6 +76,24 @@ interface DriveFileResource {
   driveId?: string
   parents?: string[]
   trashed?: boolean
+}
+
+/**
+ * The fields this build reads from a Drive answer, as Drive sent them.
+ *
+ * `size` arrives as a string in Drive's JSON and becomes a number in the mapping,
+ * so it is printed with the quotes it came with.
+ */
+function sentByDrive(resource: DriveFileResource): Record<string, unknown> {
+  return {
+    name: resource.name,
+    mimeType: resource.mimeType,
+    size: resource.size,
+    modifiedTime: resource.modifiedTime,
+    md5Checksum: resource.md5Checksum,
+    parents: resource.parents,
+    trashed: resource.trashed
+  }
 }
 
 interface DriveListResponse {
@@ -307,10 +326,11 @@ export class GoogleDriveProvider implements CloudProvider {
         []
       for (const file of data.files) {
         try {
-          entries.push({
-            raw: file,
-            item: this.#mapResource(file, folderId, relativeDirectory)
-          })
+          const item = this.#mapResource(file, folderId, relativeDirectory)
+          // What Drive said about the entry, next to what the mapping read from it:
+          // a name or a length that reaches the screen wrong names its field here.
+          if (item) logListing(log, sentByDrive(file), item)
+          entries.push({ raw: file, item })
         } catch (cause) {
           // One name Drive allows and a destination path does not must not stop
           // the listing: report it and keep going. A caller that cannot tolerate
@@ -582,6 +602,7 @@ export class GoogleDriveProvider implements CloudProvider {
       homeId && id === homeId ? 'root' : id
     const parentId = resource.parents?.[0] ?? 'root'
     const file = this.#mapResource(resource, parentId, relativeDirectory)
+    if (file) logListing(log, sentByDrive(resource), file)
 
     if (!file || isFolder(file))
       throw new Error(

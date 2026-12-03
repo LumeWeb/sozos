@@ -190,6 +190,44 @@ describe('OneDriveProvider', () => {
       expect(folder.childCount).toBe(5)
     })
 
+    it('records the answer Graph gave beside what was read from it', async () => {
+      const logs = createLogRecorder()
+      configureSync({
+        sinks: { logs: logs.sink },
+        loggers: [
+          { category: ['logtape', 'meta'], sinks: [] },
+          { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+        ]
+      })
+      provider.restoreSession(createTestSession())
+      fetchMock.mockResolvedValueOnce(rootResponse()).mockResolvedValueOnce(
+        jsonResponse({
+          value: [
+            {
+              id: 'file1',
+              name: 'report.txt',
+              parentReference: { id: 'root' },
+              file: { mimeType: 'text/plain' },
+              size: 2048,
+              lastModifiedDateTime: '2025-01-15T10:30:00Z'
+            }
+          ]
+        })
+      )
+
+      await collectItems(provider.listFolder('root'))
+      resetSync()
+
+      // The client records its own request under `.http`; this is the entry's line.
+      const answer = logs
+        .filter({ category: 'sozos.cloud.onedrive', level: 'debug' })
+        .filter((record) => record.properties.source !== undefined)
+      expect(answer).toHaveLength(1)
+      expect(answer[0]?.properties.source).toContain('name="report.txt"')
+      expect(answer[0]?.properties.source).toContain('mimeType="text/plain"')
+      expect(answer[0]?.properties.read).toContain('size=2048')
+    })
+
     it('names a OneNote notebook it cannot download instead of listing it as an empty file', async () => {
       provider.restoreSession(createTestSession())
 

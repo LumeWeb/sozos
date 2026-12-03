@@ -20,6 +20,7 @@ import {
   ConvertedBytes,
   createAuthenticatedClient,
   isConverted,
+  logListing,
   missingVariable,
   openOAuthPopup,
   parseCloudTimestamp,
@@ -224,6 +225,25 @@ function convertedName(name: string, suffix: string): string {
   return original
     ? `${name.slice(0, -original.length)}${suffix}`
     : `${name}${suffix}`
+}
+
+/**
+ * The fields this build reads from a Dropbox answer, as Dropbox sent them.
+ *
+ * A folder carries no length or hash, and leaving those out here would make a
+ * missing field read like an empty one.
+ */
+function sentByDropbox(entry: DropboxMetadata): Record<string, unknown> {
+  const file = entry['.tag'] === 'file' ? entry : undefined
+  return {
+    tag: entry['.tag'],
+    name: entry.name,
+    path_lower: entry.path_lower,
+    size: file?.size,
+    server_modified: file?.server_modified,
+    content_hash: file?.content_hash,
+    is_downloadable: file?.is_downloadable
+  }
 }
 
 function mapDropboxItem(
@@ -675,6 +695,8 @@ export class DropboxProvider implements CloudProvider {
           parentId,
           this.#converted.size(entry.id)
         )
+        // What Dropbox said about the entry, next to what the mapping read from it.
+        logListing(log, sentByDropbox(entry), item)
         // A converted document takes the name its export replaces, and a stored file
         // carrying that name can arrive on any page, so converted entries are named
         // after the walk rather than where the page put them.
@@ -770,12 +792,14 @@ export class DropboxProvider implements CloudProvider {
     const conversion =
       entry.is_downloadable === false ? conversionFor(entry) : undefined
     if (conversion) this.#documents.set(entry.id, conversion)
-    return mapDropboxItem(
+    const mapped = mapDropboxItem(
       entry,
       names.join('/'),
       parentId,
       this.#converted.size(entry.id)
-    ) as FileResource
+    )
+    logListing(log, sentByDropbox(entry), mapped)
+    return mapped as FileResource
   }
 
   /**
