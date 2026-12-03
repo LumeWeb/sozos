@@ -125,16 +125,36 @@ it('records a refresh asked for while one is already running', async () => {
   const scanner = createSiaInventoryScanner(async () => {
     await held
     return call++ === 0 ? page(1) : page(0)
-  }, 1)
+  }, 2)
   const first = scanner.refresh()
   const joined = scanner.refresh()
   release()
-  // The scan under way answers both callers: neither is refused, and neither
-  // reports a write it never attempted.
+  // Neither caller is refused, and the second asks again after the first, so its
+  // answer is never older than its question.
   const [one, two] = await Promise.all([first, joined])
-  expect(two).toBe(one)
+  expect(one).toEqual(two)
+  // The second caller asked again rather than reading the first scan's answer.
+  expect(call).toBe(2)
 
   const busy = logs.filter({ level: 'debug' })
   expect(busy).toHaveLength(1)
   expect(busy[0]?.message.join('')).toContain('while one was running')
+})
+
+it('scans again after a reader that threw before it could wait', async () => {
+  // The SDK's ports throw synchronously rather than reject, so the first scan can
+  // fail before the scanner has recorded that it was running: a cached rejection
+  // would answer every later refresh with the first reader's error.
+  let calls = 0
+  // Not `async`: the throw lands before the scanner's first await.
+  const read = () => {
+    calls++
+    if (calls === 1) throw new Error('reader refused synchronously')
+    return Promise.resolve(page(0))
+  }
+  const scanner = createSiaInventoryScanner(read, 1)
+
+  await expect(scanner.refresh()).rejects.toThrow(/synchronously/)
+  await expect(scanner.refresh()).resolves.toEqual(new Map())
+  expect(calls).toBe(2)
 })
