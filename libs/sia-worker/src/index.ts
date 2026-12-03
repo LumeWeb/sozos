@@ -159,11 +159,19 @@ export class BrowserSiaTransport implements SiaTransport {
    * a callback cannot be structured-cloned across the RPC boundary, so the
    * worker posts and this listens. Messages carry a marker Comlink ignores.
    */
-  onWriteProgress(callback: (progress: SendingProgress) => void): () => void {
+  onWriteProgress(
+    callback: (progress: SendingProgress) => void,
+    progressId?: string
+  ): () => void {
     const listener = (event: MessageEvent) => {
-      const data = event.data as { sozosSending?: SendingProgress } | null
-      if (data && typeof data === 'object' && data.sozosSending)
-        callback(data.sozosSending)
+      const data = event.data as {
+        sozosSending?: SendingProgress
+        sozosSendingId?: string
+      } | null
+      if (!data || typeof data !== 'object' || !data.sozosSending) return
+      // Two commits can report at once; only the one that asked is this sink's.
+      if (progressId !== undefined && data.sozosSendingId !== progressId) return
+      callback(data.sozosSending)
     }
     this.worker.addEventListener('message', listener)
     return () => this.worker.removeEventListener('message', listener)
@@ -176,8 +184,11 @@ export class BrowserSiaTransport implements SiaTransport {
     const sink = options?.onSending
     if (!sink || !options) return work(options as O)
     const { onSending: _omitted, ...sent } = options
-    const stop = this.onWriteProgress(sink)
-    return work(sent as O).finally(stop)
+    // The worker echoes this back with every shard report, so this sink hears only
+    // the upload it belongs to.
+    const progress = crypto.randomUUID()
+    const stop = this.onWriteProgress(sink, progress)
+    return work({ ...sent, progress } as O).finally(stop)
   }
   private assertOpen() {
     if (this.disposed) throw new Error('Sia transport is disposed')

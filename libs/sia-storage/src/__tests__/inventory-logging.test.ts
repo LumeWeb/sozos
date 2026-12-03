@@ -127,9 +127,12 @@ it('records a refresh asked for while one is already running', async () => {
     return call++ === 0 ? page(1) : page(0)
   }, 1)
   const first = scanner.refresh()
-  await expect(scanner.refresh()).rejects.toThrow(/already in progress/i)
+  const joined = scanner.refresh()
   release()
-  await first
+  // The scan under way answers both callers: neither is refused, and neither
+  // reports a write it never attempted.
+  const [one, two] = await Promise.all([first, joined])
+  expect(two).toBe(one)
 
   const busy = logs.filter({ level: 'debug' })
   expect(busy).toHaveLength(1)

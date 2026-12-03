@@ -31,6 +31,9 @@ import type { ConnectionId, SessionId } from './addresses'
 
 const log = getLogger(['sozos', 'sia', 'access'])
 
+/** Settled, whatever it settled as. */
+function noop(): void {}
+
 /** The host of an endpoint, because the port and path say nothing a report needs. */
 function hostOf(endpoint: string): string {
   try {
@@ -127,18 +130,31 @@ export function createWorkerApi<
    * A function cannot cross the RPC boundary: the worker keeps the callback, and the
    * screen listens for plain messages.
    */
-  function reportSending(progress: SendingProgress): void {
+  function reportSending(progressId: string, progress: SendingProgress): void {
     try {
       ;(
         globalThis as unknown as { postMessage?: (message: unknown) => void }
-      ).postMessage?.({ sozosSending: progress })
+      ).postMessage?.({ sozosSending: progress, sozosSendingId: progressId })
     } catch {
       /* a tab that is not listening costs nothing */
     }
   }
-  /** Options as the writer should see them, with progress attached here. */
+  /**
+   * Options as the writer should see them, with progress attached here.
+   *
+   * The reports travel as worker messages, and two commits can be in the air at
+   * once: the identifier the transport asked with is echoed back so each sink sees
+   * its own upload rather than the other one's shards.
+   */
   function observed<O extends object | undefined>(options: O): O {
-    return { ...options, onSending: reportSending } as O
+    const { progress: progressId, ...rest } = (options ?? {}) as O & {
+      progress?: string
+    }
+    return {
+      ...rest,
+      onSending: (progress: SendingProgress) =>
+        reportSending(progressId ?? '', progress)
+    } as O
   }
   async function own<T>(work: () => Promise<T>): Promise<T> {
     assertOpen()
@@ -494,9 +510,14 @@ export function createWorkerApi<
             await owned.credentials.clear()
           }
         })
-        const beforeRetiring = [active, ...running].filter(
-          (inFlight): inFlight is Promise<unknown> => inFlight !== undefined
-        )
+        // A call that fails while retirement is starting is that call's answer, not
+        // a cleanup failure: retirement waits for it to settle, and reports only
+        // what cleanup itself did.
+        const beforeRetiring = [active, ...running]
+          .filter(
+            (inFlight): inFlight is Promise<unknown> => inFlight !== undefined
+          )
+          .map((inFlight) => inFlight.then(noop, noop))
         retirement = (async () => {
           const results = await Promise.allSettled([
             ...retiringOwners,

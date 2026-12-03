@@ -37,6 +37,14 @@ export interface WriteResult {
 export interface WriteOptions {
   /** Called as parts of the block land. May be called many times and is not awaited. */
   onSending?(progress: SendingProgress): void
+  /**
+   * Identifies the reports that belong to this call.
+   *
+   * A destination that reports from another thread has no call to attach a report
+   * to, so the transport names the call and the report echoes the name back. Two
+   * writes in flight then show their own parts rather than each other's.
+   */
+  progress?: string
 }
 
 /** One plain copy inside a grouped destination write. */
@@ -245,6 +253,8 @@ export interface SiaPackedWriter {
       maxBufferedSlabs?: number
       /** Live observation of the block being sent; the receipt stays separate. */
       onSending?(progress: SendingProgress): void
+      /** Names this upload, so its reports are told apart from another's. */
+      progress?: string
     }
   ): Promise<PackedWriteResult>
   /** One packed upload for several objects. Sources are read in request order. */
@@ -256,6 +266,8 @@ export interface SiaPackedWriter {
       maxBufferedSlabs?: number
       /** Live observation of the block being sent; the receipts stay separate. */
       onSending?(progress: SendingProgress): void
+      /** Names this upload, so its reports are told apart from another's. */
+      progress?: string
     }
   ): Promise<readonly PackedWriteResult[]>
 }

@@ -97,6 +97,26 @@ describe('BrowserSiaTransport', () => {
     boundary.api.retire.mockResolvedValue(undefined)
   })
   afterEach(() => transport.dispose())
+  it('gives a progress sink only the upload it asked about', () => {
+    const mine = vi.fn()
+    transport.onWriteProgress(mine, 'upload-one')
+    const listener = worker.addEventListener.mock.calls[0]![1] as (event: {
+      data: unknown
+    }) => void
+    const progress = {
+      parts: 1,
+      totalParts: 2,
+      bytes: 10,
+      totalBytes: 20,
+      elapsedMs: 5
+    }
+
+    listener({ data: { sozosSending: progress, sozosSendingId: 'upload-one' } })
+    listener({ data: { sozosSending: progress, sozosSendingId: 'upload-two' } })
+
+    expect(mine).toHaveBeenCalledExactlyOnceWith(progress)
+  })
+
   it('reference facades reject foreign owners rather than treating authenticated-looking descriptors as capabilities', async () => {
     const local = await transport.reconnect(new Uint8Array(32), app)
     const other = new BrowserSiaTransport(
@@ -423,9 +443,9 @@ describe('BrowserSiaTransport', () => {
       ],
       { ...shards, onSending: (progress) => sent.push(progress) }
     )
-    const [, listener] = worker.addEventListener.mock.calls.find(
+    const listener = worker.addEventListener.mock.calls.find(
       ([type]) => type === 'message'
-    )!
+    )![1] as (event: { data: unknown }) => void
     const progress = {
       parts: 1,
       totalParts: 2,
@@ -433,9 +453,15 @@ describe('BrowserSiaTransport', () => {
       totalBytes: 8,
       elapsedMs: 3
     }
-    ;(listener as (event: { data: unknown }) => void)({
-      data: { sozosSending: progress }
+    // The call named itself, and the worker echoes that name with every report.
+    const asked = boundary.api.writeGroupPacked.mock.calls[0]![2] as {
+      progress?: string
+    }
+    listener({
+      data: { sozosSending: progress, sozosSendingId: asked.progress }
     })
+    // A report from another upload is not this sink's to show.
+    listener({ data: { sozosSending: progress, sozosSendingId: 'other' } })
     reply.resolve([{ success: true, objectId: 'known' }])
     await expect(writing).resolves.toEqual([
       { success: true, objectId: 'known' }
