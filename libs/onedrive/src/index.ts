@@ -28,6 +28,7 @@ import type {
 } from '@sozos/contracts'
 import {
   createAuthenticatedClient,
+  logListing,
   missingVariable,
   parseCloudTimestamp,
   SIGN_IN_CANCELLED,
@@ -59,6 +60,24 @@ interface DriveItem {
   lastModifiedDateTime?: string
   '@microsoft.graph.downloadUrl'?: string
   '@odata.nextLink'?: string
+}
+
+/**
+ * The fields this build reads from a Graph answer, as Graph sent them.
+ *
+ * The type and the hashes live a level down in the item's `file` facet, so they
+ * are printed from where the mapping reads them.
+ */
+function sentByGraph(item: DriveItem): Record<string, unknown> {
+  return {
+    name: item.name,
+    size: item.size,
+    mimeType: item.file?.mimeType,
+    hashes: item.file?.hashes,
+    lastModifiedDateTime: item.lastModifiedDateTime,
+    eTag: item.eTag,
+    parentId: item.parentReference?.id
+  }
 }
 
 interface DriveItemResponse {
@@ -593,6 +612,8 @@ export class OneDriveProvider implements CloudProvider {
           continue
         }
         const child = this.#mapDriveItem(item, relativeDirectory)
+        // What Graph said about the item, next to what the mapping read from it.
+        logListing(log, sentByGraph(item), child)
         if (rootId !== null) {
           // A child of the root reports the root's real item id, and a missing parent is
           // already refused by the mapping. Anything else is a listing the answer does
@@ -765,6 +786,7 @@ export class OneDriveProvider implements CloudProvider {
     if (!item.parentReference?.id)
       throw new Error('OneDrive item has no parent in the response')
     const file = this.#mapDriveItem(item, relativeDirectory) as FileResource
+    logListing(log, sentByGraph(item), file)
     if (selectedRootId !== undefined) {
       const homeId =
         selectedRootId === 'root' && file.parentId !== 'root'

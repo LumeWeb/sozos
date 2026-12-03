@@ -977,6 +977,42 @@ describe('Dropbox documents converted on demand', () => {
     })
   })
 
+  it('records the answer Dropbox gave beside what was read from it', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+      ]
+    })
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      if (extractUrl(input).includes('list_folder'))
+        return Response.json(
+          makeListResponse(
+            [makeFileEntry({ name: 'report.txt', size: 2048 })],
+            {
+              cursor: 'cursor-1',
+              has_more: false
+            }
+          )
+        )
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    await collectItems(createAuthenticatedProvider(fetchMock).listFolder(''))
+    resetSync()
+
+    const answer = logs.filter({
+      category: 'sozos.cloud.dropbox',
+      level: 'debug'
+    })
+    expect(answer).toHaveLength(1)
+    expect(answer[0]?.properties.source).toContain('name="report.txt"')
+    expect(answer[0]?.properties.source).toContain('size=2048')
+    expect(answer[0]?.properties.read).toContain('size=2048')
+  })
+
   it('records the export form a document was imported as', async () => {
     const logs = createLogRecorder()
     configureSync({
@@ -999,9 +1035,12 @@ describe('Dropbox documents converted on demand', () => {
 
     await collectItems(createAuthenticatedProvider(fetchMock).listFolder(''))
 
-    // The listing's own request is recorded under `.http` by the client; this is
-    // about the one record the import makes, so the request is not counted.
-    expect(logs.filter({ category: 'sozos.cloud.dropbox' })).toHaveLength(1)
+    // The listing's own request is recorded under `.http` by the client, and the
+    // entry itself at debug; this is about the one record the import makes, so
+    // neither of those is counted.
+    expect(
+      logs.filter({ category: 'sozos.cloud.dropbox', level: 'info' })
+    ).toHaveLength(1)
     logs.assertLogged({
       category: 'sozos.cloud.dropbox',
       level: 'info',

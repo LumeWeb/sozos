@@ -15,6 +15,7 @@ import type {
   ResourceEntry
 } from '@sozos/contracts'
 import {
+  logListing,
   SignInFieldKind,
   SignInKind,
   type CloudProvider,
@@ -36,6 +37,18 @@ type KoofrFile = {
   modified?: unknown
   contentType?: unknown
   hash?: unknown
+}
+
+/** The fields this build reads from a Koofr answer, as Koofr sent them. */
+function sentByKoofr(entry: KoofrFile): Record<string, unknown> {
+  return {
+    name: entry.name,
+    type: entry.type,
+    size: entry.size,
+    modified: entry.modified,
+    contentType: entry.contentType,
+    hash: entry.hash
+  }
 }
 
 function validate(config: Config): string {
@@ -280,6 +293,8 @@ export class KoofrProvider implements CloudProvider {
               ...fileMetadata(entry, childPath),
               ...common
             }
+      // What Koofr said about the entry, next to what the mapping read from it.
+      logListing(log, sentByKoofr(entry), item)
       yield checkListingChild(item, folderId, ids, paths)
     }
   }

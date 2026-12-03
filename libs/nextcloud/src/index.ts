@@ -15,7 +15,7 @@ import type {
   ProviderCapabilities,
   ReadFileExpectation
 } from '@sozos/contracts'
-import { parseCloudTimestamp } from '@sozos/cloud'
+import { logListing, parseCloudTimestamp } from '@sozos/cloud'
 import {
   SignInFieldKind,
   SignInKind,
@@ -46,6 +46,19 @@ type DavEntry = {
   size?: number
   mimeType?: string
   modifiedTime?: number | null
+}
+
+/** The fields this build reads from a DAV entry, as the answer held them. */
+function sentByDav(row: DavEntry): Record<string, unknown> {
+  return {
+    path: row.path,
+    fileId: row.fileId,
+    folder: row.folder,
+    etag: row.etag,
+    size: row.size,
+    mimeType: row.mimeType,
+    modifiedTime: row.modifiedTime
+  }
 }
 
 function validateConfig(config: Config): {
@@ -455,6 +468,8 @@ export class NextcloudProvider implements CloudProvider {
             revision: row.etag
           } as FileResource)
       if (!row.folder) this.#versions.set(id, row.etag)
+      // What the DAV answer said about the child, next to what was read from it.
+      logListing(log, sentByDav(row), child)
       yield checkListingChild(child, folderId, ids, paths)
     }
   }

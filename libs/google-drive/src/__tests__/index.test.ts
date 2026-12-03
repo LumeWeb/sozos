@@ -361,6 +361,44 @@ describe('GoogleDriveProvider', () => {
       expect('size' in folder).toBe(false)
     })
 
+    it('records the answer Drive gave beside what was read from it', async () => {
+      const logs = createLogRecorder()
+      configureSync({
+        sinks: { logs: logs.sink },
+        loggers: [
+          { category: ['logtape', 'meta'], sinks: [] },
+          { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+        ]
+      })
+      const provider = makeProvider(
+        mockFetchQueue([
+          driveFileResponse([
+            {
+              id: 'file1',
+              name: 'notes.txt',
+              mimeType: 'text/plain',
+              size: '1024',
+              modifiedTime: '2025-01-01T00:00:00Z',
+              parents: ['root']
+            }
+          ])
+        ])
+      )
+
+      await collectItems(provider.listFolder('root'))
+      resetSync()
+
+      // Drive sends a length as JSON text, and the review screen shows a number:
+      // the record keeps both, so a field that came out wrong names its source.
+      const answer = logs.filter({
+        category: 'sozos.cloud.google-drive',
+        level: 'debug'
+      })
+      expect(answer).toHaveLength(1)
+      expect(answer[0]?.properties.source).toContain('size="1024"')
+      expect(answer[0]?.properties.read).toContain('size=1024')
+    })
+
     it('records the export a Google Doc was listed as', async () => {
       const logs = createLogRecorder()
       configureSync({
@@ -387,10 +425,11 @@ describe('GoogleDriveProvider', () => {
       await collectItems(provider.listFolder('root'))
       resetSync()
 
-      // The listing's own request is recorded under `.http` by the client; this is
-      // about the one record the conversion makes, so the request is not counted.
+      // The listing's own request is recorded under `.http` by the client, and the
+      // entry itself is recorded at debug; this is about the one the conversion
+      // makes, so neither of those is counted.
       expect(
-        logs.filter({ category: 'sozos.cloud.google-drive' })
+        logs.filter({ category: 'sozos.cloud.google-drive', level: 'info' })
       ).toHaveLength(1)
       logs.assertLogged({
         category: 'sozos.cloud.google-drive',

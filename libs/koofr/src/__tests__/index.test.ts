@@ -187,6 +187,33 @@ describe('Koofr browser source', () => {
     ).toBe(false)
   })
 
+  it('records the answer Koofr gave beside what was read from it', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+      ]
+    })
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      responses(input, init)
+    )
+    const source = provider(fetch)
+    await source.authenticate()
+    await collect(source.listFolder('root'))
+    resetSync()
+
+    const answer = logs
+      .filter({ category: 'sozos.cloud.koofr', level: 'debug' })
+      .filter((record) => record.properties.source !== undefined)
+    const photo = answer.find((record) =>
+      String(record.properties.source).includes('photo.jpg')
+    )
+    expect(photo?.properties.source).toContain('type="file"')
+    expect(photo?.properties.read).toContain('name="photo.jpg"')
+  })
+
   it('rechecks file details then returns a browser stream', async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       responses(input, init)
