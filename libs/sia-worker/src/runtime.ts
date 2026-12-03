@@ -106,6 +106,8 @@ export function createWorkerApi<
   let busy = false
   let retiring = false
   let active: Promise<void> | undefined
+  /** Session work in flight, so retirement waits for every call it admitted. */
+  const running = new Set<Promise<unknown>>()
   let retirement: Promise<void> | undefined
   const incomingWrites = new Set<Promise<unknown>>()
   function assertOpen() {
@@ -153,6 +155,21 @@ export function createWorkerApi<
       active = undefined
       release()
     }
+  }
+  /**
+   * Runs session work without asking the destination to take turns.
+   *
+   * The SDK keeps each packed upload's slab buffer and limiter to itself, and the
+   * access library hands a session out as a lease, so two writes are two uploads.
+   * The device's rail count already bounds how many the memory can hold.
+   */
+  async function admitted<T>(work: () => Promise<T>): Promise<T> {
+    assertOpen()
+    const started = (async () => work())()
+    running.add(started)
+    const forget = () => running.delete(started)
+    void started.then(forget, forget)
+    return started
   }
   function connection(id: ConnectionId) {
     const found = connections.get(id)
@@ -323,7 +340,7 @@ export function createWorkerApi<
       }
     },
     describe(id) {
-      return own(() =>
+      return admitted(() =>
         session(id).access.withSession((value) => {
           if (!value.describe)
             throw new Error('SDK verified binding unavailable')
@@ -333,7 +350,7 @@ export function createWorkerApi<
     },
     inspectExisting(id, paths) {
       const selected = structuredClone(paths)
-      return own(() =>
+      return admitted(() =>
         session(id).access.withSession((value) => {
           if (!value.inspectExisting)
             throw new Error('Sia Storage destination inventory unavailable')
@@ -342,7 +359,7 @@ export function createWorkerApi<
       )
     },
     deleteObject(id, objectId) {
-      return own(() =>
+      return admitted(() =>
         session(id).access.withSession((value) => {
           if (!value.deleteObject)
             throw admissionRejected('Sia object deletion unavailable')
@@ -351,7 +368,7 @@ export function createWorkerApi<
       )
     },
     inspectReference(sourceId, destinationId, objectId) {
-      return own(() =>
+      return admitted(() =>
         session(sourceId).access.withSession((source) =>
           session(destinationId).access.withSession(async (destination) => {
             await referenceBindings(source, destination)
@@ -377,7 +394,7 @@ export function createWorkerApi<
     },
     copyReference(sourceId, destinationId, bindings, descriptor, policy) {
       const reviewed = structuredClone({ bindings, descriptor, policy })
-      return own(() =>
+      return admitted(() =>
         session(sourceId).access.withSession((source) =>
           session(destinationId).access.withSession((destination) =>
             copyReference(
@@ -395,7 +412,7 @@ export function createWorkerApi<
       const writing = (async () => {
         let reason: unknown = new Error('Sia write settled before source EOF')
         try {
-          const result = await own(() =>
+          const result = await admitted(() =>
             session(id).access.withSession((writer) => {
               if (!writer.writePacked)
                 throw admissionRejected(
@@ -430,7 +447,7 @@ export function createWorkerApi<
           'Sia grouped write settled before every source reached EOF'
         )
         try {
-          const results = await own(() =>
+          const results = await admitted(() =>
             session(id).access.withSession((writer) => {
               if (!writer.writeGroup)
                 throw admissionRejected(
@@ -477,11 +494,13 @@ export function createWorkerApi<
             await owned.credentials.clear()
           }
         })
-        const admitted = active
+        const beforeRetiring = [active, ...running].filter(
+          (inFlight): inFlight is Promise<unknown> => inFlight !== undefined
+        )
         retirement = (async () => {
           const results = await Promise.allSettled([
             ...retiringOwners,
-            admitted
+            ...beforeRetiring
           ])
           connections.clear()
           sessions.clear()

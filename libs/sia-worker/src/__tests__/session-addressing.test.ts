@@ -256,14 +256,15 @@ it('fixes existing-only intent before approval and allows only pre-dispatch phra
     f.api.register(d.connectionId, 'existing', { existingOnly: true })
   ).rejects.toThrow('intent')
 })
-it('keeps global serial admission and retirement waits an active native write before rejecting stale work', async () => {
+it('answers a describe during a write and retires only after that write lands', async () => {
   const f = fixture()
   const a = await install(f.api)
   f.state.pin = deferred()
   f.state.entered = deferred()
   const writing = f.api.writePacked(a.id, bytes(1, 2), draft, shards)
   await f.state.entered.promise
-  await expect(f.api.describe(a.id)).rejects.toThrow('already in progress')
+  const observed = await f.api.describe(a.id)
+  expect(observed).toBeDefined()
   expect(f.api.retire).toBeTypeOf('function')
   let closed = false
   const closing = f.api.retire().then(() => {

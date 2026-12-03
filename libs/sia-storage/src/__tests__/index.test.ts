@@ -515,7 +515,7 @@ describe('SiaStorageWriter', () => {
       expect(deleteObject).toHaveBeenCalledTimes(1)
     })
   })
-  it('takes turns on one SDK instead of failing concurrent copies as already in progress', async () => {
+  it('queues a second copy behind the single rail the test gives it', async () => {
     let running = 0
     let peak = 0
     const ids: string[] = []

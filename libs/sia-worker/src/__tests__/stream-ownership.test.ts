@@ -46,24 +46,15 @@ async function install(api: ReturnType<typeof runtime>) {
   )
   return id
 }
-for (const reason of ['unknown', 'retired', 'busy'] as const)
+for (const reason of ['unknown', 'retired'] as const)
   it(`settles incoming ${reason} stream ownership and includes deferred rejected cleanup in retirement`, async () => {
-    const pin = gate(),
-      started = gate(),
-      cancelGate = gate()
+    const cancelGate = gate()
     const write = vi.fn(async (data: ReadableStream<Uint8Array>) => {
       await new Response(data).arrayBuffer()
-      started.resolve()
-      await pin.promise
       return { success: true as const, objectId: 'a' }
     })
     const api = runtime({ writePacked: write })
     const id = await install(api)
-    let active: Promise<unknown> | undefined
-    if (reason === 'busy') {
-      active = api.writePacked(id, new Blob(['a']).stream(), draft, shards)
-      await started.promise
-    }
     if (reason === 'retired') await api.retire()
     const cancel = vi.fn(() => cancelGate.promise),
       pull = vi.fn()
@@ -82,8 +73,6 @@ for (const reason of ['unknown', 'retired', 'busy'] as const)
       await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
       expect(pull).not.toHaveBeenCalled()
       expect(rejected).toBe(false)
-      pin.resolve()
-      await active
       let retired = false
       const retirement = api.retire().then(() => {
         retired = true
@@ -94,15 +83,13 @@ for (const reason of ['unknown', 'retired', 'busy'] as const)
       cancelGate.resolve()
       expect(await result).toMatch(REFUSAL[reason])
       await retirement
-      expect(write).toHaveBeenCalledTimes(reason === 'busy' ? 1 : 0)
+      expect(write).not.toHaveBeenCalled()
     } finally {
-      pin.resolve()
       cancelGate.resolve()
-      await Promise.allSettled([result, ...(active ? [active] : [])])
+      await Promise.allSettled([result])
     }
   })
 const REFUSAL = {
-  busy: /already in progress/,
   retired: /retir/,
   unknown: /session/
 } as const
