@@ -197,8 +197,13 @@ export function useMigrationDestination(options: {
   }, [])
 
   const cancelTargetAccess = useCallback(async () => {
+    // A pause holds this session open on purpose, so the way out of it is to end
+    // the run: closing the session under a job that will resume into it is what
+    // this refuses, and ending the run is what removes that job.
     if (run.current?.isRunning() || engine?.isActive())
-      throw new Error('Cannot disconnect while an import is in progress')
+      await run.current?.cancelImport()
+    if (run.current?.isRunning() || engine?.isActive())
+      throw new Error('Cannot disconnect while an import is still writing')
     const flow = targetFlow.current
     const owned = client.current
     targetFlow.current = null
