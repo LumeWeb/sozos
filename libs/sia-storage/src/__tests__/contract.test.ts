@@ -367,3 +367,32 @@ describe('independent consumer negative controls', () => {
     expect(hasCompleteFileMetadata(check('d'.repeat(64)))).toBe(true)
   })
 })
+
+it('states the account’s pinned and free space as the numbers a screen shows', async () => {
+  const { sdk } = port()
+  Object.assign(sdk, {
+    account: async () => ({
+      accountKey: 'public-account',
+      maxPinnedData: 20n,
+      pinnedData: 5n,
+      pinnedSize: 4n,
+      remainingStorage: 15n,
+      ready: true,
+      app: { id: 'app', name: 'Sia Storage' },
+      lastUsed: new Date(1_700_000_000_000)
+    })
+  })
+  const writer = createPackedWriter(sdk)
+  expect(await writer.account!()).toEqual({
+    limitBytes: 20,
+    pinnedBytes: 5,
+    freeBytes: 15,
+    lastUsedAt: 1_700_000_000_000
+  })
+})
+
+it('has no account to read when the session cannot answer for one', () => {
+  const { sdk } = port()
+  const writer = createPackedWriter(sdk)
+  expect(writer.account).toBeUndefined()
+})

@@ -11,7 +11,10 @@ function port() {
   return {
     account: vi.fn(async () => ({
       accountKey: 'public-account',
-      app: { id: '00'.repeat(32) }
+      app: { id: '00'.repeat(32) },
+      maxPinnedData: 0n,
+      pinnedData: 0n,
+      remainingStorage: 0n
     })),
     appKey: () => ({ publicKey: () => 'public-credential' }),
     uploadPacked: vi.fn(),
@@ -46,7 +49,10 @@ for (const failure of ['account', 'app'])
     else
       sdk.account.mockResolvedValue({
         accountKey: 'account',
-        app: { id: 'wrong-app' }
+        app: { id: 'wrong-app' },
+        maxPinnedData: 0n,
+        pinnedData: 0n,
+        remainingStorage: 0n
       })
     await expect(
       createSiaPackedWriter(sdk, 'https://example.invalid', app)
@@ -155,7 +161,10 @@ it('deletes only the requested Sia object through the bound account', async () =
   expect(sdk.deleteObject).toHaveBeenCalledExactlyOnceWith('reviewed-current')
   sdk.account.mockResolvedValue({
     accountKey: 'different',
-    app: { id: '00'.repeat(32) }
+    app: { id: '00'.repeat(32) },
+    maxPinnedData: 0n,
+    pinnedData: 0n,
+    remainingStorage: 0n
   })
   await expect(session.deleteObject?.('another')).rejects.toThrow(
     /connected Sia account changed/i
@@ -267,7 +276,10 @@ it('rechecks the account before writes, rather than trusting the installation ob
   )
   sdk.account.mockResolvedValue({
     accountKey: 'changed',
-    app: { id: '00'.repeat(32) }
+    app: { id: '00'.repeat(32) },
+    maxPinnedData: 0n,
+    pinnedData: 0n,
+    remainingStorage: 0n
   })
   await expect(
     session.writePacked(
@@ -296,7 +308,10 @@ it('does not expose a newly changed native account as a usable binding for the o
   )
   sdk.account.mockResolvedValue({
     accountKey: 'changed',
-    app: { id: '00'.repeat(32) }
+    app: { id: '00'.repeat(32) },
+    maxPinnedData: 0n,
+    pinnedData: 0n,
+    remainingStorage: 0n
   })
   await expect(session.describe()).rejects.toThrow('changed')
 })

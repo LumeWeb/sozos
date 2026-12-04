@@ -62,6 +62,9 @@ function fixture() {
             {
               account: async () => ({
                 accountKey: account,
+                maxPinnedData: 0n,
+                pinnedData: 0n,
+                remainingStorage: 0n,
                 app: {
                   id:
                     account === 'bad-account'
@@ -129,7 +132,8 @@ async function install(api: Addressed, phrase = 'A', n = 1) {
     writePacked: true,
     writeGroup: true,
     inspectExisting: false,
-    deleteObject: false
+    deleteObject: false,
+    account: false
   })
   return { id, connection }
 }

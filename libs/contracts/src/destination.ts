@@ -66,6 +66,8 @@ export interface GroupedWriteOutcome {
 }
 
 export interface FileWriter extends EndpointSession {
+  /** What this account may pin and has pinned, read from its own session. */
+  account?(): Promise<DestinationAccount>
   inspectExisting?(
     paths: readonly string[]
   ): Promise<readonly ObservedDestinationFile[]>
@@ -232,6 +234,42 @@ export interface GroupedPackedWrite {
 }
 
 /**
+ * What an account may pin, and what it has pinned.
+ *
+ * A destination charges for pinned blocks, not for files, so these are the figures
+ * a screen shows and an import is measured against. They are the account's own
+ * numbers, read from the session that is already open.
+ */
+export interface DestinationAccount {
+  /** Bytes the account may pin in total. */
+  limitBytes: number
+  /** Bytes pinned today, padding included. */
+  pinnedBytes: number
+  /** Bytes the account can still pin. Never negative. */
+  freeBytes: number
+  /** When the account last changed, in epoch milliseconds, when it is reported. */
+  lastUsedAt?: number
+}
+
+/**
+ * An account as the SDK reports it.
+ *
+ * The counts are bigints because a pinned byte count can outgrow a JavaScript
+ * number, and a build that answers in numbers is still answering in bytes; this is
+ * the raw record, before it is stated as a screen's figures.
+ */
+export interface AccountUsage {
+  /** Bytes the account may pin in total. */
+  maxPinnedData: bigint | number
+  /** Bytes pinned today, padding included. */
+  pinnedData: bigint | number
+  /** Bytes the indexer says are still free. */
+  remainingStorage: bigint | number
+  /** When the account last changed, when the indexer reports it. */
+  lastUsed?: Date | null
+}
+
+/**
  * A destination that packs several objects into one slab.
  *
  * This is separate from `FileWriter` because packing changes what a write costs,
@@ -239,6 +277,8 @@ export interface GroupedPackedWrite {
  */
 export interface SiaPackedWriter {
   describe?(): Promise<EndpointBinding>
+  /** What this account may pin and has pinned, read from its own session. */
+  account?(): Promise<DestinationAccount>
   inspectExisting?(
     paths: readonly string[]
   ): Promise<readonly ObservedDestinationFile[]>

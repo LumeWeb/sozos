@@ -7,7 +7,13 @@ async function fixture() {
   const destination: number[][] = []
   const handles: { free: ReturnType<typeof vi.fn> }[] = []
   const sdk = (appId: string) => ({
-    account: async () => ({ accountKey: 'account', app: { id: appId } }),
+    account: async () => ({
+      accountKey: 'account',
+      app: { id: appId },
+      maxPinnedData: 0n,
+      pinnedData: 0n,
+      remainingStorage: 0n
+    }),
     appKey: () => ({ publicKey: () => `credential-${appId}` }),
     object: vi.fn(async (id: string) => {
       if (id !== 'native') throw new Error('not authorized/found')

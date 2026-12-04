@@ -6,11 +6,14 @@ import { SIA_OPTIMAL_DATA_BYTES } from './geometry'
 import {
   isAdmissionRejected,
   messageOf,
+  type AccountUsage,
+  type DestinationAccount,
   type SiaPackedWriter,
   type PackedWriteResult,
   type PackedMetadataDraft,
   type SendingProgress
 } from '@sozos/contracts'
+import { destinationAccountOf } from './account'
 
 interface WritableObject {
   id(): string
@@ -72,6 +75,8 @@ function sendingTracker(options: UploadSdkOptions, payloadBytes: number) {
 }
 
 export interface PackedSdkPort<Object extends WritableObject> {
+  /** The SDK's own account record, stated as a screen's figures by this writer. */
+  account?(): Promise<AccountUsage>
   uploadPacked(
     options: UploadSdkOptions & {
       /** Attached by this writer from `onSending`, so callers only ever see parts. */
@@ -256,6 +261,18 @@ export function createPackedWriter<Object extends WritableObject>(
     typeof performance === 'object' ? performance.now() : Date.now()
   const since = (start: number) => Math.max(0, Math.round(clock() - start))
   return {
+    /**
+     * The account's numbers, stated once here.
+     *
+     * The SDK answers in bigints, and nothing above this boundary can render those:
+     * the writer is where the record is turned into the figures a screen shows.
+     */
+    ...(sdk.account
+      ? {
+          account: async (): Promise<DestinationAccount> =>
+            destinationAccountOf(await sdk.account!())
+        }
+      : {}),
     async writePacked(data, metadata, options): Promise<PackedWriteResult> {
       const ids: string[] = []
       const snapshot = { ...metadata }

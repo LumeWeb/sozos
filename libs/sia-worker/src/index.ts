@@ -7,6 +7,7 @@ export { isAdmissionRejected } from './admission'
 import { ownSource } from './owned-source'
 import type {
   AppMetadata,
+  DestinationAccount,
   EndpointBinding,
   ObservedDestinationFile
 } from '@sozos/contracts'
@@ -31,6 +32,8 @@ import type { ConnectionId, SessionId, WorkerConnection } from './addresses'
 export interface WorkerApi {
   initSia(): Promise<void>
   describe(sessionId: SessionId): Promise<EndpointBinding>
+  /** What the account behind a session may pin, and what it has pinned. */
+  account(sessionId: SessionId): Promise<DestinationAccount>
   inspectExisting(
     sessionId: SessionId,
     paths: readonly string[]
@@ -89,6 +92,7 @@ export interface SessionCapabilities {
   writeGroup: boolean
   inspectExisting: boolean
   deleteObject: boolean
+  account: boolean
 }
 /** A session's address and the calls it can answer, from the call that created it. */
 export interface SessionHandoff {
@@ -310,6 +314,14 @@ export class BrowserSiaTransport implements SiaTransport {
               return this.observe(
                 this.api.inspectExisting(id, structuredClone(paths))
               )
+            }
+          }
+        : {}),
+      ...(capabilities.account
+        ? {
+            account: async () => {
+              this.assertOpen()
+              return this.observe(this.api.account(id))
             }
           }
         : {}),
