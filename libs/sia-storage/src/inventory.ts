@@ -151,9 +151,19 @@ export function createSiaInventoryScanner(
    */
   let answering: ReadonlyMap<string, readonly SiaExistingVersion[]> = new Map()
   let clean = false
+  /**
+   * Bumped by every write that lands.
+   *
+   * A scan can already be reading when a commit arrives, and the map it built
+   * predates that commit. A scan that completes after this counter moved cannot
+   * answer a later question, so it leaves the answer cleared and the next
+   * verification reads again.
+   */
+  let generation = 0
   return {
     /** A write landed, so the next question must be asked again. */
     invalidate() {
+      generation += 1
       clean = false
     },
     refresh(
@@ -183,6 +193,7 @@ export function createSiaInventoryScanner(
         async (): Promise<
           ReadonlyMap<string, readonly SiaExistingVersion[]>
         > => {
+          const startedIn = generation
           try {
             if (after) await after.promise.then(noop, noop)
             scan.started = true
@@ -282,14 +293,17 @@ export function createSiaInventoryScanner(
                 ms: Date.now() - startedAt
               }
             )
-            answering = new Map(
+            const answer = new Map(
               [...files].map(([path, versions]) => [
                 path,
                 [...versions.values()]
               ])
             )
-            clean = true
-            return answering
+            if (generation === startedIn) {
+              answering = answer
+              clean = true
+            }
+            return answer
           } finally {
             if (running === scan) running = undefined
             if (pending === scan) pending = undefined

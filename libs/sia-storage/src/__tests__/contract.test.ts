@@ -245,6 +245,25 @@ describe('worker-owned Sia Storage completion', () => {
         acknowledgedObjectIds: ['acknowledged']
       })
     })
+  it('tells its owner a sealed object committed even when completion fails', async () => {
+    const { sdk, order } = port({ fail: 'publish' })
+    const writer = createPackedWriter(sdk, {
+      onCommitted: () => order.push('committed')
+    })
+    expect(await writer.writePacked(stream(), draft(), shards)).toMatchObject({
+      success: false,
+      retryable: false,
+      acknowledgedObjectIds: ['acknowledged']
+    })
+    expect(order).toEqual([
+      'add',
+      'eof',
+      'finalize',
+      'committed',
+      'metadata',
+      'publish'
+    ])
+  })
   it('rejects destination zero bytes before opening native upload', async () => {
     const p = port()
     const target = new SiaStorageWriter()

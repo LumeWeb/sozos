@@ -154,6 +154,25 @@ it('answers a run’s questions from one scan until something writes', async () 
   expect(read).toHaveBeenCalledTimes(2)
 })
 
+it('does not answer a later question from a scan that was reading when a write landed', async () => {
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const read = vi.fn(async () => {
+    await blocked
+    return [event('a', metadata('file-a'), 1000)]
+  })
+  const scanner = createSiaInventoryScanner(read, 2)
+  const inFlight = scanner.refresh()
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  scanner.invalidate()
+  release()
+  expect((await inFlight).get('/Photos/a.mp4')).toHaveLength(1)
+  expect((await scanner.refresh()).get('/Photos/a.mp4')).toHaveLength(1)
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
 it('still checks the account when it answers from the last scan', async () => {
   const read = vi.fn(async () => [event('a', metadata('file-a'), 1000)])
   const verify = vi.fn(async () => {})

@@ -293,10 +293,10 @@ export function createPackedWriter<Object extends WritableObject>(
             'Sia Storage stream did not completely match the reviewed size'
           )
         const contentHash = source.digest()
+        commits.onCommitted?.()
         const pinStart = clock()
         await complete(object, snapshot, contentHash)
         const pinMs = since(pinStart)
-        commits.onCommitted?.()
         return {
           success: true,
           objectId: ids[0]!,

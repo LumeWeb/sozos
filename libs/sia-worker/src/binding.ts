@@ -146,7 +146,8 @@ export async function createSiaPackedWriter<
       ? {
           deleteObject: async (id: string) => {
             await describe()
-            return sdk.deleteObject!(id)
+            await sdk.deleteObject!(id)
+            inventory?.invalidate()
           }
         }
       : {}),

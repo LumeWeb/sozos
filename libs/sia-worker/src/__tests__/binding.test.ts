@@ -163,6 +163,52 @@ it('deletes only the requested Sia object through the bound account', async () =
   expect(sdk.deleteObject).toHaveBeenCalledTimes(1)
 })
 
+it('asks the destination again after deleting through it', async () => {
+  const sdk = {
+    ...port(),
+    objectEventSummaries: vi.fn(async () => [
+      {
+        id: 'object-1',
+        deleted: false,
+        updatedAt: new Date(1),
+        object: {
+          metadata: new TextEncoder().encode(
+            JSON.stringify({
+              version: 1,
+              kind: 'file',
+              id: 'file-1',
+              name: 'a.mp4',
+              directory: '/Photos',
+              type: 'video/mp4',
+              hash: `sha256:${'a'.repeat(64)}`,
+              size: 10,
+              createdAt: 1,
+              updatedAt: 5,
+              trashedAt: null
+            })
+          ),
+          free: vi.fn()
+        },
+        free: vi.fn()
+      }
+    ]),
+    deleteObject: vi.fn(async (_id: string) => {})
+  }
+  const session = await createSiaPackedWriter(
+    sdk,
+    'https://example.invalid',
+    app
+  )
+  expect(await session.inspectExisting?.(['/Photos/a.mp4'])).toMatchObject([
+    { id: 'object-1', path: '/Photos/a.mp4' }
+  ])
+  await session.deleteObject?.('object-1')
+  expect(await session.inspectExisting?.(['/Photos/a.mp4'])).toMatchObject([
+    { id: 'object-1', path: '/Photos/a.mp4' }
+  ])
+  expect(sdk.objectEventSummaries).toHaveBeenCalledTimes(2)
+})
+
 it('finds existing metadata through Sia folder normalization without downloading objects', async () => {
   const sdk = {
     ...port(),
