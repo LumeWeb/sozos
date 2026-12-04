@@ -25,6 +25,16 @@ it('empties the replacements when the bulk undo is pressed', () => {
   })
 })
 
+it('empties the skips when that is the answer it takes back', () => {
+  // The two undos are one press shape: the list it names is cleared and the other
+  // two are sent as they stand, so undoing one bulk answer never undoes another.
+  expect(bulkLists(Decision.None, { ...current, undoes: 'skips' })).toEqual({
+    skips: [],
+    versions: ['/versioned'],
+    replacements: ['/a', '/b']
+  })
+})
+
 it('fills the list a bulk answer is about and leaves the others as they stand', () => {
   expect(bulkLists(Decision.Skip, current)).toEqual({
     skips: ['/skipped', '/waiting'],
