@@ -45,7 +45,7 @@ export interface DestinationSlice {
   ) => Promise<string>
   waitForTargetApproval: () => Promise<void>
   completeTargetAccess: (phrase: string) => Promise<void>
-  cancelTargetAccess: () => Promise<void>
+  cancelTargetAccess: (options?: { cancelRun?: boolean }) => Promise<void>
   /** Drop a pending approval without closing the transport. */
   forgetTargetAccess: () => void
 }
@@ -196,30 +196,37 @@ export function useMigrationDestination(options: {
     targetFlow.current = null
   }, [])
 
-  const cancelTargetAccess = useCallback(async () => {
-    // A pause holds this session open on purpose, so the way out of it is to end
-    // the run: closing the session under a job that will resume into it is what
-    // this refuses, and ending the run is what removes that job.
-    if (run.current?.isRunning() || engine?.isActive())
-      await run.current?.cancelImport()
-    if (run.current?.isRunning() || engine?.isActive())
-      throw new Error('Cannot disconnect while an import is still writing')
-    const flow = targetFlow.current
-    const owned = client.current
-    targetFlow.current = null
-    client.current = null
-    closeDestination()
-    run.current?.clearTransferJob()
-    if (owned) {
-      try {
-        if (flow) await flow.cancel()
-        else await owned.transport.close()
-      } catch (error) {
-        owned.transport.dispose()
-        throw error
+  const cancelTargetAccess = useCallback(
+    async ({ cancelRun = false }: { cancelRun?: boolean } = {}) => {
+      // A live engine holds this session open: the run it owns would resume into a
+      // transport that is gone. Ending the run is what removes that job, so only a
+      // caller that means to stop the copy asks for it. A cleanup that runs because
+      // the screen went away closes what it owns and leaves the copy alone.
+      if (engine?.isActive()) {
+        if (!cancelRun)
+          throw new Error('Cannot disconnect while an import is in progress')
+        await run.current?.cancelImport()
+        if (engine.isActive())
+          throw new Error('Cannot disconnect while an import is still writing')
       }
-    }
-  }, [run, engine])
+      const flow = targetFlow.current
+      const owned = client.current
+      targetFlow.current = null
+      client.current = null
+      closeDestination()
+      run.current?.clearTransferJob()
+      if (owned) {
+        try {
+          if (flow) await flow.cancel()
+          else await owned.transport.close()
+        } catch (error) {
+          owned.transport.dispose()
+          throw error
+        }
+      }
+    },
+    [run, engine]
+  )
 
   useEffect(
     () => () => {

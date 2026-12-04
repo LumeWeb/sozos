@@ -44,9 +44,9 @@ const CANCEL_TICK_MS = 50
  * Wait for a run to stop, and say whether it did.
  *
  * `interrupt` stops the next item from opening; the item already in flight still
- * has to settle, and the run clears its own flag in the `finally` that follows. The
- * wait is bounded because the caller has to be able to say something either way:
- * a destination is not closed under a job that is still writing.
+ * has to settle before the engine reports itself inactive. The wait is bounded
+ * because the caller has to be able to say something either way: a destination is
+ * not closed under a job that is still writing.
  */
 export async function untilRunStops(
   isRunning: () => boolean,
@@ -426,16 +426,18 @@ export function useMigrationRun(options: {
   /**
    * End a run that is paused or writing, and wait for it to stop.
    *
-   * A pause holds the storage session open, and the run clears `running` in its own
-   * `finally`, so this stops the next item from opening and then waits for the one
-   * in flight to settle. Nothing already committed is undone; the plan keeps the
-   * receipts for what it wrote.
+   * The engine is what holds the storage session open, and it is active exactly
+   * while the copy or its pause is. This stops the next item from opening and waits
+   * for the one in flight to settle. `running` is not what it waits on: the run
+   * clears that only after its checkpoint read, thumbnails and saved-imports
+   * refresh, which `interrupt` cannot shorten. Nothing already committed is undone;
+   * the plan keeps the receipts for what it wrote.
    */
   const cancelImport = useCallback(async () => {
     if (!engine) return
     engine.interrupt()
     setPauseRequested(false)
-    await untilRunStops(() => running.current)
+    await untilRunStops(() => !!engine?.isActive())
   }, [engine])
 
   useEffect(() => {

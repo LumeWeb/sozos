@@ -83,7 +83,7 @@ export interface MigrationContextValue {
   ): Promise<string>
   waitForTargetApproval(): Promise<void>
   completeTargetAccess(phrase: string): Promise<void>
-  cancelTargetAccess(): Promise<void>
+  cancelTargetAccess(options?: { cancelRun?: boolean }): Promise<void>
   migrationError: string | null
   setMigrationError: (error: string | null) => void
   /** Opened whole: a provider always opens with the account reading it. */

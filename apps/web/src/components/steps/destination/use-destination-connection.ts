@@ -248,7 +248,9 @@ export function useDestinationConnection() {
     approvalWait.current = false
     dispatch({ kind: AttemptAction.Closing })
     try {
-      await cancelTargetAccess()
+      // Choosing to close is choosing to end the copy the session holds. Every
+      // other caller closes only what it owns and leaves the run alone.
+      await cancelTargetAccess({ cancelRun: true })
       dispatch({ kind: AttemptAction.Reset })
       setEnteredWords('')
       setSavedWords(false)
