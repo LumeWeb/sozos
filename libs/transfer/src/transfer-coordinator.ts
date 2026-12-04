@@ -43,7 +43,7 @@ import {
 } from '@sozos/contracts'
 import { getLogger } from '@logtape/logtape'
 import { reviewedIntent, assertReviewedFiles } from './reviewed-intent'
-import { planWriteGroups } from './grouping'
+import { freesSpaceOnCommit, planWriteGroups } from './grouping'
 import { compareText } from './order'
 import type { JobLease, HeldJobLease } from './lease'
 const log = getLogger(['sozos', 'transfer'])
@@ -2428,8 +2428,28 @@ export class TransferCoordinator {
      * dispatches and leaves a bin already sent to finish, because that commit will
      * answer or it will not.
      */
+    /**
+     * Replacements first, as a wave.
+     *
+     * A replacement uploads before it deletes, so its old copy stays pinned beside
+     * the new one until that delete lands. The steps that free space therefore run
+     * as their own wave: every one has settled, deletes included, before a step
+     * that only adds is dispatched. That is what makes the peak space of a run the
+     * replacement uploads plus whatever the adds need beyond what was freed.
+     *
+     * A wave is skipped when it is empty, so a plan that only replaces or only
+     * adds runs exactly as it did, one dispatch loop and no barrier.
+     */
+    const stepsThatFree = (
+      step: { group: TransferItem[] } | { item: TransferItem }
+    ) => ('group' in step ? step.group : [step.item]).some(freesSpaceOnCommit)
+    const freeing = steps.filter(stepsThatFree)
+    const waves =
+      freeing.length === 0 || freeing.length === steps.length
+        ? [steps]
+        : [freeing, steps.filter((step) => !stepsThatFree(step))]
     const rails = Math.max(1, Math.min(this.#rails, steps.length))
-    const next = () => (halted || this.#stopped ? undefined : steps.shift())
+    const next = () => (halted || this.#stopped ? undefined : waves[0]?.shift())
     const runStep = async (
       step: { group: TransferItem[] } | { item: TransferItem }
     ) => {
@@ -2453,12 +2473,19 @@ export class TransferCoordinator {
       retries.push(...groupResult.retry)
       if (groupResult.halt) halted = true
     }
-    await Promise.all(
-      Array.from({ length: rails }, async () => {
-        // oxlint-disable-next-line no-await-in-loop -- the steps are a script, and each step decides the next one
-        for (let step = next(); step; step = next()) await runStep(step)
-      })
-    )
+    /* oxlint-disable no-await-in-loop -- a wave finishes before the next begins, and each step decides the next one */
+    while (waves.length) {
+      await Promise.all(
+        Array.from({ length: rails }, async () => {
+          for (let step = next(); step; step = next()) await runStep(step)
+        })
+      )
+      // A finished wave leaves its dispatchers with nothing to take, so the next
+      // wave's loops are the ones that reach it.
+      waves.shift()
+      if (halted || this.#stopped) break
+    }
+    /* oxlint-enable no-await-in-loop */
     /* oxlint-disable no-await-in-loop -- retries are attempted one at a time, so a second cannot overtake the first */
     for (const item of retries) {
       if (halted || this.#stopped) break

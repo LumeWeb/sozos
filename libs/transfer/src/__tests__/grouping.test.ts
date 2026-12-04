@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { planWriteGroups, type GroupableItem } from '../grouping'
+import {
+  planWriteGroups,
+  replacementsFirst,
+  type GroupableItem
+} from '../grouping'
 
 const MB = 1024 * 1024
 const slab = 40 * MB
@@ -146,4 +150,35 @@ it('returns groups in path order even though it filled them by size', () => {
     '/a-small',
     '/z-big'
   ])
+})
+
+it('runs the steps that free space before the ones that only add', () => {
+  const steps = [
+    { name: 'add-1', frees: false },
+    { name: 'replace-1', frees: true },
+    { name: 'add-2', frees: false },
+    { name: 'replace-2', frees: true }
+  ]
+  expect(
+    replacementsFirst(steps, (step) => step.frees).map((step) => step.name)
+  ).toEqual(['replace-1', 'replace-2', 'add-1', 'add-2'])
+})
+
+it('leaves a plan that only replaces, or only adds, in plan order', () => {
+  const onlyReplacements = [
+    { name: 'replace-1', frees: true },
+    { name: 'replace-2', frees: true }
+  ]
+  const onlyAdds = [
+    { name: 'add-1', frees: false },
+    { name: 'add-2', frees: false }
+  ]
+  expect(
+    replacementsFirst(onlyReplacements, (step) => step.frees).map(
+      (step) => step.name
+    )
+  ).toEqual(['replace-1', 'replace-2'])
+  expect(
+    replacementsFirst(onlyAdds, (step) => step.frees).map((step) => step.name)
+  ).toEqual(['add-1', 'add-2'])
 })

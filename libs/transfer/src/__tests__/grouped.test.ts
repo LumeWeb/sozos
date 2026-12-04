@@ -693,3 +693,58 @@ it('fails only the replacement whose destination changed, and still commits the 
   ).toHaveLength(2)
   expect(results.filter((result) => result.success)).toHaveLength(2)
 })
+
+it('writes the replaced copy before the group that only adds', async () => {
+  // A replacement uploads before it deletes, so its old copy is pinned beside the
+  // new one until that delete lands. Run first, the space it frees pays for the
+  // adds that follow; run at its path position, both have to fit at once.
+  const f = await fixture(3)
+  const order: string[] = []
+  Object.assign(f.target, {
+    inspectExisting: vi.fn(async (paths: readonly string[]) =>
+      paths
+        .filter((path) => path === '/Plants/a2.jpg')
+        .map((path) => ({ path, id: 'current', size: 1 }))
+    ),
+    overwrite: {
+      observeCurrent: vi.fn(async () => ({ id: 'current' })),
+      uploadThenRemoveCurrent: vi.fn(
+        async (
+          path: string,
+          _id: string,
+          _data: ReadableStream<Uint8Array>,
+          _metadata: unknown,
+          recorded: (result: {
+            success: true
+            path: string
+            objectId: string
+          }) => Promise<void>
+        ) => {
+          order.push(`replace:${path}`)
+          const result = { success: true as const, path, objectId: 'new' }
+          await recorded(result)
+          return result
+        }
+      )
+    },
+    writeGroup: vi.fn(async (writes: readonly GroupedWrite[]) => {
+      order.push(`group:${writes.map((write) => write.path).join(',')}`)
+      return writes.map((write) => ({
+        id: write.id,
+        result: {
+          success: true as const,
+          path: write.path,
+          objectId: `group:${write.path}`
+        }
+      }))
+    })
+  })
+  const reviewed = await f.engine.setCollisionOverwrites(f.plan, f.target, [
+    { path: '/Plants/a2.jpg', observedId: 'current' }
+  ])
+  await f.engine.executeBytes(reviewed, f.source, f.target)
+  expect(order).toEqual([
+    'replace:/Plants/a2.jpg',
+    'group:/Plants/a0.jpg,/Plants/a1.jpg'
+  ])
+})

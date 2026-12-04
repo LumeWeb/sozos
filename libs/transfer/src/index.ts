@@ -7,7 +7,9 @@ export { browserJobLease, type JobLease, type HeldJobLease } from './lease'
 export { readStoredCheckpoint } from '@sozos/persist'
 export { sameReviewedFiles } from './reviewed-intent'
 export {
+  freesSpaceOnCommit,
   planWriteGroups,
+  replacementsFirst,
   type GroupableItem,
   type GroupingLimits,
   type WriteGroup

@@ -13,6 +13,38 @@
  */
 
 import { compareText } from './order'
+import type { TransferItem } from '@sozos/contracts'
+
+/**
+ * Whether this item's commit removes a copy the destination already holds.
+ *
+ * Both replacement actions upload before they delete, so the old copy stays pinned
+ * beside the new one until that delete lands, and its space comes back then. Adding
+ * a version keeps what was there, so nothing is freed.
+ */
+export function freesSpaceOnCommit(item: TransferItem): boolean {
+  if (item.selection.kind !== 'file') return false
+  const action = item.selection.conflict?.action
+  return action === 'overwrite-current' || action === 'replace-if-current'
+}
+
+/**
+ * Runs the steps that free space before the ones that only add.
+ *
+ * A replacement uploads before it deletes, so its old copy is pinned alongside the
+ * new one until the following delete. Run first, each delete pays for later adds;
+ * run in plan order, an add that happens to come first has to fit beside a copy
+ * nothing has freed yet. A plan that only replaces has nothing to protect, and one
+ * that only adds has nothing to free, so both keep plan order.
+ */
+export function replacementsFirst<T>(
+  steps: readonly T[],
+  freesSpace: (step: T) => boolean
+): T[] {
+  const freeing = steps.filter((step) => freesSpace(step))
+  if (freeing.length === 0 || freeing.length === steps.length) return [...steps]
+  return [...freeing, ...steps.filter((step) => !freesSpace(step))]
+}
 
 export interface GroupableItem {
   id: string
