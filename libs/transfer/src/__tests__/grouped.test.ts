@@ -753,6 +753,21 @@ it('writes the replaced copy first when the destination does not group', async (
   // Without grouping every copy is its own commit, and the order still decides
   // what fits: the copy that frees space has to settle before one that needs it.
   const f = await fixture(3, { grouping: false })
+  const order: string[] = []
+  ;(
+    f.target.writeFile as unknown as {
+      mockImplementation: (
+        use: (path: string) => Promise<{
+          success: true
+          path: string
+          objectId: string
+        }>
+      ) => void
+    }
+  ).mockImplementation(async (path: string) => {
+    order.push(`write:${path}`)
+    return { success: true, path, objectId: `solo:${path}` }
+  })
   Object.assign(f.target, {
     inspectExisting: vi.fn(async (paths: readonly string[]) =>
       paths
@@ -773,8 +788,13 @@ it('writes the replaced copy first when the destination does not group', async (
             objectId: string
           }) => Promise<void>
         ) => {
+          order.push(`replace-started:${path}`)
           const result = { success: true as const, path, objectId: 'new' }
           await recorded(result)
+          // Written after the record lands, so the sequence says what settled
+          // rather than what was called: an add dispatched in the same tick would
+          // appear before this, beside a copy that is still pinned.
+          order.push(`replace-settled:${path}`)
           return result
         }
       )
@@ -784,15 +804,10 @@ it('writes the replaced copy first when the destination does not group', async (
     { path: '/Plants/a2.jpg', observedId: 'current' }
   ])
   await f.engine.executeBytes(reviewed, f.source, f.target)
-  const replacement = (
-    f.target.overwrite!.uploadThenRemoveCurrent as unknown as {
-      mock: { invocationCallOrder: number[] }
-    }
-  ).mock.invocationCallOrder[0]!
-  const firstAdd = (
-    f.target.writeFile as unknown as {
-      mock: { invocationCallOrder: number[] }
-    }
-  ).mock.invocationCallOrder[0]!
-  expect(replacement).toBeLessThan(firstAdd)
+  expect(order).toEqual([
+    'replace-started:/Plants/a2.jpg',
+    'replace-settled:/Plants/a2.jpg',
+    'write:/Plants/a0.jpg',
+    'write:/Plants/a1.jpg'
+  ])
 })
