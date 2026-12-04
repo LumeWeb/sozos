@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import type { DestinationAccount } from '@sozos/contracts'
 import type { ImportFit } from '@/lib/import-fit'
 import { formatBytes } from '@/lib/utils'
@@ -35,10 +36,10 @@ export function StorageUse({
     <section
       data-slot="storage-use"
       aria-label={`Your ${appName} storage`}
-      className="mb-4.5 rounded-note border border-line bg-panel-soft px-3.5 py-3"
+      className="mb-4.5 rounded-note border border-line-soft bg-panel-soft px-3.5 py-3"
     >
       <div className="flex items-baseline justify-between gap-2.5">
-        <span className="text-2xs font-semibold tracking-wide text-ink-faint uppercase">
+        <span className="text-state font-extrabold tracking-label text-ink-faint uppercase">
           Your {appName} storage
         </span>
         <span
@@ -56,14 +57,16 @@ export function StorageUse({
         role="img"
         aria-label={`${formatBytes(fit.pinnedBytes)} pinned, ${formatBytes(fit.neededBytes)} needed by this import, ${formatBytes(fit.freeBytes)} free`}
       >
+        {/* Computed widths travel as named values, so the drawing stays a theme
+            concern with a name rather than a number in an inline style. */}
         <i
-          className="block h-full bg-accent-line-soft"
-          style={{ width: `${pinnedPercent}%` }}
+          className="block h-full w-[var(--pinned-width)] bg-accent-line-soft"
+          style={{ '--pinned-width': `${pinnedPercent}%` } as CSSProperties}
         />
         <i
           data-slot="storage-import"
-          className="block h-full bg-accent"
-          style={{ width: `${importPercent}%` }}
+          className="block h-full w-[var(--import-width)] bg-accent"
+          style={{ '--import-width': `${importPercent}%` } as CSSProperties}
         />
       </div>
       {fit.fits ? (
