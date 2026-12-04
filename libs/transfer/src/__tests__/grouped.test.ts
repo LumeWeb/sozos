@@ -107,7 +107,10 @@ async function fixture(
       /* oxlint-enable no-await-in-loop */
       return results
     })
-  } as unknown as FileWriter & { writeGroup: ReturnType<typeof vi.fn> }
+  } as unknown as FileWriter & {
+    writeGroup: ReturnType<typeof vi.fn>
+    writeFile: ReturnType<typeof vi.fn>
+  }
   const plan = await engine.prepareBytes(source, target, selected)
   return { storage, engine, source, target, plan, selected, opened }
 }
@@ -754,17 +757,7 @@ it('writes the replaced copy first when the destination does not group', async (
   // what fits: the copy that frees space has to settle before one that needs it.
   const f = await fixture(3, { grouping: false })
   const order: string[] = []
-  ;(
-    f.target.writeFile as unknown as {
-      mockImplementation: (
-        use: (path: string) => Promise<{
-          success: true
-          path: string
-          objectId: string
-        }>
-      ) => void
-    }
-  ).mockImplementation(async (path: string) => {
+  f.target.writeFile.mockImplementation(async (path: string) => {
     order.push(`write:${path}`)
     return { success: true, path, objectId: `solo:${path}` }
   })
