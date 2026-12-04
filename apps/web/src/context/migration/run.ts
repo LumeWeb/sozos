@@ -36,6 +36,31 @@ export interface RunReport {
 /** No copy has reported, or the report of the last one is spent. */
 export const NO_REPORT: RunReport = { progress: null, plan: null }
 
+/** How long a cancel waits for the commit it started to settle. */
+export const CANCEL_WAIT_TICKS = 600
+const CANCEL_TICK_MS = 50
+
+/**
+ * Wait for a run to stop, and say whether it did.
+ *
+ * `interrupt` stops the next item from opening; the item already in flight still
+ * has to settle before the engine reports itself inactive. The wait is bounded
+ * because the caller has to be able to say something either way: a destination is
+ * not closed under a job that is still writing.
+ */
+export async function untilRunStops(
+  isRunning: () => boolean,
+  tick: () => Promise<void> = () =>
+    new Promise((resolve) => setTimeout(resolve, CANCEL_TICK_MS))
+): Promise<boolean> {
+  /* oxlint-disable no-await-in-loop -- the flag this reads is cleared by the run it
+     is waiting for, so there is nothing to run beside it. */
+  for (let ticks = 0; ticks < CANCEL_WAIT_TICKS && isRunning(); ticks += 1)
+    await tick()
+  /* oxlint-enable no-await-in-loop */
+  return !isRunning()
+}
+
 export interface RunSlice {
   isExecuting: boolean
   /** Pause asked for and not yet in effect: files already copying finish first. */
@@ -50,6 +75,8 @@ export interface RunSlice {
   clearTransferJob: () => void
   pauseImport: () => void
   continueImport: () => void
+  /** End a paused or writing run, resolving once it has stopped. */
+  cancelImport: () => Promise<void>
   startMigration: (
     originalAccountsConfirmed?: boolean
   ) => Promise<TransferItemResults>
@@ -396,6 +423,22 @@ export function useMigrationRun(options: {
     engine?.continue()
     setPauseRequested(false)
   }, [engine])
+  /**
+   * End a run that is paused or writing, and wait for it to stop.
+   *
+   * The engine is what holds the storage session open, and it is active exactly
+   * while the copy or its pause is. This stops the next item from opening and waits
+   * for the one in flight to settle. `running` is not what it waits on: the run
+   * clears that only after its checkpoint read, thumbnails and saved-imports
+   * refresh, which `interrupt` cannot shorten. Nothing already committed is undone;
+   * the plan keeps the receipts for what it wrote.
+   */
+  const cancelImport = useCallback(async () => {
+    if (!engine) return
+    engine.interrupt()
+    setPauseRequested(false)
+    await untilRunStops(() => !!engine?.isActive())
+  }, [engine])
 
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
@@ -416,6 +459,7 @@ export function useMigrationRun(options: {
     clearTransferJob,
     pauseImport,
     continueImport,
+    cancelImport,
     startMigration,
     beginResume,
     leaveResume
