@@ -196,8 +196,15 @@ export function useReviewChoices({
       for (const file of observed) {
         held.add(file.path)
         const known = ids.get(file.path)
-        if (known) known.push(file.id)
-        else ids.set(file.path, [file.id])
+        if (!known) {
+          ids.set(file.path, [file.id])
+          continue
+        }
+        // The copy a person reviewed is the one the destination shows as current,
+        // so it answers first: a path can carry older versions, and replacing one
+        // of those asks the destination to remove a copy nobody chose.
+        if (file.isCurrent) known.unshift(file.id)
+        else known.push(file.id)
       }
       const decided = new Set([...skips, ...replacements, ...versions])
       const existing = [...held].filter((path) => present.has(path))

@@ -301,3 +301,48 @@ it('refuses to replace a file the destination check never saw', async () => {
     'Check the destination again before replacing'
   )
 })
+
+it('replaces the copy the destination shows, not the first version it listed', async () => {
+  // The destination names the copy a person reviewed as current. A path can hold
+  // older versions, and picking the first one listed asks to replace a copy
+  // nobody chose — the coordinator refuses it as changed.
+  const coordinator = {
+    setCollisionSkips: vi.fn(async (input: ByteTransferPlan) => input),
+    setCollisionOverwrites: vi.fn(async (input: ByteTransferPlan) => input),
+    setCollisionVersionAdds: vi.fn(async (input: ByteTransferPlan) => input)
+  }
+  const writer = { overwrite: {}, versions: {} } as unknown as FileWriter
+  let hook!: ReviewChoices
+
+  function Harness() {
+    hook = useReviewChoices({
+      plan: plan(['/a', '/b']),
+      coordinator: coordinator as unknown as TransferCoordinator,
+      writer,
+      observed: [
+        { id: 'old:/a', path: '/a', size: 1, updatedAt: 1, isCurrent: false },
+        { id: 'now:/a', path: '/a', size: 1, updatedAt: 2, isCurrent: true },
+        { id: 'now:/b', path: '/b', size: 1, updatedAt: 2, isCurrent: true }
+      ],
+      onPlan: () => {}
+    })
+    return null
+  }
+  await render(<Harness />)
+
+  await act(async () => {
+    await hook.chooseAll(Decision.Replace)
+  })
+  expect(coordinator.setCollisionOverwrites).toHaveBeenCalledOnce()
+  const saved = (
+    coordinator.setCollisionOverwrites.mock.calls[0] as unknown as [
+      ByteTransferPlan,
+      FileWriter,
+      { path: string; observedId: string }[]
+    ]
+  )[2]
+  expect(saved).toEqual([
+    { path: '/a', observedId: 'now:/a' },
+    { path: '/b', observedId: 'now:/b' }
+  ])
+})
