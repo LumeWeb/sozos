@@ -182,7 +182,14 @@ function matchedCount(added: number | bigint, consumed: number): boolean {
 }
 
 export function createPackedWriter<Object extends WritableObject>(
-  sdk: PackedSdkPort<Object>
+  sdk: PackedSdkPort<Object>,
+  /**
+   * Told after a write commits.
+   *
+   * The session's inventory answers from its last scan until something writes, so
+   * this is what makes the next question read the destination again.
+   */
+  commits: { onCommitted?: () => void } = {}
 ): OwnedPackedWriter {
   const objects = new Set<Object>()
   const uploads = new Set<ReturnType<typeof sdk.uploadPacked>>()
@@ -289,6 +296,7 @@ export function createPackedWriter<Object extends WritableObject>(
         const pinStart = clock()
         await complete(object, snapshot, contentHash)
         const pinMs = since(pinStart)
+        commits.onCommitted?.()
         return {
           success: true,
           objectId: ids[0]!,
@@ -483,6 +491,7 @@ export function createPackedWriter<Object extends WritableObject>(
             throw new Error(
               `Expected ${accepted.length} packed objects, received ${originals.length}`
             )
+          commits.onCommitted?.()
           for (const [position, entry] of accepted.entries()) {
             const object = originals[position]!
             const { index, source } = entry

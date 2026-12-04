@@ -139,10 +139,32 @@ export function createSiaInventoryScanner(
   }
   let running: Scan | undefined
   let pending: Scan | undefined
+  /**
+   * The last completed answer, and whether anything has changed since.
+   *
+   * The only writer of this inventory is this session, so between a completed scan
+   * and the next commit nothing can have moved. A run verifies one file at a time
+   * before sending it, and answering each of those from the last scan is the
+   * difference between one listing and one per file. A commit clears this, so the
+   * next verification still reads what we just wrote, and a scan that did not
+   * complete leaves it cleared: uncertainty is never answered from a cache.
+   */
+  let answering: ReadonlyMap<string, readonly SiaExistingVersion[]> = new Map()
+  let clean = false
   return {
+    /** A write landed, so the next question must be asked again. */
+    invalidate() {
+      clean = false
+    },
     refresh(
       verify?: () => Promise<void>
     ): Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> {
+      if (clean) {
+        log.debug('the inventory answered from the last scan')
+        return Promise.resolve()
+          .then(() => verify?.())
+          .then(() => answering)
+      }
       const joinable = pending
       if (joinable && !joinable.started) {
         // Routine re-entrancy, and the same answer to the same question.
@@ -260,12 +282,14 @@ export function createSiaInventoryScanner(
                 ms: Date.now() - startedAt
               }
             )
-            return new Map(
+            answering = new Map(
               [...files].map(([path, versions]) => [
                 path,
                 [...versions.values()]
               ])
             )
+            clean = true
+            return answering
           } finally {
             if (running === scan) running = undefined
             if (pending === scan) pending = undefined

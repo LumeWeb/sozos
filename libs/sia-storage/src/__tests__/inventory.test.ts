@@ -117,7 +117,11 @@ it('refreshes from the last event cursor without rereading the whole account', a
   })
   const scanner = createSiaInventoryScanner(read, 3)
   expect((await scanner.refresh()).get('/Photos/a.mp4')).toHaveLength(1)
+  // A commit is what makes the next question a new one: without it this would
+  // answer from the scan above and never read the cursor.
+  scanner.invalidate()
   expect((await scanner.refresh()).get('/Photos/a.mp4')).toHaveLength(2)
+  scanner.invalidate()
   expect((await scanner.refresh()).get('/Photos/a.mp4')).toEqual([
     {
       objectId: 'added',
@@ -131,6 +135,33 @@ it('refreshes from the last event cursor without rereading the whole account', a
   expect(
     read.mock.calls.map(([cursor]) => cursor?.after.getTime() ?? null)
   ).toEqual([null, 1000, 2000])
+})
+
+it('answers a run’s questions from one scan until something writes', async () => {
+  // A run verifies one file at a time before sending it, and the destination only
+  // changes when this session writes: asking again between files is the same
+  // question, so it costs nothing.
+  const read = vi.fn(async () => [event('a', metadata('file-a'), 1000)])
+  const scanner = createSiaInventoryScanner(read, 2)
+  const first = await scanner.refresh()
+  expect(first.get('/Photos/a.mp4')).toHaveLength(1)
+  expect((await scanner.refresh()).get('/Photos/a.mp4')).toHaveLength(1)
+  expect((await scanner.refresh()).get('/Photos/a.mp4')).toHaveLength(1)
+  expect(read).toHaveBeenCalledOnce()
+  // A commit clears the answer, so the next verification reads what was written.
+  scanner.invalidate()
+  expect((await scanner.refresh()).get('/Photos/a.mp4')).toHaveLength(1)
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('still checks the account when it answers from the last scan', async () => {
+  const read = vi.fn(async () => [event('a', metadata('file-a'), 1000)])
+  const verify = vi.fn(async () => {})
+  const scanner = createSiaInventoryScanner(read, 2)
+  await scanner.refresh(verify)
+  await scanner.refresh(verify)
+  expect(verify).toHaveBeenCalledTimes(2)
+  expect(read).toHaveBeenCalledOnce()
 })
 
 it('does not retain inventory from a scan whose account verification failed', async () => {

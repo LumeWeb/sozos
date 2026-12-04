@@ -94,10 +94,11 @@ it('inspects existing file versions only through the bound destination account',
     { id: 'object-1', path: '/Photos/a.mp4' }
   ])
   expect(await session.inspectExisting?.(['/unrelated'])).toEqual([])
-  expect(sdk.objectEventSummaries.mock.calls[1]?.[0]).toEqual({
-    id: 'object-1',
-    after: new Date(1)
-  })
+  // Both questions were the same one: nothing has written since the scan above, so
+  // the second answer comes from it rather than from another listing. The cursor it
+  // would have sent is proved where the scanner lives.
+  expect(sdk.objectEventSummaries).toHaveBeenCalledOnce()
+  expect(sdk.objectEventSummaries.mock.calls[0]?.[0]).toBeNull()
   expect(sdk.account).toHaveBeenCalledTimes(5)
   expect(sdk.uploadPacked).not.toHaveBeenCalled()
 })

@@ -80,12 +80,16 @@ export async function createSiaPackedWriter<
       )
     return current
   }
-  const writer = createPackedWriter(sdk)
   const inventory = sdk.objectEventSummaries
     ? createSiaInventoryScanner((cursor, limit) =>
         sdk.objectEventSummaries!(cursor, limit)
       )
     : null
+  // An inventory answers from its last scan until something commits, so a write is
+  // what makes the next verification read the destination again.
+  const writer = createPackedWriter(sdk, {
+    onCommitted: () => inventory?.invalidate()
+  })
   let disposed = false
   // A destination with no inventory cannot answer a listing at all, so the member is
   // absent rather than present and refusing: a caller reads presence to decide whether
