@@ -74,7 +74,10 @@ export interface ReviewChoices {
   decisionFor(path: string): Decision
   choose(path: string, decision: Decision): Promise<void>
   /** The same answer for every undecided path. */
-  chooseAll(decision: Decision): Promise<void>
+  chooseAll(
+    decision: Decision,
+    undoes?: 'skips' | 'replacements' | undefined
+  ): Promise<void>
 }
 
 /**
@@ -88,28 +91,34 @@ export interface ReviewChoices {
 export function bulkLists(
   decision: Decision,
   current: {
+    undoes?: 'skips' | 'replacements' | undefined
     skipped: string[]
     versioned: string[]
     replaced: string[]
     unresolved: string[]
   }
 ): { skips: string[]; versions: string[]; replacements: string[] } {
-  const skips =
-    decision === Decision.Skip
-      ? [...new Set([...current.skipped, ...current.unresolved])]
-      : current.skipped
+  const undoesSkips = decision === Decision.None && current.undoes === 'skips'
+  let skips = current.skipped
+  if (decision === Decision.Skip)
+    skips = [...new Set([...current.skipped, ...current.unresolved])]
+  else if (undoesSkips) skips = []
   const versions = current.versioned
   let replacements = current.replaced
   if (decision === Decision.Replace)
     replacements = [...new Set([...current.replaced, ...current.unresolved])]
-  else if (decision === Decision.None) replacements = []
+  else if (decision === Decision.None && !undoesSkips) replacements = []
   return { skips, versions, replacements }
 }
 
 /** What the screen says after a bulk answer, in the tense of what it did. */
-function bulkSentence(decision: Decision): string {
+function bulkSentence(
+  decision: Decision,
+  undoes?: 'skips' | 'replacements'
+): string {
   if (decision === Decision.Skip) return 'Skip choices saved.'
   if (decision === Decision.Replace) return 'Replacement choices saved.'
+  if (undoes === 'skips') return 'Skip choices cleared.'
   return 'Replacement choices cleared.'
 }
 
@@ -319,8 +328,9 @@ export function useReviewChoices({
   )
 
   const chooseAll = useCallback(
-    async (decision: Decision) => {
+    async (decision: Decision, undoes?: 'skips' | 'replacements') => {
       const lists = bulkLists(decision, {
+        undoes,
         skipped,
         versioned,
         replaced,
@@ -328,7 +338,7 @@ export function useReviewChoices({
       })
       await run(
         () => decide(lists.skips, lists.versions, lists.replacements),
-        bulkSentence(decision),
+        bulkSentence(decision, undoes),
         activityFor(decision, unresolved.length)
       )
     },

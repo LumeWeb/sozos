@@ -25,10 +25,23 @@ export function conflictBadges(
 /** One button above the rows: the decision it saves, and how it reads. */
 export interface BulkAction {
   decision: Decision
+  /** For a `None` press: which saved answer it takes back. */
+  undoes?: 'skips' | 'replacements'
   label: string
   variant: 'soft' | 'plain'
   /** The press asks before it applies. */
   confirms: boolean
+}
+
+/**
+ * What a bulk button is keyed by.
+ *
+ * Both undos carry `Decision.None` and differ only in the list they clear, so the
+ * decision alone would give two buttons one identity: React would keep one of them
+ * across a re-render and bind the other's label to it.
+ */
+export function bulkActionKey(action: BulkAction): string {
+  return action.undoes ?? action.decision
 }
 
 /**
@@ -39,10 +52,11 @@ export interface BulkAction {
  */
 export function bulkActions(readings: {
   unresolved: number
+  skipped: number
   replaced: number
   canReplace: boolean
 }): BulkAction[] {
-  const { unresolved, replaced, canReplace } = readings
+  const { unresolved, skipped, replaced, canReplace } = readings
   const actions: BulkAction[] = []
   if (unresolved > 1) {
     actions.push({
@@ -60,9 +74,21 @@ export function bulkActions(readings: {
       })
     }
   }
+  // A skip is a saved answer like a replacement, so the way back out is too: a
+  // bulk press that lands on the whole list must be able to leave it.
+  if (skipped > 1) {
+    actions.push({
+      decision: Decision.None,
+      undoes: 'skips',
+      label: 'Undo all skips',
+      variant: 'plain',
+      confirms: false
+    })
+  }
   if (replaced > 1) {
     actions.push({
       decision: Decision.None,
+      undoes: 'replacements',
       label: 'Undo all replacements',
       variant: 'plain',
       confirms: false

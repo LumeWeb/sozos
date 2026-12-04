@@ -10,7 +10,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { DecisionControls } from './DecisionControls'
-import { bulkActions, conflictBadges } from './decisions'
+import { bulkActionKey, bulkActions, conflictBadges } from './decisions'
 import { Decision } from '@sozos/contracts'
 import { ChoiceTone, type ReviewChoices } from './review-choices'
 
@@ -49,6 +49,7 @@ export function DecisionList({
   ]
   const actions = bulkActions({
     unresolved: unresolved.length,
+    skipped: skipped.length,
     replaced: replaced.length,
     canReplace: capabilities.replace
   })
@@ -111,14 +112,14 @@ export function DecisionList({
         <div className="mt-3 flex flex-wrap gap-2.75">
           {actions.map((action) => (
             <Button
-              key={action.decision}
+              key={bulkActionKey(action)}
               variant={action.variant}
               size="sm"
               disabled={busy}
               onClick={() =>
                 action.confirms
                   ? setReplaceAllOpen(true)
-                  : void choices.chooseAll(action.decision)
+                  : void choices.chooseAll(action.decision, action.undoes)
               }
             >
               {action.label}
