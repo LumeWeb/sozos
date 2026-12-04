@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import type { SiaStorageWriter } from '@sozos/sia-storage'
 import {
+  accountOf,
   useDestinationAccount,
   type DestinationSpace
 } from '@/components/steps/review/use-destination-account'
@@ -52,4 +53,30 @@ it('answers the same state with the same answer, not a copy of it', async () => 
     <Probe writer={{ ...writer } as unknown as SiaStorageWriter} seen={seen} />
   )
   expect(seen[seen.length - 1]).toBe(first)
+})
+
+it('keeps the answer it holds while the next read is failing', async () => {
+  // The gate is the answer. Dropping it because a second read failed admits the
+  // very run the first read refused.
+  const account = vi
+    .fn()
+    .mockResolvedValueOnce({ limitBytes: 20, pinnedBytes: 5, freeBytes: 15 })
+    .mockRejectedValueOnce(new Error('the indexer did not answer'))
+  const readable = { account } as unknown as SiaStorageWriter
+  const seen: DestinationSpace[] = []
+  const view = await render(<Probe writer={readable} seen={seen} version={0} />)
+  await vi.waitFor(() =>
+    expect(seen[seen.length - 1]).toEqual({
+      state: 'ready',
+      account: { limitBytes: 20, pinnedBytes: 5, freeBytes: 15 }
+    })
+  )
+  await view.rerender(<Probe writer={readable} seen={seen} version={1} />)
+  await vi.waitFor(() => expect(seen[seen.length - 1]!.state).toBe('failed'))
+  // The failed read kept the last figures rather than retracting them.
+  expect(accountOf(seen[seen.length - 1]!)).toEqual({
+    limitBytes: 20,
+    pinnedBytes: 5,
+    freeBytes: 15
+  })
 })

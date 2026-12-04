@@ -12,9 +12,21 @@ import { messageOf } from '@sozos/contracts'
  */
 export type DestinationSpace =
   | { state: 'idle' }
-  | { state: 'checking' }
+  | { state: 'checking'; account?: DestinationAccount }
   | { state: 'ready'; account: DestinationAccount }
-  | { state: 'failed'; message: string }
+  | { state: 'failed'; message: string; account?: DestinationAccount }
+
+/**
+ * The last figures the account answered, if it ever did.
+ *
+ * A read in flight, or one that failed, does not retract an answer already given:
+ * the review keeps measuring against it, and the run keeps its gate. Admitting an
+ * import because the second read was slow is worse than refusing one that a freed
+ * block would have allowed.
+ */
+export function accountOf(space: DestinationSpace): DestinationAccount | null {
+  return 'account' in space ? (space.account ?? null) : null
+}
 
 function sameAccount(a: DestinationAccount, b: DestinationAccount): boolean {
   return (
@@ -41,9 +53,13 @@ export function useDestinationAccount(
       return
     }
     let active = true
-    setSpace((previous) =>
-      previous.state === 'checking' ? previous : { state: 'checking' }
-    )
+    setSpace((previous) => {
+      const held = accountOf(previous)
+      if (previous.state === 'checking' && previous.account === held)
+        return previous
+      // The figures already given stay readable while the next ones are read.
+      return { state: 'checking', ...(held ? { account: held } : {}) }
+    })
     void writer.account().then(
       (account) => {
         if (!active) return
@@ -55,7 +71,23 @@ export function useDestinationAccount(
         )
       },
       (cause) => {
-        if (active) setSpace({ state: 'failed', message: messageOf(cause) })
+        if (!active) return
+        const message = messageOf(cause)
+        setSpace((previous) => {
+          const held = accountOf(previous)
+          if (
+            previous.state === 'failed' &&
+            previous.message === message &&
+            previous.account === held
+          )
+            return previous
+          // A failed reading does not withdraw the last one.
+          return {
+            state: 'failed',
+            message,
+            ...(held ? { account: held } : {})
+          }
+        })
       }
     )
     return () => {

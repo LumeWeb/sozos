@@ -17,7 +17,7 @@ import { many } from '@/lib/many'
 import { InventoryState } from '@/lib/review-inventory'
 import { groupsReplacements } from '@/lib/bins'
 import { importFit } from '@/lib/import-fit'
-import { useDestinationAccount } from './use-destination-account'
+import { accountOf, useDestinationAccount } from './use-destination-account'
 import { railsInFlight } from '@/lib/lanes'
 import { ReviewSummary } from './ReviewSummary'
 import { ReviewItemRows } from './ReviewItemRows'
@@ -151,18 +151,19 @@ export function ReviewDialog({
   const facts = reviewFacts(migrationPlan, inventory.matches)
   // What this run needs against what the account can hold. Measured here because
   // only the review has the destination's answer with each replaced copy's size.
+  const account = accountOf(space)
   const fit = useMemo(
     () =>
-      space.state === 'ready' && migrationPlan
+      migrationPlan && account
         ? importFit({
             items: migrationPlan.items,
             observed: inventory.matches,
-            account: space.account,
+            account,
             groupedReplacements: groupsReplacements(),
             rails: railsInFlight()
           })
         : null,
-    [space, migrationPlan, inventory.matches]
+    [account, migrationPlan, inventory.matches]
   )
   useEffect(() => {
     setImportSpace(fit)
