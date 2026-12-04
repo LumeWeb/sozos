@@ -131,6 +131,30 @@ function freedBlocks(item: TransferItem, sizes: Map<string, number>): number {
   return Math.floor(size / SIA_OPTIMAL_DATA_BYTES)
 }
 
+/**
+ * Whether two measurements state the same thing.
+ *
+ * The review publishes its measurement to the context whenever it recomputes, and
+ * the plan it computes from can be a new object for the same decisions. Publishing
+ * by identity would set state on every render, which is a render loop; publishing
+ * by value is a no-op when nothing moved.
+ */
+export function sameImportFit(
+  a: ImportFit | null,
+  b: ImportFit | null
+): boolean {
+  if (a === null || b === null) return a === b
+  return (
+    a.peakBytes === b.peakBytes &&
+    a.freedBytes === b.freedBytes &&
+    a.pinnedBytes === b.pinnedBytes &&
+    a.freeBytes === b.freeBytes &&
+    a.neededBytes === b.neededBytes &&
+    a.fits === b.fits &&
+    a.shortBytes === b.shortBytes
+  )
+}
+
 export function importFit(facts: {
   items: readonly TransferItem[]
   /** What the review's destination check found, with each copy's size. */

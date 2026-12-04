@@ -6,7 +6,7 @@ import type {
   TransferItem
 } from '@sozos/contracts'
 import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
-import { importFit } from '@/lib/import-fit'
+import { importFit, sameImportFit } from '@/lib/import-fit'
 
 const slab = SIA_OPTIMAL_DATA_BYTES
 
@@ -191,4 +191,22 @@ it('leaves a replacement its own commit where the destination cannot split it', 
   })
   expect(shared.neededBytes).toBe(slab)
   expect(alone.neededBytes).toBe(slab * 2)
+})
+
+it('tells a measurement apart from the same measurement recomputed', () => {
+  const fit = importFit({
+    items: [item('a', 10)],
+    observed: [],
+    account: account(slab),
+    groupedReplacements
+  })
+  // A plan arrives as a new object for the same decisions, so the screen compares
+  // what it measured rather than the object it measured from: publishing by
+  // identity would set state on every render.
+  expect(sameImportFit(fit, { ...fit })).toBe(true)
+  expect(sameImportFit(fit, null)).toBe(false)
+  expect(sameImportFit(null, null)).toBe(true)
+  expect(sameImportFit(fit, { ...fit, shortBytes: fit.shortBytes + 1 })).toBe(
+    false
+  )
 })

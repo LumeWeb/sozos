@@ -21,7 +21,7 @@ import type { PreviewsSlice } from './previews'
 import type { SavedSlice } from './saved'
 import type { SelectionSlice } from './selection'
 import { startAnswer } from './start-refusal'
-import type { ImportFit } from '@/lib/import-fit'
+import { sameImportFit, type ImportFit } from '@/lib/import-fit'
 
 /** The results a run reports per item, as the engine publishes them. */
 export type TransferItemResults = Awaited<
@@ -171,11 +171,19 @@ export function useMigrationRun(options: {
   // stop was asked for of it, and which checkpoint the status screen is about.
   // The job id outlives the run, because the screen that reports a finished
   // import is the same screen that watched it.
-  const [importSpace, setImportSpace] = useState<ImportFit | null>(null)
+  const [importSpace, setImportSpaceState] = useState<ImportFit | null>(null)
   const [isExecuting, setIsExecuting] = useState(false)
   const [pauseRequested, setPauseRequested] = useState(false)
   const [transferJobId, setTransferJobId] = useState<string | null>(null)
 
+  // The review republishes its measurement whenever it recomputes, and a plan can
+  // arrive as a new object for decisions that did not change. State moves only
+  // when the measurement does.
+  const setImportSpace = useCallback((next: ImportFit | null) => {
+    setImportSpaceState((previous) =>
+      sameImportFit(previous, next) ? previous : next
+    )
+  }, [])
   const isRunning = useCallback(() => running.current, [])
   const isImportActive = useCallback(
     () => running.current || !!engine?.isActive(),

@@ -16,20 +16,41 @@ export type DestinationSpace =
   | { state: 'ready'; account: DestinationAccount }
   | { state: 'failed'; message: string }
 
+function sameAccount(a: DestinationAccount, b: DestinationAccount): boolean {
+  return (
+    a.limitBytes === b.limitBytes &&
+    a.pinnedBytes === b.pinnedBytes &&
+    a.freeBytes === b.freeBytes &&
+    a.lastUsedAt === b.lastUsedAt
+  )
+}
+
 export function useDestinationAccount(
   writer: SiaStorageWriter | null
 ): DestinationSpace {
   const [space, setSpace] = useState<DestinationSpace>({ state: 'idle' })
   useEffect(() => {
     if (!writer?.account) {
-      setSpace({ state: 'idle' })
+      // Idle is the answer whether or not it is already the state: a fresh object
+      // here would be a state change on every render.
+      setSpace((previous) =>
+        previous.state === 'idle' ? previous : { state: 'idle' }
+      )
       return
     }
     let active = true
-    setSpace({ state: 'checking' })
+    setSpace((previous) =>
+      previous.state === 'checking' ? previous : { state: 'checking' }
+    )
     void writer.account().then(
       (account) => {
-        if (active) setSpace({ state: 'ready', account })
+        if (!active) return
+        // The same figures are the same answer.
+        setSpace((previous) =>
+          previous.state === 'ready' && sameAccount(previous.account, account)
+            ? previous
+            : { state: 'ready', account }
+        )
       },
       (cause) => {
         if (active) setSpace({ state: 'failed', message: messageOf(cause) })
