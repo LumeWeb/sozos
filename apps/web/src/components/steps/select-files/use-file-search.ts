@@ -28,7 +28,6 @@ export function useFileSearch(
   const query = search.trim()
 
   useEffect(() => {
-    setResult(null)
     if (!query || !sourceProvider) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
@@ -72,5 +71,7 @@ export function useFileSearch(
     }
   }, [query, sourceProvider])
 
-  return result
+  // A result belongs to the name it was found for: the previous answer stops being
+  // the answer the moment the name changes, without a render spent clearing it.
+  return result && result.query === query ? result : null
 }

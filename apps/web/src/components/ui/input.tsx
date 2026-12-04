@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Input as InputPrimitive } from '@base-ui/react/input'
 
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { cn } from '@/lib/utils'
 
 /**
@@ -21,7 +21,7 @@ function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
     <InputPrimitive
       type={type}
       data-slot="input"
-      className={cn(input, focusRing, className)}
+      className={cn(input, FOCUS_RING_CLASS, className)}
       {...props}
     />
   )

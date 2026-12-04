@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { Page } from '@/components/layout/Page'
 import { messageOf } from '@sozos/contracts'
 import { useMigration } from '@/context'
@@ -143,7 +143,7 @@ export function Welcome() {
         </div>
         <details className="col-span-full border-t border-border pt-5">
           <summary
-            className={`w-fit cursor-pointer text-body font-bold text-accent-ink ${focusRing}`}
+            className={`w-fit cursor-pointer text-body font-bold text-accent-ink ${FOCUS_RING_CLASS}`}
           >
             How does the move work?
           </summary>

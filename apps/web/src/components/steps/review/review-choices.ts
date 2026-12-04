@@ -111,6 +111,21 @@ export function bulkLists(
   return { skips, versions, replacements }
 }
 
+/** One sentence for one answer, used by the single row and by the bulk press. */
+function activityFor(decision: Decision, count: number): ChoiceActivity {
+  const what = DECISION_WORD[decision]
+  const choices = count === 1 ? 'choice' : 'choices'
+  if (decision === Decision.None || count === 0)
+    return {
+      title: `Clearing your choice`,
+      detail: 'Updating the saved review choices in this browser.'
+    }
+  return {
+    title: `Saving ${what} ${choices}`,
+    detail: `Saving ${count} ${what} ${choices} in this browser. Nothing is copied yet.`
+  }
+}
+
 /** What the screen says after a bulk answer, in the tense of what it did. */
 function bulkSentence(
   decision: Decision,
@@ -271,7 +286,7 @@ export function useReviewChoices({
       }
       return next
     },
-    [coordinator, observed, plan, replaced, versioned, writer]
+    [coordinator, idsFor, plan, replaced, versioned, writer]
   )
 
   const run = useCallback(
@@ -299,21 +314,6 @@ export function useReviewChoices({
     [busy, onPlan]
   )
 
-  /** One sentence for one answer, used by the single row and by the bulk press. */
-  const activityFor = (decision: Decision, count: number): ChoiceActivity => {
-    const what = DECISION_WORD[decision]
-    const choices = count === 1 ? 'choice' : 'choices'
-    if (decision === Decision.None || count === 0)
-      return {
-        title: `Clearing your choice`,
-        detail: 'Updating the saved review choices in this browser.'
-      }
-    return {
-      title: `Saving ${what} ${choices}`,
-      detail: `Saving ${count} ${what} ${choices} in this browser. Nothing is copied yet.`
-    }
-  }
-
   const choose = useCallback(
     async (path: string, decision: Decision) => {
       const lists = chosenLists(decision, path, {
@@ -331,7 +331,7 @@ export function useReviewChoices({
         activityFor(decision, changed ? 1 : 0)
       )
     },
-    [activityFor, decide, replaced, run, skipped, versioned]
+    [decide, replaced, run, skipped, versioned]
   )
 
   const chooseAll = useCallback(
@@ -349,7 +349,7 @@ export function useReviewChoices({
         activityFor(decision, unresolved.length)
       )
     },
-    [activityFor, decide, replaced, run, skipped, unresolved, versioned]
+    [decide, replaced, run, skipped, unresolved, versioned]
   )
 
   const decisionFor = (path: string): Decision => {

@@ -19,9 +19,9 @@ import { Measure } from './Measure'
  * resolved by the order Tailwind emits them, not by the order they are written, so
  * a base background would beat the confirmed and importing tones.
  */
-const PILL =
+const PILL_CLASS =
   'rounded-full border px-2.5 py-1.25 text-xs leading-row tabular-nums'
-const PILL_TONE = {
+const PILL_TONE_CLASSES = {
   plain: 'border-line-strong bg-panel-soft text-accent-ink',
   confirmed:
     'border-line-strong bg-accent-surface-soft text-accent-ink font-bold',
@@ -67,27 +67,29 @@ export function RunSummary({
         aria-label="File status counts"
       >
         <li
-          className={`${PILL} ${counts.confirmed ? PILL_TONE.confirmed : PILL_TONE.muted}`}
+          className={`${PILL_CLASS} ${counts.confirmed ? PILL_TONE_CLASSES.confirmed : PILL_TONE_CLASSES.muted}`}
         >
           {counts.confirmed} confirmed
         </li>
         <li
-          className={`${PILL} ${counts.importing ? PILL_TONE.importing : PILL_TONE.muted}`}
+          className={`${PILL_CLASS} ${counts.importing ? PILL_TONE_CLASSES.importing : PILL_TONE_CLASSES.muted}`}
         >
           {counts.importing} importing
         </li>
         <li
-          className={`${PILL} ${counts.unknown ? PILL_TONE.warning : PILL_TONE.muted}`}
+          className={`${PILL_CLASS} ${counts.unknown ? PILL_TONE_CLASSES.warning : PILL_TONE_CLASSES.muted}`}
         >
           {counts.unknown} need checking
         </li>
         <li
-          className={`${PILL} ${counts.pending ? PILL_TONE.plain : PILL_TONE.muted}`}
+          className={`${PILL_CLASS} ${counts.pending ? PILL_TONE_CLASSES.plain : PILL_TONE_CLASSES.muted}`}
         >
           {counts.pending} waiting
         </li>
         {skipped > 0 && (
-          <li className={`${PILL} ${PILL_TONE.plain}`}>{skipped} skipped</li>
+          <li className={`${PILL_CLASS} ${PILL_TONE_CLASSES.plain}`}>
+            {skipped} skipped
+          </li>
         )}
       </ul>
       {storage}

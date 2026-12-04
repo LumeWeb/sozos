@@ -46,6 +46,7 @@ catalog:
   # script from the installed package, so no asset is written into this repo.
   msw: 2.14.6
   oxlint: ^1.72.0
+  oxlint-tailwindcss: ^1.17.2
   prettier: ^3.9.4
   react: ^19.2.7
   react-dom: ^19.2.7

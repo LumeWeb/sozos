@@ -10,6 +10,7 @@ import type {
   FolderResource,
   ResourceEntry
 } from '@sozos/contracts'
+import type { CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { canSelectFile } from '@/lib/selectable-files'
@@ -60,11 +61,18 @@ const INDENT_BASE_PX = 8
 const INDENT_STEP_PX = 20
 
 const ROW_CLASS =
-  'flex flex-wrap items-center gap-2 border-t border-line-soft py-3.5 pr-2 pl-2 text-xs'
+  'flex flex-wrap items-center gap-2 border-t border-line-soft py-3.5 pr-2 pl-[var(--row-indent)] text-xs'
 
-/** A row's inset, from the depth it is drawn at. */
-function indentOf(depth: number) {
-  return { paddingLeft: `${depth * INDENT_STEP_PX + INDENT_BASE_PX}px` }
+/**
+ * A row's inset, from the depth it is drawn at.
+ *
+ * The value travels as a named variable the row's class reads, so the drawing stays
+ * a theme concern rather than a number handed to the DOM inline. The style itself
+ * stays an object at the call site, because that is the shape a reader — and the
+ * lint rule — can see.
+ */
+function indentOf(depth: number): string {
+  return `${depth * INDENT_STEP_PX + INDENT_BASE_PX}px`
 }
 
 export interface FileListProps {
@@ -172,7 +180,11 @@ export function FolderRow({
   onExpand: (folder: FolderResource) => void
 }) {
   return (
-    <div data-slot="folder-row" className={ROW_CLASS} style={indentOf(depth)}>
+    <div
+      data-slot="folder-row"
+      className={ROW_CLASS}
+      style={{ '--row-indent': indentOf(depth) } as CSSProperties}
+    >
       <Button
         variant="plain"
         size="icon"
@@ -255,7 +267,11 @@ export function FileRow({
 }) {
   const pickable = canSelectFile(file)
   return (
-    <div data-slot="file-row" className={ROW_CLASS} style={indentOf(depth)}>
+    <div
+      data-slot="file-row"
+      className={ROW_CLASS}
+      style={{ '--row-indent': indentOf(depth) } as CSSProperties}
+    >
       <span className="w-5" />
 
       <Checkbox

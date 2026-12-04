@@ -4,7 +4,7 @@ import type {
   TransferItem,
   TransferProgress
 } from '@sozos/contracts'
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { binLayout, type Bin } from '@/lib/bins'
 import { many } from '@/lib/many'
 import type { PreviewStates } from '@/lib/thumbnail-jobs'
@@ -188,7 +188,7 @@ export function RunFileList({
             data-slot="waiting-groups"
             className={`${moved > 0 ? 'mt-5' : 'mt-4.5'} border-t border-line-soft [&>summary]:cursor-pointer [&>summary]:py-3.25 [&>summary]:text-body [&>summary]:font-semibold [&>summary]:text-accent-ink`}
           >
-            <summary className={focusRing}>
+            <summary className={FOCUS_RING_CLASS}>
               {countLabel(grouped[Section.Waiting])} waiting
             </summary>
             <div className="pb-1">

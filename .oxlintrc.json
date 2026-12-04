@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript"],
+  "plugins": ["typescript", "react"],
   "options": {
     "typeAware": false
   },
@@ -43,26 +43,100 @@
     "typescript/no-explicit-any": "error",
     "typescript/no-require-imports": "error",
     "typescript/consistent-type-imports": "error",
-    "no-nested-ternary": "error"
+    "no-nested-ternary": "error",
+    "sozos/no-inline-style": "error",
+    "react/react-in-jsx-scope": "off"
   },
   "overrides": [
     {
-      "files": ["**/*.{ts,tsx}"],
-      "env": {
-        "browser": true,
-        "es2024": true
+      "files": ["apps/web/src/**"],
+      "rules": {
+        "sozos/no-inline-style": "error",
+        "sozos/no-control-role": "error",
+        "react/forbid-elements": [
+          "error",
+          {
+            "forbid": [
+              {
+                "element": "button",
+                "message": "use the Button primitive"
+              },
+              {
+                "element": "input",
+                "message": "use the Input primitive"
+              },
+              {
+                "element": "select",
+                "message": "use the Select primitive"
+              },
+              {
+                "element": "textarea",
+                "message": "use the Textarea primitive"
+              },
+              {
+                "element": "dialog",
+                "message": "use the Dialog primitive"
+              }
+            ]
+          }
+        ],
+        "tailwindcss/no-unknown-classes": "error",
+        "tailwindcss/prefer-theme-tokens": "error",
+        "tailwindcss/no-arbitrary-value": [
+          "error",
+          {
+            "allowVariables": "all",
+            "allow": [
+              "max-h-",
+              "max-w-",
+              "grid-rows-",
+              "rounded-",
+              "transition-",
+              "translate-y-",
+              "[overflow-wrap:anywhere]"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/components/ui/**"],
+      "rules": {
+        "react/forbid-elements": "off",
+        "sozos/no-control-role": "off"
       }
     },
     {
       "files": [
-        "tests/**/*.ts",
         "**/*.test.ts",
         "**/*.test.tsx",
-        "*.config.ts"
+        "**/__tests__/**",
+        "**/*.stories.tsx"
       ],
       "rules": {
-        "no-console": "off"
+        "react/forbid-elements": "off",
+        "react/globals": "off",
+        "react/immutability": "off",
+        "react/refs": "off",
+        "react/set-state-in-effect": "off",
+        "react/exhaustive-effect-dependencies": "off",
+        "react/memo-dependencies": "off",
+        "react-hooks/exhaustive-deps": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/__tests__/**"],
+      "rules": {
+        "sozos/no-inline-style": "off"
       }
     }
-  ]
+  ],
+  "jsPlugins": ["oxlint-tailwindcss", "./tools/oxlint-sozos/index.js"],
+  "settings": {
+    "tailwindcss": {
+      "entryPoint": "apps/web/src/index.css",
+      "variablePatterns": ["_CLASS(ES)?$"],
+      "lookupTablePatterns": ["_CLASSES$"]
+    }
+  }
 }

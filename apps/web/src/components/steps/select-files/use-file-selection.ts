@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import type { MutableRefObject } from 'react'
 import { messageOf } from '@sozos/contracts'
 import type {
   FileResource,
@@ -37,6 +45,22 @@ const ROOT: FolderResource = {
 }
 
 const detail = (cause: unknown) => messageOf(cause).replace(/[.!?]+$/, '')
+
+/** What a walk is written into: the epoch it speaks for, and its abort handle. */
+type WalkState = {
+  epoch: MutableRefObject<number>
+  walking: MutableRefObject<AbortController | null>
+}
+
+/**
+ * Stop whatever walk is running, and retire its epoch so an answer that arrives
+ * afterwards is not taken for the current one.
+ */
+function stopWalk(state: WalkState) {
+  state.epoch.current++
+  state.walking.current?.abort()
+  state.walking.current = null
+}
 
 /** Which walk is running, and what it has looked at. */
 export enum WalkKind {
@@ -97,27 +121,27 @@ export function useFileSelection(): FileSelection {
   const scannedCount = walk?.kind === WalkKind.All ? walk.scanned : 0
   const busyFolderId = walk?.kind === WalkKind.Folder ? walk.id : null
   const selectedFilesRef = useRef(selectedFiles)
-  selectedFilesRef.current = selectedFiles
+  // The ref is what a walk reads when its answer arrives and what a toggle merges
+  // into, so it has to be current before the next press can happen: a layout effect
+  // runs at commit, before paint and before any event handler.
+  useLayoutEffect(() => {
+    selectedFilesRef.current = selectedFiles
+  }, [selectedFiles])
   // A walk that finishes after the selection moved on must not speak for it.
   const epoch = useRef(0)
   const walking = useRef<AbortController | null>(null)
 
-  useEffect(() => {
-    return () => {
-      // Nothing this screen started may speak for it after it is gone.
-      epoch.current++
-      walking.current?.abort()
-      walking.current = null
-    }
-  }, [])
+  // Nothing this screen started may speak for it after it is gone.
+  useEffect(() => () => stopWalk({ epoch, walking }), [])
 
-  const selectedPaths = new Set(selectedFiles.map((file) => file.path))
+  const selectedPaths = useMemo(
+    () => new Set(selectedFiles.map((file) => file.path)),
+    [selectedFiles]
+  )
 
   /** Stop whatever walk is running: its answer is no longer about this screen. */
   const abandon = useCallback(() => {
-    epoch.current++
-    walking.current?.abort()
-    walking.current = null
+    stopWalk({ epoch, walking })
     setWalk(null)
   }, [])
 
