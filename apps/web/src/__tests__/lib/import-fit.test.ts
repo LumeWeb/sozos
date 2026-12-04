@@ -210,3 +210,24 @@ it('tells a measurement apart from the same measurement recomputed', () => {
     false
   )
 })
+
+it('charges the copies in flight at once, not every replacement in the wave', () => {
+  // The pool keeps one commit per rail in flight, so the wave's peak is the
+  // heaviest window of that many commits. Summing all of them refuses a re-import
+  // that would run on space it frees.
+  const replacements = ['a', 'b', 'c'].map((id) =>
+    item(id, slab, { action: 'replace-if-current', observedId: `object:${id}` })
+  )
+  const fit = importFit({
+    items: [...replacements, item('added', slab)],
+    observed: ['a', 'b', 'c'].map((id) => observed(id, slab)),
+    account: account(slab * 2),
+    groupedReplacements,
+    rails: 2
+  })
+  // Two replacements and the add sit in flight together, and the three deletes give
+  // back three blocks: the highest point is two blocks.
+  expect(fit.freedBytes).toBe(slab * 3)
+  expect(fit.neededBytes).toBe(slab * 2)
+  expect(fit.fits).toBe(true)
+})

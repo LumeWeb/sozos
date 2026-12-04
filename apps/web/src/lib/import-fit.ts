@@ -123,6 +123,28 @@ function blocksIn(steps: readonly Step[]): number {
  * neighbour gives back nothing, and crediting its bytes would admit a run on space
  * it will not have.
  */
+/**
+ * The highest the wave reaches while its commits are in flight.
+ *
+ * A rail is one commit, and the pool keeps as many in flight as the device has
+ * rails: the wave's peak is the heaviest window of that many commits, not the sum
+ * of every commit it will ever make. Summing is what refuses a large re-import on
+ * a large account.
+ */
+function inFlightPeak(
+  steps: readonly Step[],
+  rails: number | undefined
+): number {
+  if (rails === undefined) return blocksIn(steps) * SIA_OPTIMAL_DATA_BYTES
+  const blocks = steps
+    .map(blocksOf)
+    .sort((a, b) => b - a)
+    .slice(0, Math.max(1, rails))
+  return (
+    blocks.reduce((total, block) => total + block, 0) * SIA_OPTIMAL_DATA_BYTES
+  )
+}
+
 function freedBlocks(item: TransferItem, sizes: Map<string, number>): number {
   const selection = item.selection
   if (selection.kind !== 'file') return 0
@@ -162,6 +184,8 @@ export function importFit(facts: {
   account: DestinationAccount
   /** Whether the destination commits a reviewed replacement with its upload. */
   groupedReplacements: boolean
+  /** How many commits the run keeps in flight at once. */
+  rails?: number
   limits?: { maxBytes?: number; maxItems?: number }
 }): ImportFit {
   const steps = stepsOf(facts.items, facts.groupedReplacements)
@@ -180,10 +204,16 @@ export function importFit(facts: {
   )
   const freedBytes = freedBlocksTotal * SIA_OPTIMAL_DATA_BYTES
   // Replacements land first, so their commits are pinned alongside the copies they
-  // replace, and only what the adds need beyond that remains to be found.
-  const neededBytes =
-    blocksIn(freeing) * SIA_OPTIMAL_DATA_BYTES +
-    Math.max(0, blocksIn(adds) * SIA_OPTIMAL_DATA_BYTES - freedBytes)
+  // replace, and only what the adds need beyond that remains to be found. Two
+  // points decide it: the highest the freeing wave reaches while it is in flight,
+  // and the state it leaves behind for the adds.
+  const freeingBytes = blocksIn(freeing) * SIA_OPTIMAL_DATA_BYTES
+  const addsBytes = blocksIn(adds) * SIA_OPTIMAL_DATA_BYTES
+  const inFlightBytes = inFlightPeak(freeing, facts.rails)
+  const neededBytes = Math.max(
+    inFlightBytes,
+    freeingBytes + addsBytes - freedBytes
+  )
   const { freeBytes, pinnedBytes } = facts.account
   return {
     peakBytes: pinnedBytes + neededBytes,

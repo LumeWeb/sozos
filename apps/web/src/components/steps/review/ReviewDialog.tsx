@@ -18,6 +18,7 @@ import { InventoryState } from '@/lib/review-inventory'
 import { groupsReplacements } from '@/lib/bins'
 import { importFit } from '@/lib/import-fit'
 import { useDestinationAccount } from './use-destination-account'
+import { railsInFlight } from '@/lib/lanes'
 import { ReviewSummary } from './ReviewSummary'
 import { ReviewItemRows } from './ReviewItemRows'
 import { DecisionList } from './DecisionList'
@@ -124,7 +125,10 @@ export function ReviewDialog({
     }
   }, [isResuming, prepareMigration])
 
-  const space = useDestinationAccount(destinationWriter)
+  // The same press that asks the destination for another check asks the account
+  // again: a person who freed the space the refusal named would otherwise stay
+  // refused until the review remounted.
+  const space = useDestinationAccount(destinationWriter, inspectionVersion)
   const inventory = useDestinationInventory({
     plan: migrationPlan,
     writer: destinationWriter,
@@ -154,7 +158,8 @@ export function ReviewDialog({
             items: migrationPlan.items,
             observed: inventory.matches,
             account: space.account,
-            groupedReplacements: groupsReplacements()
+            groupedReplacements: groupsReplacements(),
+            rails: railsInFlight()
           })
         : null,
     [space, migrationPlan, inventory.matches]

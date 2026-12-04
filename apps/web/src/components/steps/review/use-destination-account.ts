@@ -26,7 +26,9 @@ function sameAccount(a: DestinationAccount, b: DestinationAccount): boolean {
 }
 
 export function useDestinationAccount(
-  writer: SiaStorageWriter | null
+  writer: SiaStorageWriter | null,
+  /** Bumped by a person asking for another reading. */
+  version = 0
 ): DestinationSpace {
   const [space, setSpace] = useState<DestinationSpace>({ state: 'idle' })
   useEffect(() => {
@@ -59,6 +61,6 @@ export function useDestinationAccount(
     return () => {
       active = false
     }
-  }, [writer])
+  }, [writer, version])
   return space
 }
