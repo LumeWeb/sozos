@@ -227,7 +227,7 @@ export function ReviewDialog({
             <ReviewSummary
               plan={migrationPlan}
               files={files}
-              groupedReplacements={groupsReplacements(destinationWriter)}
+              groupedReplacements={groupsReplacements()}
               sourceName={
                 sourceProvider
                   ? driveLabel(sourceProvider.name)
