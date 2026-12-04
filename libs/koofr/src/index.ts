@@ -16,6 +16,7 @@ import type {
 } from '@sozos/contracts'
 import {
   logListing,
+  logListingEnd,
   SignInFieldKind,
   SignInKind,
   type CloudProvider,
@@ -271,6 +272,7 @@ export class KoofrProvider implements CloudProvider {
       throw new Error('Koofr folder listing is unavailable')
     const ids = new Set<string>()
     const paths = new Set<string>()
+    let sent = 0
     for (const entry of payload.files as KoofrFile[]) {
       if (typeof entry?.name !== 'string')
         throw new Error('Koofr returned an unnamed file')
@@ -295,8 +297,16 @@ export class KoofrProvider implements CloudProvider {
             }
       // What Koofr said about the entry, next to what the mapping read from it.
       logListing(log, sentByKoofr(entry), item)
+      sent++
       yield checkListingChild(item, folderId, ids, paths)
     }
+    // Koofr answers a folder in one payload, so its answer is the only page there is.
+    logListingEnd(log, 'koofr', {
+      asked: JSON.stringify(path),
+      pages: 1,
+      answered: (payload.files as KoofrFile[]).length,
+      sent
+    })
   }
   async getMetadata(
     fileId: string,

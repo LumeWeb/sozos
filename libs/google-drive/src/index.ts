@@ -28,6 +28,7 @@ import {
   drainStream,
   isConverted,
   logListing,
+  logListingEnd,
   missingVariable,
   parseCloudTimestamp,
   SIGN_IN_CANCELLED,
@@ -58,6 +59,11 @@ const log = getLogger(['sozos', 'cloud', 'google-drive'])
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
+
+/** What a folder listing asks the drive for: the ask decides what it can answer. */
+function rootQuery(folderId: string): string {
+  return `'${folderId}' in parents and trashed=false${folderId === 'root' ? " and 'me' in owners" : ''}`
+}
 const WORKSPACE_MIME_PREFIX = 'application/vnd.google-apps.'
 
 export interface GoogleDriveConfig {
@@ -290,11 +296,15 @@ export class GoogleDriveProvider implements CloudProvider {
     // The tokens this walk has followed. A server that repeats one would
     // otherwise be an endless listing: the same guard the search walk has.
     const pages = new Set<string>()
+    // The query is what a root listing can contain, so the end of the walk names it.
+    const asked = rootQuery(folderId)
+    let answered = 0
+    let sent = 0
 
     // One page at a time: the next request carries the cursor this page returned.
     do {
       const params = new URLSearchParams({
-        q: `'${folderId}' in parents and trashed=false${folderId === 'root' ? " and 'me' in owners" : ''}`,
+        q: asked,
         fields:
           'files(id,name,mimeType,size,modifiedTime,md5Checksum,version,parents,trashed),nextPageToken,incompleteSearch',
         pageSize: '100',
@@ -322,6 +332,7 @@ export class GoogleDriveProvider implements CloudProvider {
         // selected.
         throw new Error('Drive list is incomplete')
 
+      answered += data.files.length
       const entries: { raw: DriveFileResource; item: ResourceEntry | null }[] =
         []
       for (const file of data.files) {
@@ -369,6 +380,7 @@ export class GoogleDriveProvider implements CloudProvider {
           continue
         }
         storedPaths.add(item.path)
+        sent++
         yield checkListingChild(item, folderId, ids, paths)
       }
 
@@ -389,8 +401,15 @@ export class GoogleDriveProvider implements CloudProvider {
         report(message)
         continue
       }
+      sent++
       yield checkListingChild(item, folderId, ids, paths)
     }
+    logListingEnd(log, 'google-drive', {
+      asked,
+      pages: pages.size + 1,
+      answered,
+      sent
+    })
   }
 
   async describe(root: string): Promise<EndpointBinding> {

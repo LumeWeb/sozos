@@ -425,11 +425,15 @@ describe('GoogleDriveProvider', () => {
       await collectItems(provider.listFolder('root'))
       resetSync()
 
-      // The listing's own request is recorded under `.http` by the client, and the
-      // entry itself is recorded at debug; this is about the one the conversion
-      // makes, so neither of those is counted.
+      // The listing's own request is recorded under `.http` by the client, the
+      // entry itself at debug, and the end of the walk at info; this is about the
+      // one the conversion makes, so none of those are counted.
       expect(
-        logs.filter({ category: 'sozos.cloud.google-drive', level: 'info' })
+        logs.filter({
+          category: 'sozos.cloud.google-drive',
+          level: 'info',
+          message: /is imported as its export/
+        })
       ).toHaveLength(1)
       logs.assertLogged({
         category: 'sozos.cloud.google-drive',
@@ -1571,4 +1575,29 @@ it('names itself in the category its requests are logged under', async () => {
     level: 'debug'
   })
   expect(logs.filter({ category: /^sozos\.cloud\.http$/ })).toHaveLength(0)
+})
+
+it('says what a root listing was asked for and what came back', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { recorder: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'info', sinks: ['recorder'] }
+    ]
+  })
+  // A folder the drive answered with nothing reads the same on screen as a folder
+  // whose every entry was dropped, so the ask and the count are recorded.
+  const provider = makeProvider(mockFetchQueue([driveFileResponse([])]))
+  await collectItems(provider.listFolder('root'))
+
+  logs.assertLogged({
+    category: 'sozos.cloud.google-drive',
+    level: 'info',
+    properties: { answered: 0, sent: 0, pages: '1 page' }
+  })
+  expect(
+    logs.filter({ category: 'sozos.cloud.google-drive', level: 'info' })[0]
+      ?.properties.asked
+  ).toBe("'root' in parents and trashed=false and 'me' in owners")
 })

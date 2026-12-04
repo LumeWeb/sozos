@@ -55,6 +55,31 @@ export function logListing(
   })
 }
 
+/**
+ * Records the end of a listing: what the drive was asked, how many entries it
+ * answered, how many were sent on, and over how many pages.
+ *
+ * Info, because a folder the drive answered with nothing and a folder whose every
+ * entry was dropped read the same on screen — both say the folder has no files —
+ * and this is the line that names which of the two happened.
+ */
+export function logListingEnd(
+  log: Logger,
+  source: string,
+  counts: { asked: string; pages: number; answered: number; sent: number }
+): void {
+  log.info(
+    'the {source} listing was asked {asked} and ended: {answered} entries answered, {sent} sent on, {pages}',
+    {
+      source,
+      asked: counts.asked,
+      answered: counts.answered,
+      sent: counts.sent,
+      pages: counts.pages === 1 ? '1 page' : `${counts.pages} pages`
+    }
+  )
+}
+
 /** Longer values are cut: one answer is worth a line, not a screen of it. */
 const VALUE_LIMIT = 200
 

@@ -187,6 +187,31 @@ describe('Koofr browser source', () => {
     ).toBe(false)
   })
 
+  it('says what the listing was asked for and what came back', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'info', sinks: ['logs'] }
+      ]
+    })
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      responses(input, init)
+    )
+    const source = provider(fetch)
+    await source.authenticate()
+
+    await collect(source.listFolder('root'))
+    resetSync()
+
+    logs.assertLogged({
+      category: 'sozos.cloud.koofr',
+      level: 'info',
+      properties: { asked: '"/"', pages: '1 page', answered: 2, sent: 2 }
+    })
+  })
+
   it('records the answer Koofr gave beside what was read from it', async () => {
     const logs = createLogRecorder()
     configureSync({

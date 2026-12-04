@@ -6,7 +6,7 @@ afterEach(() => {
 import { configureSync, getLogger, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import type { FileResource, FolderResource } from '@sozos/contracts'
-import { asRead, asSent, logListing } from '../listing'
+import { asRead, asSent, logListing, logListingEnd } from '../listing'
 
 function file(overrides: Partial<FileResource> = {}): FileResource {
   return {
@@ -96,5 +96,52 @@ describe('a listing answer printed beside what was read from it', () => {
     expect(
       logs.filter({ category: 'sozos.cloud.test' })[0]?.properties.read
     ).toContain('size=1024')
+  })
+})
+
+describe('the end of a listing', () => {
+  it('says the drive answered nothing, so an empty folder is not a silent one', () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'info', sinks: ['logs'] }
+      ]
+    })
+    logListingEnd(getLogger(['sozos', 'cloud', 'test']), 'aDrive', {
+      asked: "'root' in parents",
+      pages: 1,
+      answered: 0,
+      sent: 0
+    })
+    logs.assertLogged({
+      category: 'sozos.cloud.test',
+      level: 'info',
+      message: /and ended: 0 entries answered, 0 sent on/,
+      properties: { answered: 0, sent: 0, pages: '1 page' }
+    })
+  })
+
+  it('keeps the entries the drive answered apart from the ones sent on', () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'info', sinks: ['logs'] }
+      ]
+    })
+    logListingEnd(getLogger(['sozos', 'cloud', 'test']), 'aDrive', {
+      asked: "'root' in parents",
+      pages: 3,
+      answered: 5,
+      sent: 2
+    })
+    logs.assertLogged({
+      category: 'sozos.cloud.test',
+      level: 'info',
+      properties: { answered: 5, sent: 2, pages: '3 pages' }
+    })
   })
 })

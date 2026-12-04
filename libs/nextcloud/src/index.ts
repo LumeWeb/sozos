@@ -15,7 +15,7 @@ import type {
   ProviderCapabilities,
   ReadFileExpectation
 } from '@sozos/contracts'
-import { logListing, parseCloudTimestamp } from '@sozos/cloud'
+import { logListing, logListingEnd, parseCloudTimestamp } from '@sozos/cloud'
 import {
   SignInFieldKind,
   SignInKind,
@@ -447,6 +447,7 @@ export class NextcloudProvider implements CloudProvider {
       throw new Error('Nextcloud folder identity could not be verified')
     const ids = new Set<string>()
     const paths = new Set<string>()
+    let sent = 0
     for (const row of rows) {
       if (row.path === folder.path) continue
       const relative = row.path.slice(
@@ -470,8 +471,17 @@ export class NextcloudProvider implements CloudProvider {
       if (!row.folder) this.#versions.set(id, row.etag)
       // What the DAV answer said about the child, next to what was read from it.
       logListing(log, sentByDav(row), child)
+      sent++
       yield checkListingChild(child, folderId, ids, paths)
     }
+    // A PROPFIND is one answer, so the rows it returned are both what the drive
+    // sent and the only page there is.
+    logListingEnd(log, 'nextcloud', {
+      asked: JSON.stringify(folder.path),
+      pages: 1,
+      answered: rows.length,
+      sent
+    })
   }
 
   async getMetadata(
