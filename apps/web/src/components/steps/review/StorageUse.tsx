@@ -72,7 +72,7 @@ export function StorageUse({
         />
         <i
           data-slot="storage-import"
-          className="block h-full w-[var(--import-width)] shrink-0 bg-accent"
+          className="block h-full w-[var(--import-width)] shrink-0 bg-accent-fill"
           style={{ '--import-width': `${importPercent}%` } as CSSProperties}
         />
       </div>
