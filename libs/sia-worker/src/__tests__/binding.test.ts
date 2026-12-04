@@ -328,8 +328,44 @@ it('leaves out the calls an SDK without inventory and deletion cannot answer', a
   expect(session.deleteObject).toBeUndefined()
   expect(Object.keys(session)).toEqual([
     'describe',
+    'account',
     'writePacked',
     'writeGroup',
     'dispose'
   ])
+})
+
+it('offers the account’s usage, re-checked against the binding it was approved for', async () => {
+  const sdk = port()
+  Object.assign(sdk, {
+    account: vi.fn(async () => ({
+      accountKey: 'public-account',
+      app: { id: '00'.repeat(32) },
+      maxPinnedData: 20n,
+      pinnedData: 5n,
+      remainingStorage: 15n
+    }))
+  })
+  const session = await createSiaPackedWriter(
+    sdk,
+    'https://example.invalid',
+    app
+  )
+  // Advertised only because the native session answered for an account.
+  expect(typeof session.account).toBe('function')
+  expect(await session.account!()).toEqual({
+    limitBytes: 20,
+    pinnedBytes: 5,
+    freeBytes: 15
+  })
+  // A native account that changed under the session cannot answer: the figures
+  // would belong to an account nobody reviewed.
+  sdk.account.mockResolvedValue({
+    accountKey: 'different',
+    app: { id: '00'.repeat(32) },
+    maxPinnedData: 20n,
+    pinnedData: 0n,
+    remainingStorage: 20n
+  })
+  await expect(session.account!()).rejects.toThrow(/changed|reconnect/i)
 })

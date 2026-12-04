@@ -144,6 +144,16 @@ export async function createSiaPackedWriter<
   return {
     describe,
     ...(inspected ? { inspectExisting: inspected } : {}),
+    // Read through the same binding check every other session call runs: usage
+    // that belonged to an account nobody reviewed is worse than no answer.
+    ...(writer.account
+      ? {
+          account: async () => {
+            await describe()
+            return writer.account!()
+          }
+        }
+      : {}),
     ...(sdk.deleteObject
       ? {
           deleteObject: async (id: string) => {
