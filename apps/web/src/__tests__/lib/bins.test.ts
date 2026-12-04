@@ -134,7 +134,7 @@ it('takes the destination’s answer, not the writer in hand', () => {
     action: 'overwrite-current',
     observedIds: ['a']
   })
-  const rows = binLayout([item('plain', 1_000), replaced], true)
+  const rows = binLayout([item('plain', 1_000), replaced], groupsReplacements())
   expect(rows).toHaveLength(1)
 })
 
