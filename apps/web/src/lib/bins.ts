@@ -2,7 +2,11 @@ import {
   SIA_OPTIMAL_DATA_BYTES,
   siaStorageApplication
 } from '@sozos/sia-storage'
-import { planWriteGroups } from '@sozos/transfer'
+import {
+  freesSpaceOnCommit,
+  planWriteGroups,
+  replacementsFirst
+} from '@sozos/transfer'
 import type { FileTransferItem, TransferItem } from '@sozos/contracts'
 
 /**
@@ -79,7 +83,8 @@ export function shareable(
 }
 
 /**
- * The plan cut into bins, in plan order, with everything unshareable left alone.
+ * The plan cut into bins, in the order the run writes them, with everything
+ * unshareable left alone.
  *
  * Derived on every render: the plan fixes path and size, so the same items
  * always produce the same bins. A resumed run recomputes bins from what is left,
@@ -130,5 +135,10 @@ export function binLayout(
     // treatment as the group beside it.
     rows.push({ bin: bins.get(key)! })
   }
-  return rows
+  // The run writes the rows that free space first, then the ones that only add, so
+  // the screen lists them in that order: a replacement the list shows waiting
+  // behind an add would be ahead of it in the run.
+  return replacementsFirst(rows, (row) =>
+    ('bin' in row ? row.bin.members : [row.single]).some(freesSpaceOnCommit)
+  )
 }

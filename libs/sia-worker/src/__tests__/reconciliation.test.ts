@@ -37,7 +37,10 @@ it('keeps both library-owned SDKs and source objects alive through a destination
         const sdk = {
           account: async () => ({
             accountKey: 'account',
-            app: { id: application.appId }
+            app: { id: application.appId },
+            maxPinnedData: 0n,
+            pinnedData: 0n,
+            remainingStorage: 0n
           }),
           appKey: () => ({
             publicKey: () => `credential-${application.appId}`,

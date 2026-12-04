@@ -43,7 +43,7 @@ import {
 } from '@sozos/contracts'
 import { getLogger } from '@logtape/logtape'
 import { reviewedIntent, assertReviewedFiles } from './reviewed-intent'
-import { planWriteGroups } from './grouping'
+import { freesSpaceOnCommit, planWriteGroups } from './grouping'
 import { compareText } from './order'
 import type { JobLease, HeldJobLease } from './lease'
 const log = getLogger(['sozos', 'transfer'])
@@ -2428,8 +2428,28 @@ export class TransferCoordinator {
      * dispatches and leaves a bin already sent to finish, because that commit will
      * answer or it will not.
      */
+    /**
+     * Replacements first, as a wave.
+     *
+     * A replacement uploads before it deletes, so its old copy stays pinned beside
+     * the new one until that delete lands. The steps that free space therefore run
+     * as their own wave: every one has settled, deletes included, before a step
+     * that only adds is dispatched. That is what makes the peak space of a run the
+     * replacement uploads plus whatever the adds need beyond what was freed.
+     *
+     * A wave is skipped when it is empty, so a plan that only replaces or only
+     * adds runs exactly as it did, one dispatch loop and no barrier.
+     */
+    const stepsThatFree = (
+      step: { group: TransferItem[] } | { item: TransferItem }
+    ) => ('group' in step ? step.group : [step.item]).some(freesSpaceOnCommit)
+    const freeing = steps.filter(stepsThatFree)
+    const waves =
+      freeing.length === 0 || freeing.length === steps.length
+        ? [steps]
+        : [freeing, steps.filter((step) => !stepsThatFree(step))]
     const rails = Math.max(1, Math.min(this.#rails, steps.length))
-    const next = () => (halted || this.#stopped ? undefined : steps.shift())
+    const next = () => (halted || this.#stopped ? undefined : waves[0]?.shift())
     const runStep = async (
       step: { group: TransferItem[] } | { item: TransferItem }
     ) => {
@@ -2453,12 +2473,19 @@ export class TransferCoordinator {
       retries.push(...groupResult.retry)
       if (groupResult.halt) halted = true
     }
-    await Promise.all(
-      Array.from({ length: rails }, async () => {
-        // oxlint-disable-next-line no-await-in-loop -- the steps are a script, and each step decides the next one
-        for (let step = next(); step; step = next()) await runStep(step)
-      })
-    )
+    /* oxlint-disable no-await-in-loop -- a wave finishes before the next begins, and each step decides the next one */
+    while (waves.length) {
+      await Promise.all(
+        Array.from({ length: rails }, async () => {
+          for (let step = next(); step; step = next()) await runStep(step)
+        })
+      )
+      // A finished wave leaves its dispatchers with nothing to take, so the next
+      // wave's loops are the ones that reach it.
+      waves.shift()
+      if (halted || this.#stopped) break
+    }
+    /* oxlint-enable no-await-in-loop */
     /* oxlint-disable no-await-in-loop -- retries are attempted one at a time, so a second cannot overtake the first */
     for (const item of retries) {
       if (halted || this.#stopped) break
@@ -2514,38 +2541,56 @@ export class TransferCoordinator {
     const inFlight = new Map<Promise<void>, TransferItem>()
     let halted = false
     let next = 0
-    // A step's result can halt the run while it is being awaited, so admission is
-    // re-decided before every item.
+    let wave = queue
+    /** Whether another item of this wave may start now. */
     const admitsMore = () =>
       !halted &&
       !this.#stopped &&
       inFlight.size < concurrency &&
-      next < queue.length
-    /* oxlint-disable no-await-in-loop -- the loop waits for a rail to free up, so there is nothing to run beside the wait */
-    for (;;) {
-      while (admitsMore()) {
-        const item = queue[next++]!
-        const work = this.#runItem(plan, item, operation, held).then(
-          (result) => {
-            if (result) collected.push(result)
-            if (result?.item.outcome?.kind === OUTCOME.unknown)
-              halted = this.#haltOnUncertain(plan, [result.item])
-          }
-        )
-        inFlight.set(work, item)
-        // The race below handles the failure. This keeps the map accurate and must
-        // not create a second rejected promise that nobody awaits.
-        void work.then(
-          () => {
-            inFlight.delete(work)
-          },
-          () => {
-            inFlight.delete(work)
-          }
-        )
+      next < wave.length
+    /**
+     * Replacements first, as a wave.
+     *
+     * Without grouping every copy is its own commit, and the order still decides
+     * what fits: a replacement frees its old copy when its delete lands, so the
+     * copies that free run to completion before one that only adds starts. A plan
+     * that only replaces or only adds is one wave, which is the whole queue.
+     */
+    const freeing = queue.filter(freesSpaceOnCommit)
+    const waves =
+      freeing.length === 0 || freeing.length === queue.length
+        ? [queue]
+        : [freeing, queue.filter((item) => !freesSpaceOnCommit(item))]
+    /* oxlint-disable no-await-in-loop -- a wave finishes before the next begins, and the loop waits for a rail to free up */
+    for (const items of waves) {
+      wave = items
+      next = 0
+      for (;;) {
+        while (admitsMore()) {
+          const item = wave[next++]!
+          const work = this.#runItem(plan, item, operation, held).then(
+            (result) => {
+              if (result) collected.push(result)
+              if (result?.item.outcome?.kind === OUTCOME.unknown)
+                halted = this.#haltOnUncertain(plan, [result.item])
+            }
+          )
+          inFlight.set(work, item)
+          // The race below handles the failure. This keeps the map accurate and must
+          // not create a second rejected promise that nobody awaits.
+          void work.then(
+            () => {
+              inFlight.delete(work)
+            },
+            () => {
+              inFlight.delete(work)
+            }
+          )
+        }
+        if (!inFlight.size) break
+        await Promise.race(inFlight.keys())
       }
-      if (!inFlight.size) break
-      await Promise.race(inFlight.keys())
+      if (halted || this.#stopped) break
     }
     /* oxlint-enable no-await-in-loop */
     collected.sort(

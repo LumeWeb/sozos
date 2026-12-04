@@ -33,6 +33,7 @@ import type { RunSlice, TransferItemResults } from './migration/run'
 import { useSavedImports } from './migration/saved'
 import type { SavedSlice } from './migration/saved'
 import { commitFitsInThisEnvironment } from '@/lib/commit-probe'
+import type { ImportFit } from '@/lib/import-fit'
 import { startAnswer } from './migration/start-refusal'
 import type { StartAnswer } from './migration/start-refusal'
 
@@ -67,6 +68,9 @@ export interface MigrationContextValue {
   pauseImport(): void
   continueImport(): void
   cancelImport(): Promise<void>
+  /** The reviewed run against the account it writes to; null until measured. */
+  importSpace: ImportFit | null
+  setImportSpace(fit: ImportFit | null): void
   /** Job explicitly started in this document, never inferred from a saved checkpoint. */
   transferJobId: string | null
   checkpointError: string | null
@@ -194,7 +198,8 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
           engine: destination.engine,
           plan: selection.migrationPlan,
           running: run.isExecuting || (destination.engine?.isActive() ?? false),
-          commitFits
+          commitFits,
+          space: run.importSpace
         }),
         hasIncompleteMigration: saved.hasIncompleteMigration,
         hasSavedImports: saved.hasSavedImports,
@@ -210,6 +215,8 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
         pauseImport: run.pauseImport,
         continueImport: run.continueImport,
         cancelImport: run.cancelImport,
+        importSpace: run.importSpace,
+        setImportSpace: run.setImportSpace,
         transferJobId: run.transferJobId,
         checkpointError: saved.checkpointError,
         beginResume: run.beginResume,

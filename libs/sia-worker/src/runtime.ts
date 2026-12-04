@@ -236,7 +236,8 @@ export function createWorkerApi<
       writePacked: writer.writePacked !== undefined,
       writeGroup: writer.writeGroup !== undefined,
       inspectExisting: writer.inspectExisting !== undefined,
-      deleteObject: writer.deleteObject !== undefined
+      deleteObject: writer.deleteObject !== undefined,
+      account: writer.account !== undefined
     }
   }
   /**
@@ -361,6 +362,15 @@ export function createWorkerApi<
           if (!value.describe)
             throw new Error('SDK verified binding unavailable')
           return value.describe()
+        })
+      )
+    },
+    account(id) {
+      return admitted(() =>
+        session(id).access.withSession(async (value) => {
+          if (!value.account)
+            throw new Error('Sia Storage account usage unavailable')
+          return value.account()
         })
       )
     },

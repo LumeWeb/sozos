@@ -342,3 +342,39 @@ it('retires through an operation that failed while retirement began', async () =
   await expect(api.retire()).resolves.toBeUndefined()
   expect(await failed).toContain('changed')
 })
+
+it('reads an account’s space from the session that was handed over', async () => {
+  const account = vi.fn(async () => ({
+    limitBytes: 20,
+    pinnedBytes: 5,
+    freeBytes: 15,
+    lastUsedAt: 1_700_000_000_000
+  }))
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => ({ account }),
+      reconnect: async () => ({ account })
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  const { id: session } = await api.register(connection.connectionId, 'phrase')
+  expect(await api.account(session)).toEqual({
+    limitBytes: 20,
+    pinnedBytes: 5,
+    freeBytes: 15,
+    lastUsedAt: 1_700_000_000_000
+  })
+  await api.retire()
+  await expect(api.account(session)).rejects.toThrow(/retired/)
+})

@@ -7,6 +7,7 @@ import {
   siaDisplayedPath
 } from '@sozos/sia-storage'
 import type { SiaEventSummary, SiaInventoryCursor } from '@sozos/sia-storage'
+import type { AccountUsage } from '@sozos/contracts'
 import {
   sameBinding,
   validBinding,
@@ -19,14 +20,15 @@ import type { ReferenceObject } from './reference'
 
 type SiaIdentityPort<
   Object extends { id(): string; updateMetadata(bytes: Uint8Array): void }
-> = PackedSdkPort<Object> & {
+> = Omit<PackedSdkPort<Object>, 'account'> & {
   object?(id: string): Promise<Object & ReferenceObject>
   objectEventSummaries?(
     cursor: SiaInventoryCursor | null,
     limit: number
   ): Promise<SiaEventSummary[]>
   deleteObject?(id: string): Promise<void>
-  account(): Promise<{ accountKey: string; app: { id: string } }>
+  /** Identity and usage come from the same answer, so it is read once. */
+  account(): Promise<AccountUsage & { accountKey: string; app: { id: string } }>
   appKey(): { publicKey(): string; free?(): void }
 }
 export async function createSiaPackedWriter<
@@ -142,6 +144,16 @@ export async function createSiaPackedWriter<
   return {
     describe,
     ...(inspected ? { inspectExisting: inspected } : {}),
+    // Read through the same binding check every other session call runs: usage
+    // that belonged to an account nobody reviewed is worse than no answer.
+    ...(writer.account
+      ? {
+          account: async () => {
+            await describe()
+            return writer.account!()
+          }
+        }
+      : {}),
     ...(sdk.deleteObject
       ? {
           deleteObject: async (id: string) => {

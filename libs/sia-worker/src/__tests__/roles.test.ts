@@ -59,7 +59,8 @@ it('allows source-only and destination-only reference capabilities without dummy
     writePacked: false,
     writeGroup: false,
     inspectExisting: false,
-    deleteObject: false
+    deleteObject: false,
+    account: false
   })
   const source = admitted.id
   const destination = (

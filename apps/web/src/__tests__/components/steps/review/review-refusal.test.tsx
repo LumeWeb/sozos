@@ -36,6 +36,7 @@ vi.mock('@/context', () => ({
     prepareMigration: vi.fn(async () => {}),
     startMigration: vi.fn(async () => {}),
     finishReview: vi.fn(async () => {}),
+    setImportSpace: vi.fn(),
     startAnswer: store.reason
       ? { ok: false, reason: store.reason }
       : { ok: true }

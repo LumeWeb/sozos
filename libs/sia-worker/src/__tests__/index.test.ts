@@ -22,7 +22,8 @@ const sessionHandoff = (
     writePacked: true,
     writeGroup: true,
     inspectExisting: true,
-    deleteObject: true
+    deleteObject: true,
+    account: true
   }
 ) => ({ id, capabilities })
 const boundary = vi.hoisted(() => ({
@@ -38,6 +39,7 @@ const boundary = vi.hoisted(() => ({
     capabilities: vi.fn(),
     inspectExisting: vi.fn(),
     deleteObject: vi.fn(),
+    account: vi.fn(),
     inspectReference: vi.fn(),
     copyReference: vi.fn(),
     describe: vi.fn(),
@@ -117,6 +119,21 @@ describe('BrowserSiaTransport', () => {
     expect(mine).toHaveBeenCalledExactlyOnceWith(progress)
   })
 
+  it('reads the account’s space through the session that was handed over', async () => {
+    boundary.api.account.mockResolvedValue({
+      limitBytes: 20,
+      pinnedBytes: 5,
+      freeBytes: 15
+    })
+    const writer = await register()
+    expect(await writer.account!()).toEqual({
+      limitBytes: 20,
+      pinnedBytes: 5,
+      freeBytes: 15
+    })
+    expect(boundary.api.account).toHaveBeenCalledExactlyOnceWith('session-A')
+  })
+
   it('reference facades reject foreign owners rather than treating authenticated-looking descriptors as capabilities', async () => {
     const local = await transport.reconnect(new Uint8Array(32), app)
     const other = new BrowserSiaTransport(
@@ -162,7 +179,10 @@ describe('BrowserSiaTransport', () => {
             {
               account: async () => ({
                 accountKey: 'account',
-                app: { id: appId }
+                app: { id: appId },
+                maxPinnedData: 0n,
+                pinnedData: 0n,
+                remainingStorage: 0n
               }),
               appKey: () => ({ publicKey: () => `credential-${appId}` }),
               async object(id: string) {
@@ -376,6 +396,7 @@ describe('BrowserSiaTransport', () => {
     expect(Object.keys(session)).toEqual([
       'describe',
       'inspectExisting',
+      'account',
       'deleteObject',
       'writePacked',
       'writeGroup'
@@ -388,7 +409,8 @@ describe('BrowserSiaTransport', () => {
         writePacked: true,
         writeGroup: true,
         inspectExisting: true,
-        deleteObject: false
+        deleteObject: false,
+        account: false
       })
     )
     await transport.connect(app)
@@ -410,7 +432,8 @@ describe('BrowserSiaTransport', () => {
         writePacked: false,
         writeGroup: false,
         inspectExisting: true,
-        deleteObject: true
+        deleteObject: true,
+        account: true
       })
     )
     await transport.connect(app)
@@ -480,6 +503,7 @@ describe('BrowserSiaTransport', () => {
     expect(Object.keys(session)).toEqual([
       'describe',
       'inspectExisting',
+      'account',
       'deleteObject',
       'writePacked',
       'writeGroup'
@@ -1028,7 +1052,8 @@ const facadeContract: Pick<WorkerApi, 'register'> = {
       writePacked: true,
       writeGroup: true,
       inspectExisting: true,
-      deleteObject: true
+      deleteObject: true,
+      account: true
     }
   })
 }

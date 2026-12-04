@@ -62,6 +62,17 @@ export function deviceLanes(): LaneBudget {
   return settled
 }
 
+/**
+ * How many commits the run keeps in flight, for a caller that must not measure.
+ *
+ * The destination session asks `deviceLanes` when it opens, so a review that runs
+ * after it reads the same answer. Before that the answer is one commit, which
+ * under-counts the overlap rather than over-counting it.
+ */
+export function railsInFlight(): number {
+  return settled?.rails ?? 1
+}
+
 /** Forgets the measured answer, so the next read measures again. */
 export function resetDeviceLanes(): void {
   settled = undefined

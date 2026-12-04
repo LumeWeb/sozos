@@ -28,10 +28,9 @@ const file = (id: string, size: number, path = `/${id}`): FileResource => ({
 const item = (
   id: string,
   size: number,
-  conflict?: {
-    action: 'add-version' | 'overwrite-current'
-    observedIds: string[]
-  }
+  conflict?:
+    | { action: 'add-version' | 'overwrite-current'; observedIds: string[] }
+    | { action: 'replace-if-current'; observedId: string }
 ): TransferItem =>
   ({
     id,
@@ -151,4 +150,31 @@ it('the safety valve is a ceiling on files, not the packing rule', () => {
   )
   const bins = layout(tiny).filter((row) => 'bin' in row)
   expect(bins.length).toBeGreaterThan(0)
+})
+
+it('draws the rows that free space before the rows that only add', () => {
+  // The run writes its replacements first, as their own wave, so the screen that
+  // reports the run has to list them that way: a row that appears to be waiting
+  // behind an add it will actually precede is a lie about the order.
+  const rows = layout([
+    item('add-a', 1_000),
+    item('replaced', 1_000, { action: 'replace-if-current', observedId: 'a' }),
+    item('add-b', 1_000)
+  ])
+  // The two adds share the one bin they always would; the replacement's row,
+  // which is its own commit, is now drawn ahead of it.
+  expect(
+    rows.map((row) => ('bin' in row ? row.bin.members[0]!.id : row.single.id))
+  ).toEqual(['replaced', 'add-a'])
+})
+
+it('leaves a review that only replaces in plan order', () => {
+  // Nothing is added, so there is nothing for a delete to pay for.
+  const rows = layout([
+    item('first', 1_000, { action: 'replace-if-current', observedId: 'a' }),
+    item('second', 1_000, { action: 'replace-if-current', observedId: 'b' })
+  ])
+  expect(
+    rows.map((row) => ('bin' in row ? row.bin.members[0]!.id : row.single.id))
+  ).toEqual(['first', 'second'])
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { messageOf } from '@sozos/contracts'
 import {
   Dialog,
@@ -16,6 +16,9 @@ import { driveLabel } from '@/lib/drive-names'
 import { many } from '@/lib/many'
 import { InventoryState } from '@/lib/review-inventory'
 import { groupsReplacements } from '@/lib/bins'
+import { importFit } from '@/lib/import-fit'
+import { accountOf, useDestinationAccount } from './use-destination-account'
+import { railsInFlight } from '@/lib/lanes'
 import { ReviewSummary } from './ReviewSummary'
 import { ReviewItemRows } from './ReviewItemRows'
 import { DecisionList } from './DecisionList'
@@ -79,7 +82,8 @@ export function ReviewDialog({
     prepareMigration,
     startMigration,
     finishReview,
-    startAnswer
+    startAnswer,
+    setImportSpace
   } = useMigration()
   const mode = reviewMode({ isResuming, isPreviewResuming })
   const copy = REVIEW_MODE_COPY[mode]
@@ -121,6 +125,10 @@ export function ReviewDialog({
     }
   }, [isResuming, prepareMigration])
 
+  // The same press that asks the destination for another check asks the account
+  // again: a person who freed the space the refusal named would otherwise stay
+  // refused until the review remounted.
+  const space = useDestinationAccount(destinationWriter, inspectionVersion)
   const inventory = useDestinationInventory({
     plan: migrationPlan,
     writer: destinationWriter,
@@ -141,6 +149,25 @@ export function ReviewDialog({
     onPlan: setTransferPlan
   })
   const facts = reviewFacts(migrationPlan, inventory.matches)
+  // What this run needs against what the account can hold. Measured here because
+  // only the review has the destination's answer with each replaced copy's size.
+  const account = accountOf(space)
+  const fit = useMemo(
+    () =>
+      migrationPlan && account
+        ? importFit({
+            items: migrationPlan.items,
+            observed: inventory.matches,
+            account,
+            groupedReplacements: groupsReplacements(),
+            rails: railsInFlight()
+          })
+        : null,
+    [account, migrationPlan, inventory.matches]
+  )
+  useEffect(() => {
+    setImportSpace(fit)
+  }, [fit, setImportSpace])
   // Finishing means nothing is left to copy. A preview resume has previews left
   // even though every original is confirmed, so it is never finished. A plan with
   // nothing runnable has nothing to start either — the start press is disabled for

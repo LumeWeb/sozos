@@ -123,7 +123,10 @@ for (const mode of ['binding', 'early-result'])
       {
         account: async () => ({
           accountKey: changed ? 'changed' : 'account',
-          app: { id: '00'.repeat(32) }
+          app: { id: '00'.repeat(32) },
+          maxPinnedData: 0n,
+          pinnedData: 0n,
+          remainingStorage: 0n
         }),
         appKey: () => ({ publicKey: () => 'public' }),
         uploadPacked: upload,

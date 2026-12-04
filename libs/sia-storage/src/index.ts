@@ -8,6 +8,7 @@ import {
   type FileWriter,
   type WriteResult,
   type AppMetadata,
+  type DestinationAccount,
   type SiaPackedWriter,
   type GroupedWrite,
   type GroupedWriteOutcome,
@@ -22,6 +23,7 @@ import { assertSiaMetadataDraft } from './metadata'
 import { DATA_SHARDS, PARITY_SHARDS, SIA_SLAB_BYTES } from './geometry'
 import { createWriteRails } from './rails'
 export { createPackedWriter } from './writer'
+export { destinationAccountOf } from './account'
 export {
   createSiaInventoryScanner,
   scanSiaInventory,
@@ -141,6 +143,22 @@ function thumbnailDraft(
 const log = getLogger(['sozos', 'sia', 'storage'])
 
 export class SiaStorageWriter implements FileWriter {
+  /**
+   * What this account may pin, and what it has pinned.
+   *
+   * Read on demand and not cached: free space moves when anything else on the
+   * account writes or deletes, and the review decides whether an import fits from
+   * the number it is given now.
+   */
+  async account(): Promise<DestinationAccount> {
+    const sdk = this.sdk
+    if (!sdk?.account)
+      throw new Error(
+        'Sozos couldn’t read your Sia storage. Reconnect before importing.'
+      )
+    return sdk.account()
+  }
+
   /**
    * Slab buffers this writer may ask the SDK to hold.
    *
