@@ -123,40 +123,52 @@ export function createSiaInventoryScanner(
   let byObject = new Map<string, SiaExistingVersion>()
   let cursor: SiaInventoryCursor | null = null
   /**
-   * The refresh in flight, which a second caller joins.
+   * The scan reading now, and the one queued behind it.
    *
    * Two bins can be in the air at once, and both ask what the destination holds
-   * before they write. A scan already under way answers the same question for both
-   * of them, so the later caller gets that answer instead of a refusal it would have
-   * to report as an uncertain write.
+   * before they write. A caller that arrives before the queued scan reads shares
+   * its answer: that scan starts after the one running, so nothing the caller asked
+   * about is older than the ask. A caller arriving later gets a scan of its own,
+   * queued in turn, so a burst of questions costs at most one scan per wave rather
+   * than one per caller.
    */
-  let running:
-    Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> | undefined
+  type Scan = {
+    promise: Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>>
+    /** True once it is reading, which closes the window to join it. */
+    started: boolean
+  }
+  let running: Scan | undefined
+  let pending: Scan | undefined
   return {
     refresh(
       verify?: () => Promise<void>
     ): Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> {
-      const inFlight = running
+      const joinable = pending
+      if (joinable && !joinable.started) {
+        // Routine re-entrancy, and the same answer to the same question.
+        log.debug('an inventory refresh was asked for while one was running')
+        return joinable.promise
+      }
+      const after = running
       const startedAt = Date.now()
       let pageCount = 0
       let eventCount = 0
-      // Started on a microtask, so the marker below is set before the body can
-      // fail: a port that throws synchronously would otherwise clear a marker that
-      // had not been published yet, and the rejection would answer every later call.
-      const scan = Promise.resolve().then(
+      const scan = { started: false } as Scan
+      // Started on a microtask, so the scan is published before the body can fail: a
+      // port that throws synchronously would otherwise clear a marker that had not
+      // been set yet, and that rejection would answer every later call.
+      scan.promise = Promise.resolve().then(
         async (): Promise<
           ReadonlyMap<string, readonly SiaExistingVersion[]>
         > => {
           try {
-            if (inFlight) {
-              // Routine re-entrancy: the scan under way was asked before this one, so
-              // it is waited for and the question asked again from the cursor it
-              // leaves. An answer here is never older than the ask.
+            if (after) await after.promise.then(noop, noop)
+            scan.started = true
+            running = scan
+            if (after)
               log.debug(
                 'an inventory refresh was asked for while one was running'
               )
-              await inFlight.then(noop, noop)
-            }
             const staged = new Map(byObject)
             let nextCursor = cursor
             let complete = false
@@ -256,11 +268,12 @@ export function createSiaInventoryScanner(
             )
           } finally {
             if (running === scan) running = undefined
+            if (pending === scan) pending = undefined
           }
         }
       )
-      running = scan
-      return scan
+      pending = scan
+      return scan.promise
     }
   }
 }

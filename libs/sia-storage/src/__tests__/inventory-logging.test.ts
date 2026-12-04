@@ -133,8 +133,9 @@ it('records a refresh asked for while one is already running', async () => {
   // answer is never older than its question.
   const [one, two] = await Promise.all([first, joined])
   expect(one).toEqual(two)
-  // The second caller asked again rather than reading the first scan's answer.
-  expect(call).toBe(2)
+  // Both callers were answered by the one scan, so a burst of questions costs one
+  // walk of the destination's record rather than one per caller.
+  expect(call).toBe(1)
 
   const busy = logs.filter({ level: 'debug' })
   expect(busy).toHaveLength(1)
@@ -157,4 +158,35 @@ it('scans again after a reader that threw before it could wait', async () => {
   await expect(scanner.refresh()).rejects.toThrow(/synchronously/)
   await expect(scanner.refresh()).resolves.toEqual(new Map())
   expect(calls).toBe(2)
+})
+
+it('gives a caller that arrives once the queued scan is reading a scan of its own', async () => {
+  const gates: (() => void)[] = []
+  let reads = 0
+  // Not `async` on the call: the throw path is exercised by the test above.
+  const read = () => {
+    reads++
+    return new Promise<ReturnType<typeof page>>((resolve) =>
+      gates.push(() => resolve(page(0)))
+    )
+  }
+  const scanner = createSiaInventoryScanner(read, 1)
+
+  const first = scanner.refresh()
+  await vi.waitFor(() => expect(gates).toHaveLength(1))
+  // The queue already holds nothing to join: this caller starts one of its own,
+  // which waits for the scan reading now.
+  const second = scanner.refresh()
+  const third = scanner.refresh()
+  expect(third).toBe(second)
+  expect(reads).toBe(1)
+
+  gates.shift()!()
+  await vi.waitFor(() => expect(gates).toHaveLength(1))
+  gates.shift()!()
+
+  await expect(first).resolves.toEqual(new Map())
+  await expect(second).resolves.toEqual(new Map())
+  // One scan for the callers who shared, and one for the caller that came later.
+  expect(reads).toBe(2)
 })
