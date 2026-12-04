@@ -37,8 +37,7 @@ export function TransferProgress() {
     dismissIncompleteMigration,
     pauseRequested,
     pauseImport,
-    continueImport,
-    destinationWriter
+    continueImport
   } = useMigration()
   const { progress, migrationPlan } = useImportRun()
   const navigate = useNavigate()
@@ -112,7 +111,7 @@ export function TransferProgress() {
             slabBytes={SIA_OPTIMAL_DATA_BYTES}
             items={items}
             isExecuting={isExecuting}
-            groupedReplacements={groupsReplacements(destinationWriter)}
+            groupedReplacements={groupsReplacements()}
             pausing={phase === RunPhase.Pausing}
             progress={progress}
             previewStates={previewStates}

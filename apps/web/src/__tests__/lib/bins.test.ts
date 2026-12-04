@@ -10,6 +10,7 @@ import {
   BIN_ITEM_SAFETY,
   BIN_LIMITS,
   binLayout,
+  groupsReplacements,
   shareable
 } from '@/lib/bins'
 
@@ -121,6 +122,20 @@ it('keeps a replacement out of a shared block where the delete cannot wait', () 
   // Where the destination can split the upload from the delete, it shares the bin.
   const shared = layout([item('plain', 1_000), replaced], true)
   expect(shared).toHaveLength(1)
+})
+
+it('takes the destination’s answer, not the writer in hand', () => {
+  // The status screen draws bins before a session is open again, and a restored run
+  // has a plan and no writer: asking the writer would redraw every replaced file as
+  // its own commit and take the block field off the screen. The declaration is the
+  // same fact the executor reads, and it is there from the first render.
+  expect(groupsReplacements()).toBe(true)
+  const replaced = item('replaced', 1_000, {
+    action: 'overwrite-current',
+    observedIds: ['a']
+  })
+  const rows = binLayout([item('plain', 1_000), replaced], groupsReplacements())
+  expect(rows).toHaveLength(1)
 })
 
 it('keeps a zero-byte file out of packing, where it would have no size to add', () => {
