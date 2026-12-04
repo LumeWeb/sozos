@@ -127,13 +127,14 @@ async function install(api: Addressed, phrase = 'A', n = 1) {
     phrase
   )
   expect(typeof id).toBe('string')
-  // This fixture's writer takes bytes and has no inventory and no deletion.
+  // This fixture's writer takes bytes, answers its account's usage, and has no
+  // inventory and no deletion.
   expect(capabilities).toEqual({
     writePacked: true,
     writeGroup: true,
     inspectExisting: false,
     deleteObject: false,
-    account: false
+    account: true
   })
   return { id, connection }
 }
