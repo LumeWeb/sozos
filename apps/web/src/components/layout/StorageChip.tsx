@@ -26,7 +26,7 @@ export function StorageChip() {
     >
       {app ? `${app} · ` : ''}
       <b className="font-bold text-ink-strong">
-        {formatBytes(account.freeBytes)} free
+        {formatBytes(account.pinnedBytes)} used
       </b>
     </span>
   )

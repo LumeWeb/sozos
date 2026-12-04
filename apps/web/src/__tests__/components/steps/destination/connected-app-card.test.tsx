@@ -30,12 +30,12 @@ it('says what the connected account has free', async () => {
       })}
     />
   )
-  await expect.element(page.getByText('2 GB free')).toBeVisible()
+  await expect.element(page.getByText('18 GB used')).toBeVisible()
   await expect.element(page.getByText(/of 20 GB/)).toBeVisible()
 })
 
 it('says nothing when the account did not answer', async () => {
   await render(<ConnectedAppCard connection={connection()} />)
   await expect.element(page.getByText(/is ready/)).toBeVisible()
-  expect(page.getByText(/free/).elements()).toHaveLength(0)
+  expect(page.getByText(/used/).elements()).toHaveLength(0)
 })

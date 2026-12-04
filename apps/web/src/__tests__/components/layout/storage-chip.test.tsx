@@ -22,11 +22,11 @@ it('names the connected app and what it has free', async () => {
   await render(<StorageChip />)
   const chip = page.getByText(/Pinner/)
   await expect.element(chip).toBeVisible()
-  expect(chip.element().textContent).toContain('12 B free')
+  expect(chip.element().textContent).toContain('8 B used')
 })
 
 it('says nothing before a destination is connected', async () => {
   state.destinationWriter = null
   await render(<StorageChip />)
-  expect(page.getByText(/free/).elements()).toHaveLength(0)
+  expect(page.getByText(/used/).elements()).toHaveLength(0)
 })

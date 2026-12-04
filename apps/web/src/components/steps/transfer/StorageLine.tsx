@@ -9,12 +9,12 @@ import { formatBytes } from '@/lib/utils'
  */
 export function StorageLine({
   appName,
-  freeBytes,
+  pinnedBytes,
   limitBytes,
   freedBytes
 }: {
   appName: string
-  freeBytes: number
+  pinnedBytes: number
   limitBytes: number
   /** Bytes the replacements gave back, as the review measured them. */
   freedBytes: number
@@ -26,7 +26,7 @@ export function StorageLine({
     >
       <span>
         <b className="font-bold text-ink-medium">{appName}</b> ·{' '}
-        {formatBytes(freeBytes)} free of {formatBytes(limitBytes)}
+        {formatBytes(pinnedBytes)} used of {formatBytes(limitBytes)}
       </span>
       {freedBytes > 0 && (
         <span>{formatBytes(freedBytes)} freed by replacements</span>

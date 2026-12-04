@@ -81,7 +81,7 @@ export function TransferProgress() {
     account && phase !== RunPhase.Nothing ? (
       <StorageLine
         appName={destinationName}
-        freeBytes={account.freeBytes}
+        pinnedBytes={account.pinnedBytes}
         limitBytes={account.limitBytes}
         freedBytes={importSpace?.freedBytes ?? 0}
       />

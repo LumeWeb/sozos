@@ -14,12 +14,12 @@ it('states the free space and what the replacements gave back', async () => {
   await render(
     <StorageLine
       appName="Pinner"
-      freeBytes={12 * gib}
+      pinnedBytes={8 * gib}
       limitBytes={20 * gib}
       freedBytes={gib}
     />
   )
-  const line = page.getByText(/12 GB free of 20 GB/)
+  const line = page.getByText(/8 GB used of 20 GB/)
   await expect.element(line).toBeVisible()
   // The freed figure is its own span, so it is read as its own line.
   await expect
@@ -31,7 +31,7 @@ it('says nothing about freed space when nothing was replaced', async () => {
   await render(
     <StorageLine
       appName="Pinner"
-      freeBytes={12 * gib}
+      pinnedBytes={8 * gib}
       limitBytes={20 * gib}
       freedBytes={0}
     />

@@ -46,7 +46,7 @@ export function StorageUse({
           className="text-sm tabular-nums text-ink-medium"
         >
           <b className="font-bold text-ink-strong">
-            {formatBytes(fit.freeBytes)} free
+            {formatBytes(fit.pinnedBytes)} used
           </b>{' '}
           of {formatBytes(account.limitBytes)}
         </span>

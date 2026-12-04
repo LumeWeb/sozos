@@ -34,7 +34,7 @@ it('states what is free and what the import takes of it', async () => {
   )
   const section = page.getByRole('region', { name: 'Your Pinner storage' })
   await expect.element(section).toBeVisible()
-  await expect.element(section.getByText('12 GB free')).toBeVisible()
+  await expect.element(section.getByText('8 GB used')).toBeVisible()
   await expect.element(section.getByText(/of 20 GB/)).toBeVisible()
   await expect.element(section.getByText(/needs 7 GB in blocks/)).toBeVisible()
   // The replaced copies are why the import can be larger than the free space.
