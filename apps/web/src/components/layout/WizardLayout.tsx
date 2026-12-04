@@ -1,5 +1,6 @@
 import { Link, Navigate, Outlet } from 'react-router-dom'
 import { ThemeToggle } from '@/components/layout/ThemeToggle'
+import { StorageChip } from '@/components/layout/StorageChip'
 import { ImportFrame } from '@/components/layout/ImportFrame'
 import { useLeaveBlocked } from '@/components/layout/LeaveTransferGuard'
 
@@ -44,6 +45,7 @@ export function WizardLayout() {
           <Brand />
         </Link>
         <div className="flex items-center gap-2.5">
+          <StorageChip />
           <ThemeToggle />
         </div>
       </header>

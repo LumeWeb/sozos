@@ -1,4 +1,9 @@
 import { Button } from '@/components/ui/button'
+import { formatBytes } from '@/lib/utils'
+import {
+  accountOf,
+  useDestinationAccount
+} from '@/components/steps/review/use-destination-account'
 import type { DestinationConnection } from './use-destination-connection'
 
 const panel = 'mt-5 rounded-xl border border-border bg-card p-pad shadow-panel'
@@ -21,6 +26,9 @@ export function ConnectedAppCard({
   connection: DestinationConnection
 }) {
   const { destinationWriter, selected, cancelConnection } = connection
+  // The first frame where the figures exist, and the one where a person can still
+  // act on them: 0.4 GB free is worth knowing before picking a thousand files.
+  const account = accountOf(useDestinationAccount(destinationWriter))
   return (
     <div className={panel}>
       <p className={eyebrow}>App connected</p>
@@ -31,6 +39,17 @@ export function ConnectedAppCard({
         This is where your files will go. Choose the drive they come from,
         above.
       </p>
+      {account && (
+        <p
+          data-slot="destination-space"
+          className="mt-2 text-sm tabular-nums text-ink-medium"
+        >
+          <b className="font-bold text-ink-strong">
+            {formatBytes(account.pinnedBytes)} used
+          </b>{' '}
+          of {formatBytes(account.limitBytes)}
+        </p>
+      )}
       <div className={actions}>
         <Button
           variant="plain"

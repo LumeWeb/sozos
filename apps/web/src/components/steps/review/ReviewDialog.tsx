@@ -20,6 +20,7 @@ import { importFit } from '@/lib/import-fit'
 import { accountOf, useDestinationAccount } from './use-destination-account'
 import { railsInFlight } from '@/lib/lanes'
 import { ReviewSummary } from './ReviewSummary'
+import { StorageUse } from './StorageUse'
 import { ReviewItemRows } from './ReviewItemRows'
 import { DecisionList } from './DecisionList'
 import { useReviewChoices } from './review-choices'
@@ -264,6 +265,15 @@ export function ReviewDialog({
                 destinationWriter?.getAppMeta().name ?? 'Not connected'
               }
             />
+
+            {account && fit && (
+              <StorageUse
+                account={account}
+                fit={fit}
+                replaced={choices.replaced.length}
+                appName={destination}
+              />
+            )}
 
             {/* Previews are asked for once, before the first copy. A resumed import
             was already asked; asking again reads as a new decision about work

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Progress } from '@/components/ui/progress'
 import { formatBytes } from '@/lib/utils'
 import { plural } from '@/lib/many'
@@ -38,7 +39,8 @@ export function RunSummary({
   bytesConfirmed,
   bytesTotal,
   rate,
-  previews
+  previews,
+  storage
 }: {
   phase: RunPhase
   counts: RunCounts
@@ -50,6 +52,8 @@ export function RunSummary({
   /** Bytes per second, as the engine measured it; zero means it has not. */
   rate: number
   previews: PreviewCounts
+  /** What the destination can hold, when it answered. */
+  storage?: ReactNode
 }) {
   return (
     <>
@@ -86,6 +90,7 @@ export function RunSummary({
           <li className={`${PILL} ${PILL_TONE.plain}`}>{skipped} skipped</li>
         )}
       </ul>
+      {storage}
       {phase === RunPhase.Pausing && (
         <p className="text-xs leading-body text-ink-faint" role="status">
           {counts.stillCopying === 1
