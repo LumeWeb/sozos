@@ -82,3 +82,32 @@ it('says a replaced copy that shared its block frees nothing', async () => {
     .element(page.getByText(/a copy that shared its block frees nothing/))
     .toBeVisible()
 })
+
+it('draws an import that overruns the account as overrunning it', async () => {
+  // The bar is drawn against the larger of the limit and what the run would pin.
+  // Scaling to the limit alone makes an overrun read as an exact fit.
+  await render(
+    <StorageUse
+      account={{
+        limitBytes: 20 * gib,
+        pinnedBytes: 18 * gib,
+        freeBytes: 2 * gib
+      }}
+      fit={fit({
+        pinnedBytes: 18 * gib,
+        neededBytes: 5 * gib,
+        freeBytes: 2 * gib,
+        fits: false,
+        shortBytes: 3 * gib
+      })}
+      replaced={0}
+      appName="Pinner"
+    />
+  )
+  const segment = document.querySelector(
+    '[data-slot="storage-import"]'
+  ) as HTMLElement
+  // 5 GiB of the 23 GiB the run would reach: the track ends where the overrun is
+  // drawn, not at the limit the account does not have.
+  expect(segment.style.getPropertyValue('--import-width')).toBe('21.74%')
+})

@@ -29,9 +29,16 @@ export function StorageUse({
   /** The connected app's own name, as the session reports it. */
   appName: string
 }) {
-  const limit = Math.max(account.limitBytes, 1)
-  const pinnedPercent = percentOf(fit.pinnedBytes, limit)
-  const importPercent = percentOf(fit.neededBytes, limit)
+  // The bar is drawn against the larger of the limit and what the run would pin, so
+  // an import that overruns the account reaches the end of the track instead of
+  // looking like an exact fit.
+  const scale = Math.max(
+    account.limitBytes,
+    fit.pinnedBytes + fit.neededBytes,
+    1
+  )
+  const pinnedPercent = percentOf(fit.pinnedBytes, scale)
+  const importPercent = percentOf(fit.neededBytes, scale)
   return (
     <section
       data-slot="storage-use"
@@ -60,12 +67,12 @@ export function StorageUse({
         {/* Computed widths travel as named values, so the drawing stays a theme
             concern with a name rather than a number in an inline style. */}
         <i
-          className="block h-full w-[var(--pinned-width)] bg-accent-line-soft"
+          className="block h-full w-[var(--pinned-width)] shrink-0 bg-accent-line-soft"
           style={{ '--pinned-width': `${pinnedPercent}%` } as CSSProperties}
         />
         <i
           data-slot="storage-import"
-          className="block h-full w-[var(--import-width)] bg-accent"
+          className="block h-full w-[var(--import-width)] shrink-0 bg-accent"
           style={{ '--import-width': `${importPercent}%` } as CSSProperties}
         />
       </div>
@@ -113,7 +120,7 @@ function ReplacementNote({
   )
 }
 
-function percentOf(bytes: number, limit: number): number {
+function percentOf(bytes: number, scale: number): number {
   if (!(bytes > 0)) return 0
-  return Math.min(100, (bytes / limit) * 100)
+  return Math.round(Math.min(100, (bytes / scale) * 100) * 100) / 100
 }
