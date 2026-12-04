@@ -66,6 +66,7 @@ export interface MigrationContextValue {
   pauseRequested: boolean
   pauseImport(): void
   continueImport(): void
+  cancelImport(): Promise<void>
   /** Job explicitly started in this document, never inferred from a saved checkpoint. */
   transferJobId: string | null
   checkpointError: string | null
@@ -208,6 +209,7 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
         pauseRequested: run.pauseRequested,
         pauseImport: run.pauseImport,
         continueImport: run.continueImport,
+        cancelImport: run.cancelImport,
         transferJobId: run.transferJobId,
         checkpointError: saved.checkpointError,
         beginResume: run.beginResume,
