@@ -57,8 +57,8 @@ const holds = (fits: boolean) => () => fits
 
 function lease(): JobLease {
   return {
-    async withExclusive(_id, use) {
-      return use({
+    async withExclusive(_id, body) {
+      return body({
         lost: new AbortController().signal,
         assertHeld() {}
       })

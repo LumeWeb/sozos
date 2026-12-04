@@ -8,12 +8,12 @@ export function installTestLocks() {
       async request<T>(
         name: string,
         _options: unknown,
-        use: (lock: { name: string; mode: string } | null) => Promise<T>
+        body: (lock: { name: string; mode: string } | null) => Promise<T>
       ) {
-        if (held.has(name)) return use(null)
+        if (held.has(name)) return body(null)
         held.add(name)
         try {
-          return await use({ name, mode: 'exclusive' })
+          return await body({ name, mode: 'exclusive' })
         } finally {
           held.delete(name)
         }
