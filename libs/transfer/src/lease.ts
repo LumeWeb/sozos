@@ -5,12 +5,12 @@ export interface HeldJobLease {
 export interface JobLease {
   withExclusive<T>(
     id: string,
-    use: (held: HeldJobLease) => Promise<T>
+    body: (held: HeldJobLease) => Promise<T>
   ): Promise<T>
 }
 /** Same-origin cooperative exclusion only; no weak fallback or takeover. */
 export const browserJobLease: JobLease = {
-  async withExclusive(id, use) {
+  async withExclusive(id, body) {
     const locks = (
       globalThis as unknown as {
         navigator?: {
@@ -18,7 +18,7 @@ export const browserJobLease: JobLease = {
             request<T>(
               name: string,
               options: { ifAvailable: boolean },
-              use: (lock: unknown) => Promise<T>
+              body: (lock: unknown) => Promise<T>
             ): Promise<T>
           }
         }
@@ -37,7 +37,7 @@ export const browserJobLease: JobLease = {
         let active = true
         const closed = new AbortController()
         try {
-          return await use({
+          return await body({
             lost: closed.signal,
             assertHeld() {
               if (!active) throw new Error('Migration lease is no longer held')

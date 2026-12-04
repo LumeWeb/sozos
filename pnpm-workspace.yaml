@@ -22,6 +22,8 @@ catalog:
   '@siafoundation/sia-storage': 0.2.0
   '@storybook/react-vite': 10.6.7
   '@tailwindcss/vite': ^4.3.2
+  '@rolldown/plugin-babel': ^0.3.2
+  babel-plugin-react-compiler: 1.0.0
   '@types/node': ^26.1.0
   '@types/react': ^19.2.17
   '@types/react-dom': ^19.2.3

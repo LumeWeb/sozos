@@ -45,7 +45,8 @@
     "typescript/consistent-type-imports": "error",
     "no-nested-ternary": "error",
     "sozos/no-inline-style": "error",
-    "react/react-in-jsx-scope": "off"
+    "react/react-in-jsx-scope": "off",
+    "react/rules-of-hooks": "error"
   },
   "overrides": [
     {

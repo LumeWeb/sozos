@@ -120,11 +120,11 @@ async function fixture(root = 'root') {
   const storage = await createTransferStorage('test')
   const held = new Set<string>()
   const lease: JobLease = {
-    async withExclusive(id, use) {
+    async withExclusive(id, body) {
       if (held.has(id)) throw new Error('busy')
       held.add(id)
       try {
-        return await use({
+        return await body({
           lost: new AbortController().signal,
           assertHeld() {
             if (!held.has(id)) throw new Error('lost')

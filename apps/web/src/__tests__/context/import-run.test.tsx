@@ -106,7 +106,9 @@ describe('the copy reporting to a screen that watches it', async () => {
     expect(renders.count).toBeGreaterThan(settled)
     const reported = renders.count
     act(() => {
-      runs.publish({ progress: REPORT, plan: PLAN })
+      // A report is a fresh value each time the copy hands one over, even when the
+      // numbers have not moved.
+      runs.publish({ progress: { ...REPORT }, plan: PLAN })
     })
     // A second report of the same numbers is still a report: it arrives from the
     // copy, and this provider does not decide whether the copy had news.

@@ -41,6 +41,7 @@
   "devDependencies": {
     "@logtape/testing": "catalog:",
     "@lumeweb/sia-testing": "catalog:",
+    "@rolldown/plugin-babel": "catalog:",
     "@storybook/react-vite": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
@@ -49,6 +50,7 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/browser": "catalog:",
     "@vitest/browser-playwright": "catalog:",
+    "babel-plugin-react-compiler": "catalog:",
     "comlink": "catalog:",
     "msw": "catalog:",
     "playwright": "catalog:",

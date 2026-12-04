@@ -11,13 +11,13 @@ export function controlledLease() {
     loss,
     async withExclusive<T>(
       id: string,
-      use: (guard: { lost: AbortSignal; assertHeld(): void }) => Promise<T>
+      body: (guard: { lost: AbortSignal; assertHeld(): void }) => Promise<T>
     ) {
       if (held.has(id))
         throw new Error('This migration is already running in another tab')
       held.add(id)
       try {
-        return await use({
+        return await body({
           lost: loss.signal,
           assertHeld() {
             if (!held.has(id) || loss.signal.aborted)

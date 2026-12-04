@@ -1,6 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
+import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
-import react from '@vitejs/plugin-react'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { shipHeaders } from './vite-headers'
 
@@ -17,7 +18,16 @@ import { shipHeaders } from './vite-headers'
  * policy is also inlined into the document.
  */
 export default defineConfig({
-  plugins: [shipHeaders(), react(), tailwindcss()],
+  // React Compiler memoizes what a component reads and returns, so a render no
+  // longer depends on a person remembering every `useMemo`. The preset is React's
+  // own Babel plugin: the reference implementation, and the one whose output is
+  // what the compiler's documentation describes.
+  plugins: [
+    shipHeaders(),
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+    tailwindcss()
+  ],
   build: {
     rollupOptions: {
       input: {

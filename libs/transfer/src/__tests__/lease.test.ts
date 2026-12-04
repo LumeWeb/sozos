@@ -16,12 +16,12 @@ it('releases failed work, rejects overlap and expires the held guard after settl
       request: async (
         name: string,
         _options: unknown,
-        use: (lock: object | null) => Promise<unknown>
+        body: (lock: object | null) => Promise<unknown>
       ) => {
-        if (active.has(name)) return use(null)
+        if (active.has(name)) return body(null)
         active.add(name)
         try {
-          return await use({})
+          return await body({})
         } finally {
           active.delete(name)
         }

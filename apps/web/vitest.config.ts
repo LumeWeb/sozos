@@ -3,6 +3,8 @@ import { createRequire } from 'node:module'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { playwright } from '@vitest/browser-playwright'
+import babel from '@rolldown/plugin-babel'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
 
 // The Sia mock answers `fetch` through a service worker, and MSW keeps that
@@ -51,7 +53,15 @@ const wholeAppSpecs = readdirSync(
 ).filter((name) => name.endsWith('.test.tsx'))
 
 export default defineConfig({
-  plugins: [tailwindcss(), serveMockServiceWorker],
+  // The compiler runs here too: a component whose render depends on a fresh object
+  // per call is memoized in the build, and a suite that rendered uncompiled source
+  // would pass over exactly the regression the compiler introduces.
+  plugins: [
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+    tailwindcss(),
+    serveMockServiceWorker
+  ],
   // `/mock` and `/msw` share one runtime registry. A pre-bundled copy per entry
   // would hand the endpoint a mock it has never seen, so both are served as the
   // package ships them and the graph keeps one registry.
