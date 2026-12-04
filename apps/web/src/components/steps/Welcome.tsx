@@ -90,7 +90,7 @@ export function Welcome() {
               aria-labelledby="saved-import-entry-title"
             >
               <h2 id="saved-import-entry-title">Saved imports</h2>
-              <p>
+              <p className="mt-2 mb-4 text-sm leading-body text-ink-medium">
                 {hasIncompleteMigration
                   ? 'An import is saved in this browser. Continue it or review all your saved imports. Nothing copies until you confirm.'
                   : 'See the imports this browser is still holding on to.'}
