@@ -1,6 +1,6 @@
 import {
   SIA_OPTIMAL_DATA_BYTES,
-  type SiaStorageWriter
+  siaStorageApplication
 } from '@sozos/sia-storage'
 import { planWriteGroups } from '@sozos/transfer'
 import type { FileTransferItem, TransferItem } from '@sozos/contracts'
@@ -36,18 +36,21 @@ export interface Bin {
 }
 
 /**
- * Whether this destination can put a reviewed replacement in a shared commit.
+ * Whether a reviewed replacement shares the commit its neighbours fill.
  *
- * The coordinator builds its grouped-replacement pair from these members, so this
- * asks the same question in the same order: a grouped upload needs `writeGroup`, and
- * a delete that waits for the copy it belongs to needs both halves of `overwrite`.
+ * The answer belongs to the destination and is declared by it, not read off the
+ * writer in hand. A screen draws these bins before a session is open again, and a
+ * restored run has a plan and no writer: asking the writer there would put every
+ * replaced file in a commit of its own and take the block field off the screen for
+ * the length of the session the run itself is about to open.
+ *
+ * The coordinator asks the same question of the session it is about to use, so a
+ * destination that declares a split its session cannot perform is one whose
+ * declaration is wrong: `stageReplacement` and `removeReplaced` are installed by the
+ * writer from the one session it was given.
  */
-export function groupsReplacements(writer: SiaStorageWriter | null): boolean {
-  return (
-    !!writer?.writeGroup &&
-    !!writer.overwrite?.stageReplacement &&
-    !!writer.overwrite?.removeReplaced
-  )
+export function groupsReplacements(): boolean {
+  return siaStorageApplication.commits.groupedReplacements
 }
 
 /**

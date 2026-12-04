@@ -817,6 +817,17 @@ export class SiaStorageWriter implements FileWriter {
 
 export const siaStorageApplication = {
   name: 'sia-storage',
+  /**
+   * What this destination commits, stated by the destination rather than read off
+   * a live session.
+   *
+   * A reviewed replacement here is an upload plus a delete the session can split
+   * (`stageReplacement` then `removeReplaced`), so the upload shares the block its
+   * neighbours fill. The declaration is what a screen can ask before a session
+   * exists: a plan restored after a reload has no writer, and a screen that asked
+   * the writer would redraw every replaced file as a commit of its own.
+   */
+  commits: { groupedReplacements: true },
   create: (options?: { uploadSlabs?: () => number; rails?: () => number }) =>
     new SiaStorageWriter(options)
 }
