@@ -153,7 +153,8 @@ export function ReviewDialog({
         ? importFit({
             items: migrationPlan.items,
             observed: inventory.matches,
-            account: space.account
+            account: space.account,
+            groupedReplacements: groupsReplacements()
           })
         : null,
     [space, migrationPlan, inventory.matches]

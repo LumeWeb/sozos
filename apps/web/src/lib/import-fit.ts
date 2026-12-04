@@ -1,30 +1,35 @@
 import type {
   DestinationAccount,
-  FileResource,
   ObservedDestinationFile,
   TransferItem
 } from '@sozos/contracts'
-import { freesSpaceOnCommit, isRunnableItem } from '@sozos/transfer'
-import { forecastBlocks } from './block-forecast'
-import { BIN_LIMITS, type Bin } from './bins'
+import {
+  freesSpaceOnCommit,
+  isRunnableItem,
+  planWriteGroups
+} from '@sozos/transfer'
+import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { BIN_LIMITS, shareable } from './bins'
 
 /**
  * Whether an account can hold this import at its highest point.
  *
  * A block costs its capacity whether it holds one file or two hundred, so the
- * figure that decides the answer is pinned blocks, not file bytes. Replacements
- * are the other half: a replacement uploads before it deletes, so both copies are
- * pinned until that delete lands, and the run writes them first for exactly that
- * reason. The highest point is therefore what the replacements pin, plus whatever
- * the adds need beyond what those deletes free.
+ * figure that decides the answer is pinned blocks, not file bytes. The commits are
+ * modelled as the run will make them: the same shareable rule, the same grouping,
+ * and one step per copy the destination cannot pack. A forecast that grouped
+ * differently from the executor would answer a question about a run nobody is
+ * going to make.
  *
- * The two classes are forecast apart because the run writes them apart: each wave
- * fills its own blocks and pads its own trailing one.
+ * Replacements are the other half. A replacement uploads before it deletes, so
+ * both copies are pinned until that delete lands, and the run writes the copies
+ * that free space first for exactly that reason. Its highest point is what those
+ * commits pin, plus whatever the adds need beyond what those deletes give back.
  */
 export interface ImportFit {
   /** Bytes the run pins at its highest point, padding included. */
   peakBytes: number
-  /** Bytes the run gives back as its replacements delete. */
+  /** Bytes the run gives back as its replacements delete, in blocks. */
   freedBytes: number
   /** Bytes the account has pinned now. */
   pinnedBytes: number
@@ -38,40 +43,92 @@ export interface ImportFit {
   shortBytes: number
 }
 
-/** A runnable file as the grouping sees it. */
-function groupable(item: TransferItem): FileResource[] {
-  return item.selection.kind === 'file' ? [item.selection.file] : []
-}
-
-function pinnedOf(items: readonly TransferItem[]): number {
-  const files = items.flatMap(groupable)
-  if (!files.length) return 0
-  return forecastBlocks(
-    files.map((file) => ({ id: file.id, path: file.path, size: file.size })),
-    BIN_LIMITS
-  ).pinnedBytes
+/** One destination commit: a packed group, or a copy that keeps its own. */
+interface Step {
+  items: TransferItem[]
 }
 
 /**
- * The bytes a replaced copy holds, as the destination last described it.
+ * The commits the run will make, in the order it makes them.
  *
- * A saved replacement whose path the destination no longer lists frees nothing:
- * nobody can say what it held, and a guess here would let a run start on space it
- * will not have.
+ * The rule is the executor's: a copy that may share a commit is grouped, and
+ * everything else — a version, a replacement the destination cannot split from its
+ * delete, an empty file — keeps a commit of its own.
  */
-function freedBy(
-  item: TransferItem,
-  observed: readonly ObservedDestinationFile[]
-): number {
+function stepsOf(
+  items: readonly TransferItem[],
+  groupedReplacements: boolean
+): Step[] {
+  const runnable = items.filter(isRunnableItem)
+  const shareableItems = runnable.filter((item) =>
+    shareable(item, groupedReplacements)
+  )
+  const byId = new Map(shareableItems.map((item) => [item.id, item] as const))
+  const groups = planWriteGroups(
+    shareableItems.flatMap((item) =>
+      item.selection.kind === 'file'
+        ? [
+            {
+              id: item.id,
+              path: item.selection.file.path,
+              size: item.selection.file.size
+            }
+          ]
+        : []
+    ),
+    BIN_LIMITS
+  )
+  const placement = new Map<string, Step>()
+  for (const group of groups) {
+    const step: Step = {
+      items: group.items.map((entry) => byId.get(entry.id)!)
+    }
+    for (const member of step.items) placement.set(member.id, step)
+  }
+  const steps: Step[] = []
+  const emitted = new Set<Step>()
+  for (const item of runnable) {
+    const step = placement.get(item.id)
+    if (!step) {
+      steps.push({ items: [item] })
+      continue
+    }
+    if (emitted.has(step)) continue
+    emitted.add(step)
+    steps.push(step)
+  }
+  return steps
+}
+
+/** The blocks one commit pins: its payload rounded up, at least one. */
+function blocksOf(step: Step): number {
+  const bytes = step.items.reduce(
+    (total, item) =>
+      total + (item.selection.kind === 'file' ? item.selection.file.size : 0),
+    0
+  )
+  if (!(bytes > 0)) return 1
+  return Math.max(1, Math.ceil(bytes / SIA_OPTIMAL_DATA_BYTES))
+}
+
+function blocksIn(steps: readonly Step[]): number {
+  return steps.reduce((total, step) => total + blocksOf(step), 0)
+}
+
+/**
+ * The blocks a deleted copy gives back.
+ *
+ * A block is unpinned when nothing is left in it, so only the whole blocks the
+ * deleted copy filled by itself come back: a copy that shared its block with a
+ * neighbour gives back nothing, and crediting its bytes would admit a run on space
+ * it will not have.
+ */
+function freedBlocks(item: TransferItem, sizes: Map<string, number>): number {
   const selection = item.selection
   if (selection.kind !== 'file') return 0
-  const match = observed.find((file) => file.path === selection.file.path)
-  if (!match || !Number.isFinite(match.size) || match.size <= 0) return 0
-  const conflict = selection.conflict
-  if (conflict?.action === 'overwrite-current')
-    return conflict.observedId === match.id ? match.size : 0
-  if (conflict?.action === 'replace-if-current') return match.size
-  return 0
+  const size = sizes.get(selection.file.path)
+  if (size === undefined || !(size > 0)) return 0
+  return Math.floor(size / SIA_OPTIMAL_DATA_BYTES)
 }
 
 export function importFit(facts: {
@@ -79,19 +136,30 @@ export function importFit(facts: {
   /** What the review's destination check found, with each copy's size. */
   observed: readonly ObservedDestinationFile[]
   account: DestinationAccount
+  /** Whether the destination commits a reviewed replacement with its upload. */
+  groupedReplacements: boolean
   limits?: { maxBytes?: number; maxItems?: number }
 }): ImportFit {
-  const runnable = facts.items.filter(isRunnableItem)
-  const freeing = runnable.filter(freesSpaceOnCommit)
-  const adds = runnable.filter((item) => !freesSpaceOnCommit(item))
-  const freedBytes = freeing.reduce(
-    (total, item) => total + freedBy(item, facts.observed),
+  const steps = stepsOf(facts.items, facts.groupedReplacements)
+  // One pass over the inventory, not one per replaced file: a re-import of a
+  // library is thousands of them.
+  const sizes = new Map(
+    facts.observed.map((file) => [file.path, file.size] as const)
+  )
+  const freeing = steps.filter((step) => step.items.some(freesSpaceOnCommit))
+  const adds = steps.filter((step) => !step.items.some(freesSpaceOnCommit))
+  const freedBlocksTotal = freeing.reduce(
+    (total, step) =>
+      total +
+      step.items.reduce((sum, item) => sum + freedBlocks(item, sizes), 0),
     0
   )
-  // Replacements land first, so their blocks are pinned alongside the copies they
+  const freedBytes = freedBlocksTotal * SIA_OPTIMAL_DATA_BYTES
+  // Replacements land first, so their commits are pinned alongside the copies they
   // replace, and only what the adds need beyond that remains to be found.
   const neededBytes =
-    pinnedOf(freeing) + Math.max(0, pinnedOf(adds) - freedBytes)
+    blocksIn(freeing) * SIA_OPTIMAL_DATA_BYTES +
+    Math.max(0, blocksIn(adds) * SIA_OPTIMAL_DATA_BYTES - freedBytes)
   const { freeBytes, pinnedBytes } = facts.account
   return {
     peakBytes: pinnedBytes + neededBytes,
@@ -103,5 +171,3 @@ export function importFit(facts: {
     shortBytes: Math.max(0, neededBytes - freeBytes)
   }
 }
-
-export type { Bin }
