@@ -190,6 +190,31 @@ describe('OneDriveProvider', () => {
       expect(folder.childCount).toBe(5)
     })
 
+    it('says what the listing was asked for and what came back', async () => {
+      const logs = createLogRecorder()
+      configureSync({
+        sinks: { logs: logs.sink },
+        loggers: [
+          { category: ['logtape', 'meta'], sinks: [] },
+          { category: ['sozos'], lowestLevel: 'info', sinks: ['logs'] }
+        ]
+      })
+      provider.restoreSession(createTestSession())
+      fetchMock
+        .mockResolvedValueOnce(rootResponse())
+        // An empty folder: Graph answered a page and nothing was in it.
+        .mockResolvedValueOnce(jsonResponse({ value: [] }))
+
+      await collectItems(provider.listFolder('root'))
+
+      logs.assertLogged({
+        category: 'sozos.cloud.onedrive',
+        level: 'info',
+        properties: { asked: '"root"', pages: '1 page', answered: 0, sent: 0 }
+      })
+      resetSync()
+    })
+
     it('records the answer Graph gave beside what was read from it', async () => {
       const logs = createLogRecorder()
       configureSync({

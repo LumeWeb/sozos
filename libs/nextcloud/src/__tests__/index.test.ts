@@ -227,6 +227,39 @@ describe('Nextcloud browser WebDAV source', () => {
     expect(source.capabilities.supportsRangeRequests).toBe(false)
   })
 
+  it('says what the listing was asked for and what came back', async () => {
+    const logs = createLogRecorder()
+    configureSync({
+      sinks: { logs: logs.sink },
+      loggers: [
+        { category: ['logtape', 'meta'], sinks: [] },
+        { category: ['sozos'], lowestLevel: 'info', sinks: ['logs'] }
+      ]
+    })
+    const fetch = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Headers(init?.headers).get('Depth') === '0'
+          ? listing(rootRow())
+          : // One answer, holding the folder itself and nothing else: an empty folder.
+            listing(rootRow())
+    )
+    const source = await ready(fetch)
+
+    await collectItems(source.listFolder('root'))
+
+    logs.assertLogged({
+      category: 'sozos.cloud.nextcloud',
+      level: 'info',
+      properties: {
+        asked: '"/"',
+        pages: '1 page',
+        answered: 1,
+        sent: 0
+      }
+    })
+    resetSync()
+  })
+
   it('records the answer the DAV listing gave beside what was read from it', async () => {
     const logs = createLogRecorder()
     configureSync({

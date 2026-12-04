@@ -21,6 +21,7 @@ import {
   createAuthenticatedClient,
   isConverted,
   logListing,
+  logListingEnd,
   missingVariable,
   openOAuthPopup,
   parseCloudTimestamp,
@@ -670,7 +671,13 @@ export class DropboxProvider implements CloudProvider {
     // a loop with no end and no output: the same guard the search walk has.
     const seenCursors = new Set<string>()
     const converted: ResourceEntry[] = []
+    const asked = JSON.stringify(folder?.id ?? '')
+    let pagesRead = 0
+    let answered = 0
+    let sent = 0
     for (;;) {
+      pagesRead++
+      answered += data.entries.length
       for (const raw of data.entries) {
         const entry = metadata(raw)
         if (parentPath(entry.path_lower!) !== lower)
@@ -708,6 +715,7 @@ export class DropboxProvider implements CloudProvider {
           continue
         }
         foldedPaths.add(lowercaseForComparison(item.name))
+        sent++
         yield checkListingChild(item, parentId, ids, paths)
       }
       if (!data.has_more) break
@@ -732,8 +740,10 @@ export class DropboxProvider implements CloudProvider {
         continue
       }
       foldedPaths.add(lowercaseForComparison(item.name))
+      sent++
       yield checkListingChild(item, parentId, ids, paths)
     }
+    logListingEnd(log, 'dropbox', { asked, pages: pagesRead, answered, sent })
   }
   async describe(root: string): Promise<EndpointBinding> {
     const home = await this.#account()

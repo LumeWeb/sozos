@@ -1,4 +1,6 @@
-import { expect, it } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { expect, it, vi } from 'vitest'
 import type { CloudProvider } from '@sozos/cloud'
 import type { ResourceEntry } from '@sozos/contracts'
 import {
@@ -55,4 +57,38 @@ it('reads the new drive’s root after a switch', async () => {
   await expect
     .poll(() => container.querySelector('[data-slot="root"]')?.textContent)
     .toContain('fromSecond')
+})
+
+it('says a folder could not be listed instead of only closing it', async () => {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { recorder: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'warning', sinks: ['recorder'] }
+    ]
+  })
+  const refusing = {
+    name: 'synthetic',
+    listFolder: () =>
+      // A generator that yields nothing and fails first: the drive refused the
+      // folder before the first entry arrived.
+      (async function* () {
+        await Promise.reject(new Error('Drive list is incomplete'))
+        yield* []
+      })()
+  } as unknown as CloudProvider
+
+  render(<Probe provider={refusing} />)
+
+  await vi.waitFor(() =>
+    logs.assertLogged({
+      category: 'sozos.app.ui',
+      level: 'warning',
+      message: /could not be listed: "Drive list is incomplete"/,
+      properties: { path: '/', message: 'Drive list is incomplete' }
+    })
+  )
+  expect(listing.rootError).toBe(true)
+  resetSync()
 })

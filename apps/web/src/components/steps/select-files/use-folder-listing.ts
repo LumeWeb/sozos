@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { getLogger } from '@logtape/logtape'
 import type { CloudProvider } from '@sozos/cloud'
 import type { FolderResource, ResourceEntry } from '@sozos/contracts'
+
+const log = getLogger(['sozos', 'app', 'ui'])
 
 /**
  * What has been read from the source so far, and nothing about what is picked.
@@ -103,7 +106,13 @@ export function useFolderListing(
           cache.current.set(folder.id, children)
           setItems(new Map(cache.current))
         }
-      } catch {
+      } catch (cause) {
+        // The screen says the drive has nothing to show; the message the drive gave
+        // is the only thing that tells that apart from a folder it failed to list.
+        log.warning('the folder {path} could not be listed: {message}', {
+          path: folder.path,
+          message: cause instanceof Error ? cause.message : String(cause)
+        })
         if (turn === epoch.current) {
           if (folder.id === ROOT.id) setRootError(true)
           // A folder that would not list is closed again: an open folder with

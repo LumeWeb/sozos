@@ -29,6 +29,7 @@ import type {
 import {
   createAuthenticatedClient,
   logListing,
+  logListingEnd,
   missingVariable,
   parseCloudTimestamp,
   SIGN_IN_CANCELLED,
@@ -579,6 +580,8 @@ export class OneDriveProvider implements CloudProvider {
     // is only followed inside Graph. The search walk says the same thing; a
     // listing that skipped it would hand the session to whatever answered.
     const pages = new Set<string>()
+    let answered = 0
+    let sent = 0
 
     while (url) {
       if (!url.startsWith(`${GRAPH_BASE}/me/drive/`))
@@ -600,6 +603,7 @@ export class OneDriveProvider implements CloudProvider {
 
       // oxlint-disable-next-line no-await-in-loop
       const data = (await response.json()) as DriveItemResponse
+      answered += data.value.length
 
       for (const item of data.value) {
         // Remote references (including Personal Vault) are outside this drive's
@@ -622,11 +626,18 @@ export class OneDriveProvider implements CloudProvider {
             throw new Error('OneDrive root listing has an unexpected parent')
           child.parentId = 'root'
         }
+        sent++
         yield checkListingChild(child, folderId, ids, paths)
       }
 
       url = data['@odata.nextLink'] ?? null
     }
+    logListingEnd(log, 'onedrive', {
+      asked: JSON.stringify(folderId),
+      pages: pages.size,
+      answered,
+      sent
+    })
   }
 
   async describe(root: string): Promise<EndpointBinding> {

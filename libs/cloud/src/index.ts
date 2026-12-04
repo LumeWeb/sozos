@@ -7,7 +7,7 @@ export {
   isConverted
 } from './converted-bytes'
 export type { AuthenticatedClientOptions, KyInstance, Options } from './client'
-export { asRead, asSent, logListing } from './listing'
+export { asRead, asSent, logListing, logListingEnd } from './listing'
 export { inspectSelectedFile, parseCloudTimestamp } from './media'
 export type { InspectableSource } from './media'
 export {
