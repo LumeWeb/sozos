@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { ByteTransferPlan, TransferProgress } from '@sozos/contracts'
 import type { PreviewStates } from '@/lib/thumbnail-jobs'
 import { RunControls } from './RunControls'
@@ -36,7 +37,8 @@ export function RunCard({
   previewStates,
   groupedReplacements,
   onPause,
-  onContinue
+  onContinue,
+  storage
 }: {
   phase: RunPhase
   counts: RunCounts
@@ -57,6 +59,8 @@ export function RunCard({
   groupedReplacements: boolean
   onPause: () => void
   onContinue: () => void
+  /** The destination's own figures, rendered under the counts. */
+  storage?: ReactNode
 }) {
   return (
     <div className="rounded-xl border border-border bg-card p-pad shadow-panel">
@@ -70,6 +74,7 @@ export function RunCard({
         bytesTotal={bytesTotal}
         rate={rate}
         previews={previews}
+        storage={storage}
       />
       <RunControls phase={phase} onPause={onPause} onContinue={onContinue} />
       <div className="my-6 h-px bg-line-soft" />

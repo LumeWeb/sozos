@@ -18,12 +18,15 @@ import { plural } from '@/lib/many'
 export function StorageUse({
   account,
   fit,
-  replaced
+  replaced,
+  appName
 }: {
   account: DestinationAccount
   fit: ImportFit
   /** How many reviewed files replace an existing copy. */
   replaced: number
+  /** The connected app's own name, as the session reports it. */
+  appName: string
 }) {
   const limit = Math.max(account.limitBytes, 1)
   const pinnedPercent = percentOf(fit.pinnedBytes, limit)
@@ -31,12 +34,12 @@ export function StorageUse({
   return (
     <section
       data-slot="storage-use"
-      aria-label="Your Sia storage"
+      aria-label={`Your ${appName} storage`}
       className="mb-4.5 rounded-note border border-line bg-panel-soft px-3.5 py-3"
     >
       <div className="flex items-baseline justify-between gap-2.5">
         <span className="text-2xs font-semibold tracking-wide text-ink-faint uppercase">
-          Your Sia storage
+          Your {appName} storage
         </span>
         <span
           data-slot="storage-figures"
@@ -75,7 +78,8 @@ export function StorageUse({
           className="m-0 text-xs leading-body text-warn-ink"
         >
           This import needs {formatBytes(fit.shortBytes)} more than the account
-          has free. Free that much in your Sia app, or skip files in the review.
+          has free. Free that much in your {appName} app, or skip files in the
+          review.
         </p>
       )}
     </section>

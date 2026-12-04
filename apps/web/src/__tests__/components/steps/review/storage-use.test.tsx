@@ -29,8 +29,10 @@ const account = {
 }
 
 it('states what is free and what the import takes of it', async () => {
-  await render(<StorageUse account={account} fit={fit()} replaced={240} />)
-  const section = page.getByRole('region', { name: 'Your Sia storage' })
+  await render(
+    <StorageUse account={account} fit={fit()} replaced={240} appName="Pinner" />
+  )
+  const section = page.getByRole('region', { name: 'Your Pinner storage' })
   await expect.element(section).toBeVisible()
   await expect.element(section.getByText('12 GB free')).toBeVisible()
   await expect.element(section.getByText(/of 20 GB/)).toBeVisible()
@@ -56,6 +58,7 @@ it('says the shortfall where the numbers are', async () => {
         shortBytes: 3 * gib
       })}
       replaced={0}
+      appName="Pinner"
     />
   )
   await expect.element(page.getByRole('alert')).toBeVisible()
@@ -68,7 +71,12 @@ it('says the shortfall where the numbers are', async () => {
 
 it('says a replaced copy that shared its block frees nothing', async () => {
   await render(
-    <StorageUse account={account} fit={fit({ freedBytes: 0 })} replaced={12} />
+    <StorageUse
+      account={account}
+      fit={fit({ freedBytes: 0 })}
+      replaced={12}
+      appName="Pinner"
+    />
   )
   await expect
     .element(page.getByText(/a copy that shared its block frees nothing/))

@@ -4,6 +4,11 @@ import { useImportRun, useMigration } from '@/context'
 import { ImportStage } from '../ImportStage'
 import { RunCard } from './RunCard'
 import { RunNotices } from './RunNotices'
+import { StorageLine } from './StorageLine'
+import {
+  accountOf,
+  useDestinationAccount
+} from '@/components/steps/review/use-destination-account'
 import {
   countPreviews,
   countRun,
@@ -32,6 +37,8 @@ import { groupsReplacements } from '@/lib/bins'
 export function TransferProgress() {
   const {
     migrationError,
+    destinationWriter,
+    importSpace,
     isExecuting,
     previewStates,
     dismissIncompleteMigration,
@@ -61,6 +68,24 @@ export function TransferProgress() {
   const percent = importItems.length
     ? Math.round((counts.confirmed / importItems.length) * 100)
     : 0
+  // Read when the screen opens, and read again once the copies are done: a figure
+  // from before the run would describe an account the run has already changed.
+  const account = accountOf(
+    useDestinationAccount(
+      destinationWriter,
+      phase === RunPhase.Complete ? 1 : 0
+    )
+  )
+  const destinationName = destinationWriter?.getAppMeta().name ?? 'Destination'
+  const storage =
+    account && phase !== RunPhase.Nothing ? (
+      <StorageLine
+        appName={destinationName}
+        freeBytes={account.freeBytes}
+        limitBytes={account.limitBytes}
+        freedBytes={importSpace?.freedBytes ?? 0}
+      />
+    ) : undefined
 
   const notices = (
     <RunNotices
@@ -117,6 +142,7 @@ export function TransferProgress() {
             previewStates={previewStates}
             onPause={pauseImport}
             onContinue={continueImport}
+            storage={storage}
           />
           {notices}
         </>

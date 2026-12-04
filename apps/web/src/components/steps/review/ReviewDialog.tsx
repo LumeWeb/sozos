@@ -271,6 +271,7 @@ export function ReviewDialog({
                 account={account}
                 fit={fit}
                 replaced={choices.replaced.length}
+                appName={destination}
               />
             )}
 
