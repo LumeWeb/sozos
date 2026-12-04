@@ -15,7 +15,9 @@ const SEARCH_LIMIT = 500
 const DEBOUNCE_MS = 300
 
 export type SearchResult = {
+  /** The name this answer was found for, and the drive that found it. */
   query: string
+  provider: CloudProvider | null
   files: FileResource[]
   error?: string
 }
@@ -55,11 +57,13 @@ export function useFileSearch(
               `More than ${SEARCH_LIMIT} files matched. Try a more specific name.`
             )
         }
-        if (!controller.signal.aborted) setResult({ query, files })
+        if (!controller.signal.aborted)
+          setResult({ query, provider: sourceProvider, files })
       })().catch((cause) => {
         if (!controller.signal.aborted)
           setResult({
             query,
+            provider: sourceProvider,
             files: [],
             error: messageOf(cause)
           })
@@ -71,7 +75,10 @@ export function useFileSearch(
     }
   }, [query, sourceProvider])
 
-  // A result belongs to the name it was found for: the previous answer stops being
-  // the answer the moment the name changes, without a render spent clearing it.
-  return result && result.query === query ? result : null
+  // A result belongs to the name it was found for, on the drive that found it: the
+  // previous answer stops being the answer the moment either changes, without a
+  // render spent clearing it.
+  return result && result.query === query && result.provider === sourceProvider
+    ? result
+    : null
 }

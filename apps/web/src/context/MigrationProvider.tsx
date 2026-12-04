@@ -32,7 +32,7 @@ import { ImportRunProvider } from './migration/import-run'
 import type { RunSlice, TransferItemResults } from './migration/run'
 import { useSavedImports } from './migration/saved'
 import type { SavedSlice } from './migration/saved'
-import { commitFitsInThisEnvironment } from '@/lib/commit-probe'
+import { environmentHoldsACommit } from '@/lib/commit-probe'
 import type { ImportFit } from '@/lib/import-fit'
 import { startAnswer } from './migration/start-refusal'
 import type { StartAnswer } from './migration/start-refusal'
@@ -130,7 +130,7 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
   const [commitFits, setCommitFits] = useState(true)
   useEffect(() => {
     const timer = window.setTimeout(
-      () => setCommitFits(commitFitsInThisEnvironment()),
+      () => setCommitFits(environmentHoldsACommit()),
       0
     )
     return () => window.clearTimeout(timer)

@@ -80,9 +80,13 @@ export function useDestinationInventory({
       .filter((item) => isRunnableItem(item))
       .map((item) => item.selection.file.path) ?? []
   )
-  // The files the last answer named stay readable while the next read runs: a row
-  // does not stop being "already there" because a second look is in flight.
-  const held = answer?.inventory.matches ?? NO_MATCHES
+  // The files the last answer named stay readable while the next read runs — but
+  // only for the plan and the destination that answer was about: another drive's
+  // file list is not this drive's "already there".
+  const held =
+    answer && answer.ask.plan === plan && answer.ask.writer === writer
+      ? answer.inventory.matches
+      : NO_MATCHES
   const checking = useMemo<Inventory>(
     () => ({ state: InventoryState.Checking, matches: held }),
     [held]
