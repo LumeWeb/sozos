@@ -2,6 +2,8 @@ import type { CloudProvider } from '@sozos/cloud'
 import type { ByteTransferPlan, SiaPackedWriter } from '@sozos/contracts'
 import type { SiaStorageWriter } from '@sozos/sia-storage'
 import type { TransferCoordinator } from '@sozos/transfer'
+import { formatBytes } from '@/lib/utils'
+import type { ImportFit } from '@/lib/import-fit'
 
 /**
  * The one answer to "may a copy start".
@@ -40,6 +42,24 @@ export interface StartFacts {
    * claimed. False only when the probe could not commit a block's worth.
    */
   commitFits: boolean
+  /**
+   * The reviewed run measured against the account it writes to.
+   *
+   * Null when nobody could read the account: no answer is not the same as a
+   * refusal, so the write stays the authority.
+   */
+  space: ImportFit | null
+}
+
+/**
+ * What a person can do about an import that will not fit.
+ *
+ * The shortfall is the number they act on, so it leads, and the two ways out are
+ * named: free that much, or leave files out of the review.
+ */
+export function importFitRefusal(fit: ImportFit): string {
+  const short = formatBytes(fit.shortBytes)
+  return `This import is ${short} larger than your Sia storage has free. Free ${short} in your Sia app, or skip files in the review. Nothing has been uploaded or deleted.`
 }
 
 export const START_REFUSALS = {
@@ -82,6 +102,10 @@ export function startAnswer(facts: StartFacts): StartAnswer {
     return { ok: false, reason: START_REFUSALS.destination }
   if (!facts.engine) return { ok: false, reason: START_REFUSALS.engine }
   if (!facts.plan) return { ok: false, reason: START_REFUSALS.plan }
+  // The reviewed run against the account it writes to, before the device: a
+  // person can free space or pick fewer files, and can do neither about memory.
+  if (facts.space && !facts.space.fits)
+    return { ok: false, reason: importFitRefusal(facts.space) }
   // Last, because it is the least actionable: everything else on the list is a
   // thing to connect or review, and this one is a thing the device cannot do.
   if (!facts.commitFits) return { ok: false, reason: START_REFUSALS.device }

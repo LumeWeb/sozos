@@ -41,6 +41,7 @@ vi.mock('@/context', () => ({
     startMigration: vi.fn(async () => {}),
     finishReview: store.finishReview,
     // This file is about finishing; the start side is answered by its own test.
+    setImportSpace: vi.fn(),
     startAnswer: { ok: true }
   })
 }))

@@ -21,6 +21,7 @@ import type { PreviewsSlice } from './previews'
 import type { SavedSlice } from './saved'
 import type { SelectionSlice } from './selection'
 import { startAnswer } from './start-refusal'
+import type { ImportFit } from '@/lib/import-fit'
 
 /** The results a run reports per item, as the engine publishes them. */
 export type TransferItemResults = Awaited<
@@ -82,6 +83,14 @@ export interface RunSlice {
   ) => Promise<TransferItemResults>
   beginResume: (jobId?: string) => Promise<void>
   leaveResume: () => Promise<void>
+  /**
+   * The reviewed run measured against the account it writes to.
+   *
+   * The review measures it, because only the review has the destination's answer
+   * with each replaced copy's size. Null until it has.
+   */
+  importSpace: ImportFit | null
+  setImportSpace: (fit: ImportFit | null) => void
 }
 
 /**
@@ -162,6 +171,7 @@ export function useMigrationRun(options: {
   // stop was asked for of it, and which checkpoint the status screen is about.
   // The job id outlives the run, because the screen that reports a finished
   // import is the same screen that watched it.
+  const [importSpace, setImportSpace] = useState<ImportFit | null>(null)
   const [isExecuting, setIsExecuting] = useState(false)
   const [pauseRequested, setPauseRequested] = useState(false)
   const [transferJobId, setTransferJobId] = useState<string | null>(null)
@@ -296,7 +306,8 @@ export function useMigrationRun(options: {
       engine,
       plan: migrationPlan,
       running: running.current || !!engine?.isActive(),
-      commitFits
+      commitFits,
+      space: importSpace
     })
     if (!answer.ok) throw new Error(answer.reason)
     // The answer vouched for these, so the callback uses its copies and not
@@ -405,6 +416,7 @@ export function useMigrationRun(options: {
     isPreviewResuming,
     migrationPlan,
     selectedFiles,
+    importSpace,
     makePreviews,
     client,
     setTransferPlan,
@@ -462,6 +474,8 @@ export function useMigrationRun(options: {
     cancelImport,
     startMigration,
     beginResume,
-    leaveResume
+    leaveResume,
+    importSpace,
+    setImportSpace
   }
 }

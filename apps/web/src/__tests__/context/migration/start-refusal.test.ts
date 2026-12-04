@@ -31,6 +31,7 @@ function facts(overrides: Partial<StartFacts> = {}): StartFacts {
     plan: { id: 'plan' } as ByteTransferPlan,
     running: false,
     commitFits: true,
+    space: null,
     ...overrides
   }
 }
@@ -62,7 +63,8 @@ it('refuses a run that is already going before anything else', () => {
         engine: null,
         plan: null,
         running: true,
-        commitFits: true
+        commitFits: true,
+        space: null
       })
     )
   ).toBe(START_REFUSALS.running)
@@ -106,4 +108,26 @@ it('refuses a device that cannot hold a block, and says it last', () => {
   expect(reason(startAnswer(facts({ plan: null, commitFits: false })))).toBe(
     START_REFUSALS.plan
   )
+})
+
+it('refuses an import the account cannot hold, and says how much it is short', () => {
+  // The review measured the run against the account it is about to write to. A
+  // start that would run out of quota mid-copy is refused at the door instead.
+  const fit = {
+    peakBytes: 10,
+    freedBytes: 0,
+    pinnedBytes: 6,
+    freeBytes: 2,
+    neededBytes: 4,
+    fits: false,
+    shortBytes: 2
+  }
+  expect(reason(startAnswer(facts({ space: fit })))).toMatch(/2 B larger/)
+  expect(reason(startAnswer(facts({ space: fit })))).toMatch(/skip/i)
+})
+
+it('lets the run start when nothing could measure it', () => {
+  // No account read is not the same answer as "it does not fit": the write itself
+  // is the authority when nobody could ask.
+  expect(startAnswer(facts({ space: null })).ok).toBe(true)
 })
