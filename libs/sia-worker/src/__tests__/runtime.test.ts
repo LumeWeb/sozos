@@ -206,3 +206,139 @@ it('records the host a connect attempt went to', async () => {
     message: /sia\.example/
   })
 })
+
+it('lets two writes run at once instead of calling the second one busy', async () => {
+  // Two bins in flight is the whole point of the run's rails: the SDK keeps each
+  // packed upload's state to itself, so a second write is work, not a refusal.
+  const started: string[] = []
+  const releases: (() => void)[] = []
+  const writePacked = vi.fn(
+    async (_data: ReadableStream, metadata: PackedMetadataDraft) => {
+      started.push(metadata.name)
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return { success: true as const, objectId: `object-${metadata.name}` }
+    }
+  )
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => ({ writePacked }),
+      reconnect: async () => ({ writePacked })
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  const { id: session } = await api.register(connection.connectionId, 'phrase')
+
+  const one = api.writePacked(
+    session,
+    new ReadableStream(),
+    { ...draft, name: 'one.bin' },
+    { dataShards: 1, parityShards: 1 }
+  )
+  const two = api.writePacked(
+    session,
+    new ReadableStream(),
+    { ...draft, name: 'two.bin' },
+    { dataShards: 1, parityShards: 1 }
+  )
+
+  await vi.waitFor(() => expect(started).toEqual(['one.bin', 'two.bin']))
+  for (const release of releases) release()
+  const results = await Promise.all([one, two])
+  expect(results.map((result) => result.success)).toEqual([true, true])
+  await api.retire()
+})
+
+it('echoes the identifier a write asked with, so a second upload is not its report', async () => {
+  const posted: unknown[] = []
+  vi.stubGlobal('postMessage', (message: unknown) => posted.push(message))
+  const writePacked = vi.fn(
+    async (
+      _data: ReadableStream,
+      metadata: PackedMetadataDraft,
+      options: { onSending?(progress: unknown): void }
+    ) => {
+      options.onSending?.({
+        parts: 1,
+        totalParts: 2,
+        bytes: 1,
+        totalBytes: 2,
+        elapsedMs: 1
+      })
+      return { success: true as const, objectId: `object-${metadata.name}` }
+    }
+  )
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => ({ writePacked }),
+      reconnect: async () => ({ writePacked })
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  const { id: session } = await api.register(connection.connectionId, 'phrase')
+
+  await api.writePacked(
+    session,
+    new ReadableStream(),
+    { ...draft, name: 'one.bin' },
+    { dataShards: 1, parityShards: 1, progress: 'upload-one' }
+  )
+
+  expect(posted).toHaveLength(1)
+  expect(posted[0]).toMatchObject({ sozosSendingId: 'upload-one' })
+  await api.retire()
+  vi.unstubAllGlobals()
+})
+
+it('retires through an operation that failed while retirement began', async () => {
+  // A describe that saw a changed account is that call's answer, not a cleanup
+  // failure: retirement waits for it and still settles.
+  const writePacked = vi.fn()
+  const describe = vi.fn(async () => {
+    throw new Error('The connected Sia account changed.')
+  })
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => ({ writePacked, describe }),
+      reconnect: async () => ({ writePacked, describe })
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  const { id: session } = await api.register(connection.connectionId, 'phrase')
+
+  const failed = api.describe(session).catch((error: Error) => error.message)
+  await expect(api.retire()).resolves.toBeUndefined()
+  expect(await failed).toContain('changed')
+})

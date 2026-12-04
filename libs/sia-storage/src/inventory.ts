@@ -102,6 +102,9 @@ function readVersion(
  */
 const log = getLogger(['sozos', 'sia', 'storage'])
 
+/** Settled, whatever it settled as. */
+function noop(): void {}
+
 export function createSiaInventoryScanner(
   read: (
     cursor: SiaInventoryCursor | null,
@@ -119,118 +122,158 @@ export function createSiaInventoryScanner(
     throw new Error('Invalid Sia Storage inventory scan limit')
   let byObject = new Map<string, SiaExistingVersion>()
   let cursor: SiaInventoryCursor | null = null
-  let busy = false
+  /**
+   * The scan reading now, and the one queued behind it.
+   *
+   * Two bins can be in the air at once, and both ask what the destination holds
+   * before they write. A caller that arrives before the queued scan reads shares
+   * its answer: that scan starts after the one running, so nothing the caller asked
+   * about is older than the ask. A caller arriving later gets a scan of its own,
+   * queued in turn, so a burst of questions costs at most one scan per wave rather
+   * than one per caller.
+   */
+  type Scan = {
+    promise: Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>>
+    /** True once it is reading, which closes the window to join it. */
+    started: boolean
+  }
+  let running: Scan | undefined
+  let pending: Scan | undefined
   return {
-    async refresh(
+    refresh(
       verify?: () => Promise<void>
     ): Promise<ReadonlyMap<string, readonly SiaExistingVersion[]>> {
-      if (busy) {
-        // Routine re-entrancy, and the reason a listing call returned nothing new.
+      const joinable = pending
+      if (joinable && !joinable.started) {
+        // Routine re-entrancy, and the same answer to the same question.
         log.debug('an inventory refresh was asked for while one was running')
-        throw new Error('Sia Storage inventory refresh already in progress')
+        return joinable.promise
       }
-      busy = true
+      const after = running
       const startedAt = Date.now()
       let pageCount = 0
       let eventCount = 0
-      try {
-        const staged = new Map(byObject)
-        let nextCursor = cursor
-        let complete = false
-        for (let page = 0; page < maxPages; page++) {
-          // One page at a time: the next read carries the cursor this one returned.
-          // oxlint-disable-next-line no-await-in-loop
-          const pageEvents = await read(nextCursor, pageSize)
-          pageCount++
-          eventCount += pageEvents.length
-          let lastCursor: SiaInventoryCursor | null = null
+      const scan = { started: false } as Scan
+      // Started on a microtask, so the scan is published before the body can fail: a
+      // port that throws synchronously would otherwise clear a marker that had not
+      // been set yet, and that rejection would answer every later call.
+      scan.promise = Promise.resolve().then(
+        async (): Promise<
+          ReadonlyMap<string, readonly SiaExistingVersion[]>
+        > => {
           try {
-            if (pageEvents.length > pageSize)
-              throw new Error('Invalid Sia Storage inventory page')
-            for (const event of pageEvents) {
-              let object: SiaEventSummary['object']
+            if (after) await after.promise.then(noop, noop)
+            scan.started = true
+            running = scan
+            if (after)
+              log.debug(
+                'an inventory refresh was asked for while one was running'
+              )
+            const staged = new Map(byObject)
+            let nextCursor = cursor
+            let complete = false
+            for (let page = 0; page < maxPages; page++) {
+              // One page at a time: the next read carries the cursor this one returned.
+              // oxlint-disable-next-line no-await-in-loop
+              const pageEvents = await read(nextCursor, pageSize)
+              pageCount++
+              eventCount += pageEvents.length
+              let lastCursor: SiaInventoryCursor | null = null
               try {
-                object = event.object
-                const id = event.id
-                const updatedAt = event.updatedAt
-                if (!id || !Number.isFinite(updatedAt.getTime()))
-                  throw new Error('Invalid Sia Storage inventory event')
-                if (event.deleted) staged.delete(id)
-                else if (!object)
-                  throw new Error('Incomplete Sia Storage inventory event')
-                else {
-                  const version = readVersion(id, object.metadata)
-                  if (version) staged.set(id, version)
-                  else staged.delete(id)
+                if (pageEvents.length > pageSize)
+                  throw new Error('Invalid Sia Storage inventory page')
+                for (const event of pageEvents) {
+                  let object: SiaEventSummary['object']
+                  try {
+                    object = event.object
+                    const id = event.id
+                    const updatedAt = event.updatedAt
+                    if (!id || !Number.isFinite(updatedAt.getTime()))
+                      throw new Error('Invalid Sia Storage inventory event')
+                    if (event.deleted) staged.delete(id)
+                    else if (!object)
+                      throw new Error('Incomplete Sia Storage inventory event')
+                    else {
+                      const version = readVersion(id, object.metadata)
+                      if (version) staged.set(id, version)
+                      else staged.delete(id)
+                    }
+                    lastCursor = { id, after: updatedAt }
+                  } finally {
+                    object?.free?.()
+                  }
                 }
-                lastCursor = { id, after: updatedAt }
               } finally {
-                object?.free?.()
+                // Later events on a failed page also hold native handles.
+                for (const event of pageEvents) event.free?.()
               }
+              if (pageEvents.length < pageSize) {
+                if (lastCursor) nextCursor = lastCursor
+                complete = true
+                break
+              }
+              if (
+                !lastCursor ||
+                (nextCursor &&
+                  lastCursor.id === nextCursor.id &&
+                  lastCursor.after.getTime() === nextCursor.after.getTime())
+              ) {
+                log.warning(
+                  'the destination inventory stopped advancing at {cursor} on page {pages}',
+                  {
+                    cursor: lastCursor?.id ?? nextCursor?.id ?? 'unknown',
+                    pages: pageCount,
+                    events: eventCount
+                  }
+                )
+                throw new Error('Sia Storage inventory cursor did not advance')
+              }
+              nextCursor = lastCursor
             }
-          } finally {
-            // Later events on a failed page also hold native handles.
-            for (const event of pageEvents) event.free?.()
-          }
-          if (pageEvents.length < pageSize) {
-            if (lastCursor) nextCursor = lastCursor
-            complete = true
-            break
-          }
-          if (
-            !lastCursor ||
-            (nextCursor &&
-              lastCursor.id === nextCursor.id &&
-              lastCursor.after.getTime() === nextCursor.after.getTime())
-          ) {
-            log.warning(
-              'the destination inventory stopped advancing at {cursor} on page {pages}',
+            if (!complete) {
+              log.warning(
+                'the destination inventory reached its {limit}-page limit after {pages} pages',
+                { limit: maxPages, pages: pageCount, events: eventCount }
+              )
+              throw new Error(
+                'Sia Storage inventory incomplete: scan limit reached'
+              )
+            }
+            await verify?.()
+            byObject = staged
+            cursor = nextCursor
+            const files = new Map<string, Map<string, SiaExistingVersion>>()
+            for (const version of byObject.values()) {
+              const versions =
+                files.get(version.path) ?? new Map<string, SiaExistingVersion>()
+              versions.set(version.metadataId, version)
+              files.set(version.path, versions)
+            }
+            // Counted from the map this refresh already built: a second walk over the
+            // inventory to count its paths is work the default level never reads.
+            log.info(
+              'the destination inventory refreshed: {events} events in {pages} pages over {ms}ms',
               {
-                cursor: lastCursor?.id ?? nextCursor?.id ?? 'unknown',
                 pages: pageCount,
-                events: eventCount
+                events: eventCount,
+                files: files.size,
+                ms: Date.now() - startedAt
               }
             )
-            throw new Error('Sia Storage inventory cursor did not advance')
+            return new Map(
+              [...files].map(([path, versions]) => [
+                path,
+                [...versions.values()]
+              ])
+            )
+          } finally {
+            if (running === scan) running = undefined
+            if (pending === scan) pending = undefined
           }
-          nextCursor = lastCursor
         }
-        if (!complete) {
-          log.warning(
-            'the destination inventory reached its {limit}-page limit after {pages} pages',
-            { limit: maxPages, pages: pageCount, events: eventCount }
-          )
-          throw new Error(
-            'Sia Storage inventory incomplete: scan limit reached'
-          )
-        }
-        await verify?.()
-        byObject = staged
-        cursor = nextCursor
-        const files = new Map<string, Map<string, SiaExistingVersion>>()
-        for (const version of byObject.values()) {
-          const versions =
-            files.get(version.path) ?? new Map<string, SiaExistingVersion>()
-          versions.set(version.metadataId, version)
-          files.set(version.path, versions)
-        }
-        // Counted from the map this refresh already built: a second walk over the
-        // inventory to count its paths is work the default level never reads.
-        log.info(
-          'the destination inventory refreshed: {events} events in {pages} pages over {ms}ms',
-          {
-            pages: pageCount,
-            events: eventCount,
-            files: files.size,
-            ms: Date.now() - startedAt
-          }
-        )
-        return new Map(
-          [...files].map(([path, versions]) => [path, [...versions.values()]])
-        )
-      } finally {
-        busy = false
-      }
+      )
+      pending = scan
+      return scan.promise
     }
   }
 }

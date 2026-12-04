@@ -14,8 +14,9 @@ type InventoryReader = {
   ) => Promise<readonly ObservedDestinationFile[]>
 }
 
-// The SDK allows one inventory read at a time. A changed review key may start a new
-// Query observation before its previous read finishes; neither result authorizes writes.
+// A changed review key may start a new observation before the previous read
+// finishes, and neither result authorizes writes. One read at a time keeps the
+// destination's answer to the newest question rather than to whichever replied.
 const pendingReads = new WeakMap<InventoryReader, Promise<void>>()
 
 export async function inspectReviewDestination(

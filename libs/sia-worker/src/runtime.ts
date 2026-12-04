@@ -31,6 +31,9 @@ import type { ConnectionId, SessionId } from './addresses'
 
 const log = getLogger(['sozos', 'sia', 'access'])
 
+/** Settled, whatever it settled as. */
+function noop(): void {}
+
 /** The host of an endpoint, because the port and path say nothing a report needs. */
 function hostOf(endpoint: string): string {
   try {
@@ -106,6 +109,8 @@ export function createWorkerApi<
   let busy = false
   let retiring = false
   let active: Promise<void> | undefined
+  /** Session work in flight, so retirement waits for every call it admitted. */
+  const running = new Set<Promise<unknown>>()
   let retirement: Promise<void> | undefined
   const incomingWrites = new Set<Promise<unknown>>()
   function assertOpen() {
@@ -125,18 +130,31 @@ export function createWorkerApi<
    * A function cannot cross the RPC boundary: the worker keeps the callback, and the
    * screen listens for plain messages.
    */
-  function reportSending(progress: SendingProgress): void {
+  function reportSending(progressId: string, progress: SendingProgress): void {
     try {
       ;(
         globalThis as unknown as { postMessage?: (message: unknown) => void }
-      ).postMessage?.({ sozosSending: progress })
+      ).postMessage?.({ sozosSending: progress, sozosSendingId: progressId })
     } catch {
       /* a tab that is not listening costs nothing */
     }
   }
-  /** Options as the writer should see them, with progress attached here. */
+  /**
+   * Options as the writer should see them, with progress attached here.
+   *
+   * The reports travel as worker messages, and two commits can be in the air at
+   * once: the identifier the transport asked with is echoed back so each sink sees
+   * its own upload rather than the other one's shards.
+   */
   function observed<O extends object | undefined>(options: O): O {
-    return { ...options, onSending: reportSending } as O
+    const { progress: progressId, ...rest } = (options ?? {}) as O & {
+      progress?: string
+    }
+    return {
+      ...rest,
+      onSending: (progress: SendingProgress) =>
+        reportSending(progressId ?? '', progress)
+    } as O
   }
   async function own<T>(work: () => Promise<T>): Promise<T> {
     assertOpen()
@@ -153,6 +171,21 @@ export function createWorkerApi<
       active = undefined
       release()
     }
+  }
+  /**
+   * Runs session work without asking the destination to take turns.
+   *
+   * The SDK keeps each packed upload's slab buffer and limiter to itself, and the
+   * access library hands a session out as a lease, so two writes are two uploads.
+   * The device's rail count already bounds how many the memory can hold.
+   */
+  async function admitted<T>(work: () => Promise<T>): Promise<T> {
+    assertOpen()
+    const started = (async () => work())()
+    running.add(started)
+    const forget = () => running.delete(started)
+    void started.then(forget, forget)
+    return started
   }
   function connection(id: ConnectionId) {
     const found = connections.get(id)
@@ -323,7 +356,7 @@ export function createWorkerApi<
       }
     },
     describe(id) {
-      return own(() =>
+      return admitted(() =>
         session(id).access.withSession((value) => {
           if (!value.describe)
             throw new Error('SDK verified binding unavailable')
@@ -333,7 +366,7 @@ export function createWorkerApi<
     },
     inspectExisting(id, paths) {
       const selected = structuredClone(paths)
-      return own(() =>
+      return admitted(() =>
         session(id).access.withSession((value) => {
           if (!value.inspectExisting)
             throw new Error('Sia Storage destination inventory unavailable')
@@ -342,7 +375,7 @@ export function createWorkerApi<
       )
     },
     deleteObject(id, objectId) {
-      return own(() =>
+      return admitted(() =>
         session(id).access.withSession((value) => {
           if (!value.deleteObject)
             throw admissionRejected('Sia object deletion unavailable')
@@ -351,7 +384,7 @@ export function createWorkerApi<
       )
     },
     inspectReference(sourceId, destinationId, objectId) {
-      return own(() =>
+      return admitted(() =>
         session(sourceId).access.withSession((source) =>
           session(destinationId).access.withSession(async (destination) => {
             await referenceBindings(source, destination)
@@ -377,7 +410,7 @@ export function createWorkerApi<
     },
     copyReference(sourceId, destinationId, bindings, descriptor, policy) {
       const reviewed = structuredClone({ bindings, descriptor, policy })
-      return own(() =>
+      return admitted(() =>
         session(sourceId).access.withSession((source) =>
           session(destinationId).access.withSession((destination) =>
             copyReference(
@@ -395,7 +428,7 @@ export function createWorkerApi<
       const writing = (async () => {
         let reason: unknown = new Error('Sia write settled before source EOF')
         try {
-          const result = await own(() =>
+          const result = await admitted(() =>
             session(id).access.withSession((writer) => {
               if (!writer.writePacked)
                 throw admissionRejected(
@@ -430,7 +463,7 @@ export function createWorkerApi<
           'Sia grouped write settled before every source reached EOF'
         )
         try {
-          const results = await own(() =>
+          const results = await admitted(() =>
             session(id).access.withSession((writer) => {
               if (!writer.writeGroup)
                 throw admissionRejected(
@@ -477,11 +510,18 @@ export function createWorkerApi<
             await owned.credentials.clear()
           }
         })
-        const admitted = active
+        // A call that fails while retirement is starting is that call's answer, not
+        // a cleanup failure: retirement waits for it to settle, and reports only
+        // what cleanup itself did.
+        const beforeRetiring = [active, ...running]
+          .filter(
+            (inFlight): inFlight is Promise<unknown> => inFlight !== undefined
+          )
+          .map((inFlight) => inFlight.then(noop, noop))
         retirement = (async () => {
           const results = await Promise.allSettled([
             ...retiringOwners,
-            admitted
+            ...beforeRetiring
           ])
           connections.clear()
           sessions.clear()

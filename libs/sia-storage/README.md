@@ -36,13 +36,12 @@ error that carries `effect: 'not-committed'`. Everything else that fails during 
 write stays uncertain, because native finalize declares no partial-object
 contract. A refusal costs a re-read, and no retry is attempted.
 
-## One write at a time
+## Commits on rails
 
-The SDK admits one operation at a time and refuses a second. So `describe`,
-`inspectExisting`, `writeFile`, `writeThumbnail` and the removal step of a
-replacement queue behind a rail, so they take turns. Rails are sized by
-the device: each in-flight commit holds about two slabs, so a device that can
-afford one is told one. A caller that starts more work waits for a permit; nothing
+The SDK keeps each packed upload's slab buffer and shard limiter to itself, so two
+commits are two independent uploads. Rails are sized by the device instead: each
+in-flight commit holds about two slabs, so the budget decides how many fit. A
+caller that starts more work than the device can hold waits for a permit; nothing
 is refused or dropped, and a freed rail goes to whoever asked first.
 
 ## A replacement records before it deletes

@@ -199,7 +199,7 @@ it('replacement success uses a fresh operation handle without changing prior sou
     0, 255, 19
   ])
 })
-it('serial admission and retirement include a destination pin until its reply settles', async () => {
+it('answers an inspection during a copy and retires only after the destination pin settles', async () => {
   const f = await fixture()
   const descriptor = await f.api.inspectReference(f.s, f.d, 'native')
   let release!: () => void
@@ -214,8 +214,8 @@ it('serial admission and retirement include a destination pin until its reply se
     conflict: 'allow-native-upsert'
   })
   await vi.waitFor(() => expect(release).toBeDefined())
-  await expect(f.api.inspectReference(f.s, f.d, 'native')).rejects.toThrow(
-    'already in progress'
+  expect((await f.api.inspectReference(f.s, f.d, 'native')).objectId).toBe(
+    'native'
   )
   let retired = false
   const retiring = f.api.retire().then(() => {
