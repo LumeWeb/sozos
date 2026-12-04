@@ -37,34 +37,68 @@ it('gives a path one badge per standing choice', () => {
 })
 
 it('offers the bulk answers only once there is more than one of them', () => {
-  expect(bulkActions({ unresolved: 1, replaced: 0, canReplace: true })).toEqual(
-    []
-  )
-  expect(bulkActions({ unresolved: 0, replaced: 1, canReplace: true })).toEqual(
-    []
-  )
   expect(
-    bulkActions({ unresolved: 2, replaced: 0, canReplace: true }).map(
-      (action) => action.label
-    )
+    bulkActions({ unresolved: 1, skipped: 0, replaced: 0, canReplace: true })
+  ).toEqual([])
+  expect(
+    bulkActions({ unresolved: 0, skipped: 0, replaced: 1, canReplace: true })
+  ).toEqual([])
+  expect(
+    bulkActions({
+      unresolved: 2,
+      skipped: 0,
+      replaced: 0,
+      canReplace: true
+    }).map((action) => action.label)
   ).toEqual(['Skip all 2 conflicts', 'Replace all (2)'])
   expect(
-    bulkActions({ unresolved: 2, replaced: 3, canReplace: true }).map(
-      (action) => action.decision
-    )
+    bulkActions({
+      unresolved: 2,
+      skipped: 0,
+      replaced: 3,
+      canReplace: true
+    }).map((action) => action.decision)
   ).toEqual([Decision.Skip, Decision.Replace, Decision.None])
+})
+
+it('offers the way back out of a bulk skip, which is the same press in reverse', () => {
+  // A bulk skip lands on the whole list, so the way out of it has to be bulk too.
+  const undoSkipping = bulkActions({
+    unresolved: 0,
+    skipped: 3,
+    replaced: 0,
+    canReplace: true
+  })
+  expect(undoSkipping.map((action) => [action.label, action.undoes])).toEqual([
+    ['Undo all skips', 'skips']
+  ])
+  const both = bulkActions({
+    unresolved: 0,
+    skipped: 3,
+    replaced: 2,
+    canReplace: true
+  })
+  expect(both.map((action) => action.undoes)).toEqual(['skips', 'replacements'])
 })
 
 it('leaves out a replacement the destination cannot make', () => {
   expect(
-    bulkActions({ unresolved: 2, replaced: 0, canReplace: false }).map(
-      (action) => action.decision
-    )
+    bulkActions({
+      unresolved: 2,
+      skipped: 0,
+      replaced: 0,
+      canReplace: false
+    }).map((action) => action.decision)
   ).toEqual([Decision.Skip])
 })
 
 it('asks before applying a bulk replacement, and only before that one', () => {
-  const actions = bulkActions({ unresolved: 2, replaced: 2, canReplace: true })
+  const actions = bulkActions({
+    unresolved: 2,
+    skipped: 0,
+    replaced: 2,
+    canReplace: true
+  })
   expect(actions.map((action) => [action.decision, action.confirms])).toEqual([
     [Decision.Skip, false],
     [Decision.Replace, true],

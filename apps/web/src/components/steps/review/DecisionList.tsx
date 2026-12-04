@@ -49,6 +49,7 @@ export function DecisionList({
   ]
   const actions = bulkActions({
     unresolved: unresolved.length,
+    skipped: skipped.length,
     replaced: replaced.length,
     canReplace: capabilities.replace
   })
@@ -118,7 +119,7 @@ export function DecisionList({
               onClick={() =>
                 action.confirms
                   ? setReplaceAllOpen(true)
-                  : void choices.chooseAll(action.decision)
+                  : void choices.chooseAll(action.decision, action.undoes)
               }
             >
               {action.label}
