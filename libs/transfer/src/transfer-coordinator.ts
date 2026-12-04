@@ -2541,38 +2541,56 @@ export class TransferCoordinator {
     const inFlight = new Map<Promise<void>, TransferItem>()
     let halted = false
     let next = 0
-    // A step's result can halt the run while it is being awaited, so admission is
-    // re-decided before every item.
+    let wave = queue
+    /** Whether another item of this wave may start now. */
     const admitsMore = () =>
       !halted &&
       !this.#stopped &&
       inFlight.size < concurrency &&
-      next < queue.length
-    /* oxlint-disable no-await-in-loop -- the loop waits for a rail to free up, so there is nothing to run beside the wait */
-    for (;;) {
-      while (admitsMore()) {
-        const item = queue[next++]!
-        const work = this.#runItem(plan, item, operation, held).then(
-          (result) => {
-            if (result) collected.push(result)
-            if (result?.item.outcome?.kind === OUTCOME.unknown)
-              halted = this.#haltOnUncertain(plan, [result.item])
-          }
-        )
-        inFlight.set(work, item)
-        // The race below handles the failure. This keeps the map accurate and must
-        // not create a second rejected promise that nobody awaits.
-        void work.then(
-          () => {
-            inFlight.delete(work)
-          },
-          () => {
-            inFlight.delete(work)
-          }
-        )
+      next < wave.length
+    /**
+     * Replacements first, as a wave.
+     *
+     * Without grouping every copy is its own commit, and the order still decides
+     * what fits: a replacement frees its old copy when its delete lands, so the
+     * copies that free run to completion before one that only adds starts. A plan
+     * that only replaces or only adds is one wave, which is the whole queue.
+     */
+    const freeing = queue.filter(freesSpaceOnCommit)
+    const waves =
+      freeing.length === 0 || freeing.length === queue.length
+        ? [queue]
+        : [freeing, queue.filter((item) => !freesSpaceOnCommit(item))]
+    /* oxlint-disable no-await-in-loop -- a wave finishes before the next begins, and the loop waits for a rail to free up */
+    for (const items of waves) {
+      wave = items
+      next = 0
+      for (;;) {
+        while (admitsMore()) {
+          const item = wave[next++]!
+          const work = this.#runItem(plan, item, operation, held).then(
+            (result) => {
+              if (result) collected.push(result)
+              if (result?.item.outcome?.kind === OUTCOME.unknown)
+                halted = this.#haltOnUncertain(plan, [result.item])
+            }
+          )
+          inFlight.set(work, item)
+          // The race below handles the failure. This keeps the map accurate and must
+          // not create a second rejected promise that nobody awaits.
+          void work.then(
+            () => {
+              inFlight.delete(work)
+            },
+            () => {
+              inFlight.delete(work)
+            }
+          )
+        }
+        if (!inFlight.size) break
+        await Promise.race(inFlight.keys())
       }
-      if (!inFlight.size) break
-      await Promise.race(inFlight.keys())
+      if (halted || this.#stopped) break
     }
     /* oxlint-enable no-await-in-loop */
     collected.sort(

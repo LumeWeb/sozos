@@ -748,3 +748,51 @@ it('writes the replaced copy before the group that only adds', async () => {
     'group:/Plants/a0.jpg,/Plants/a1.jpg'
   ])
 })
+
+it('writes the replaced copy first when the destination does not group', async () => {
+  // Without grouping every copy is its own commit, and the order still decides
+  // what fits: the copy that frees space has to settle before one that needs it.
+  const f = await fixture(3, { grouping: false })
+  Object.assign(f.target, {
+    inspectExisting: vi.fn(async (paths: readonly string[]) =>
+      paths
+        .filter((path) => path === '/Plants/a2.jpg')
+        .map((path) => ({ path, id: 'current', size: 1 }))
+    ),
+    overwrite: {
+      observeCurrent: vi.fn(async () => ({ id: 'current' })),
+      uploadThenRemoveCurrent: vi.fn(
+        async (
+          path: string,
+          _id: string,
+          _data: ReadableStream<Uint8Array>,
+          _metadata: unknown,
+          recorded: (result: {
+            success: true
+            path: string
+            objectId: string
+          }) => Promise<void>
+        ) => {
+          const result = { success: true as const, path, objectId: 'new' }
+          await recorded(result)
+          return result
+        }
+      )
+    }
+  })
+  const reviewed = await f.engine.setCollisionOverwrites(f.plan, f.target, [
+    { path: '/Plants/a2.jpg', observedId: 'current' }
+  ])
+  await f.engine.executeBytes(reviewed, f.source, f.target)
+  const replacement = (
+    f.target.overwrite!.uploadThenRemoveCurrent as unknown as {
+      mock: { invocationCallOrder: number[] }
+    }
+  ).mock.invocationCallOrder[0]!
+  const firstAdd = (
+    f.target.writeFile as unknown as {
+      mock: { invocationCallOrder: number[] }
+    }
+  ).mock.invocationCallOrder[0]!
+  expect(replacement).toBeLessThan(firstAdd)
+})
