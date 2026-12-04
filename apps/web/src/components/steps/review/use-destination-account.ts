@@ -55,7 +55,7 @@ export function useDestinationAccount(
     let active = true
     setSpace((previous) => {
       const held = accountOf(previous)
-      if (previous.state === 'checking' && previous.account === held)
+      if (previous.state === 'checking' && (previous.account ?? null) === held)
         return previous
       // The figures already given stay readable while the next ones are read.
       return { state: 'checking', ...(held ? { account: held } : {}) }
@@ -78,7 +78,7 @@ export function useDestinationAccount(
           if (
             previous.state === 'failed' &&
             previous.message === message &&
-            previous.account === held
+            (previous.account ?? null) === held
           )
             return previous
           // A failed reading does not withdraw the last one.

@@ -80,3 +80,23 @@ it('keeps the answer it holds while the next read is failing', async () => {
     freeBytes: 15
   })
 })
+
+it('holds one "checking" answer, not a copy per read', async () => {
+  // A read that has not answered yet is still one answer. Publishing a fresh one
+  // per run is a state change per render, which is the loop that ends in a dead
+  // page.
+  const pending = { account: () => new Promise(() => {}) }
+  const seen: DestinationSpace[] = []
+  const view = await render(
+    <Probe writer={pending as unknown as SiaStorageWriter} seen={seen} />
+  )
+  await view.rerender(
+    <Probe writer={{ ...pending } as unknown as SiaStorageWriter} seen={seen} />
+  )
+  await view.rerender(
+    <Probe writer={{ ...pending } as unknown as SiaStorageWriter} seen={seen} />
+  )
+  const checking = seen.filter((space) => space.state === 'checking')
+  expect(checking.length).toBeGreaterThan(1)
+  expect(new Set(checking).size).toBe(1)
+})
