@@ -175,14 +175,17 @@ export function useSourceConnection() {
   useEffect(() => {
     if (restored.current || sourceProvider) return
     restored.current = true
-    // A sign-in that left this page finished before mount. Its drive is the one
-    // the person asked for, and its answer outranks anything stored: a stored
-    // token is what this replaces.
-    const finished = takeCompletedSignIn()
-    if (finished) {
-      const plugin = cloudRegistry.getPlugin(finished.name)
-      if (plugin) {
-        const built = buildDrive(plugin)
+    let cancelled = false
+    void (async () => {
+      // A sign-in that left this page finished before mount. Its drive is the one
+      // the person asked for, and its answer outranks anything stored: a stored
+      // token is what this replaces.
+      const finished = takeCompletedSignIn()
+      const handoff = finished
+        ? cloudRegistry.getPlugin(finished.name)
+        : undefined
+      if (finished && handoff) {
+        const built = buildDrive(handoff)
         if (built.ok) {
           // The provider is what the card reads through, so it is given the
           // session before it is opened: a drive without its token answers the
@@ -190,16 +193,13 @@ export function useSourceConnection() {
           built.provider.restoreSession?.(finished.session)
           saveDriveSession(finished.name, finished.session)
           openSource({ provider: built.provider, auth: finished.session })
-          setNotice({ tone: 'ok', message: `Connected to ${plugin.label}` })
+          setNotice({ tone: 'ok', message: `Connected to ${handoff.label}` })
           return
         }
       }
-    }
-    const candidates = isResuming
-      ? [migrationPlan?.source.adapter]
-      : renewableDrives()
-    let cancelled = false
-    void (async () => {
+      const candidates = isResuming
+        ? [migrationPlan?.source.adapter]
+        : renewableDrives()
       /* oxlint-disable no-await-in-loop -- the drives are tried in order and the first that restores wins; a later one must not adopt an earlier one's answer */
       for (const name of candidates) {
         if (!name) continue
@@ -254,13 +254,7 @@ export function useSourceConnection() {
     return () => {
       cancelled = true
     }
-  }, [
-    isResuming,
-    migrationPlan?.source.adapter,
-    openSource,
-    closeSource,
-    sourceProvider
-  ])
+  }, [isResuming, migrationPlan?.source.adapter, openSource, sourceProvider])
 
   const busy =
     (progress !== null && !progress.paused) || restoring || isExecuting

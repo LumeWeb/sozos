@@ -31,6 +31,16 @@ export function blocksOf(
   return { blocks: [...blocks], blockOf }
 }
 
+/**
+ * What names a block between reports.
+ *
+ * The parts and bytes it was sized with, and the first member it carries, are what
+ * a report repeats until the block itself changes.
+ */
+function blockKey(block: SendingProgress): string {
+  return `${block.totalParts}:${block.totalBytes}:${block.itemIds?.[0] ?? ''}`
+}
+
 /** Milliseconds as a person reads them: a step's own length. */
 export function formatDuration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
@@ -57,8 +67,6 @@ export function useSendingBlocks(
   const peak = useRef(
     new Map<string, { peak: number; parts: number; elapsed: number }>()
   )
-  const key = (block: SendingProgress) =>
-    `${block.totalParts}:${block.totalBytes}:${block.itemIds?.[0] ?? ''}`
 
   useEffect(() => {
     if (!blocks.length || !isExecuting) {
@@ -68,14 +76,14 @@ export function useSendingBlocks(
       }
       return
     }
-    const live = new Set(blocks.map(key))
+    const live = new Set(blocks.map(blockKey))
     // Deleting during iteration is defined for a Map, and this prunes finished blocks.
     for (const each of peak.current.keys())
       if (!live.has(each)) peak.current.delete(each)
     for (const each of seen.current.keys())
       if (!live.has(each)) seen.current.delete(each)
     for (const block of blocks) {
-      const each = key(block)
+      const each = blockKey(block)
       // The array is rebuilt on every render, so the same number arriving again is
       // this screen drawing, not the destination reporting: the clock keeps the
       // moment the number was first seen and goes on counting from it.
@@ -106,7 +114,7 @@ export function useSendingBlocks(
     // Between updates, add the wall-clock time this screen has been waiting since
     // the last number arrived. `tick` is the reason this recomputes.
     void tick
-    const seenBlock = seen.current.get(key(block))
+    const seenBlock = seen.current.get(blockKey(block))
     const live = seenBlock
       ? seenBlock.elapsedMs + Math.max(0, Date.now() - seenBlock.at)
       : block.elapsedMs
@@ -116,7 +124,7 @@ export function useSendingBlocks(
   // The part count in words is the same number the bar draws, so the two cannot
   // disagree, and neither goes backwards mid-commit.
   const shownParts = (block: SendingProgress) => {
-    const previous = peak.current.get(key(block))
+    const previous = peak.current.get(blockKey(block))
     const sameCommit = !!previous && block.elapsedMs >= previous.elapsed
     return sameCommit ? Math.max(previous.parts, block.parts) : block.parts
   }

@@ -225,7 +225,7 @@ export function useMigrationDestination(options: {
         }
       }
     },
-    [run, engine]
+    [closeDestination, engine, run]
   )
 
   useEffect(

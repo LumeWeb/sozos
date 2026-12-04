@@ -20,6 +20,7 @@ import type { DestinationSlice } from './destination'
 import type { PreviewsSlice } from './previews'
 import type { SavedSlice } from './saved'
 import type { SelectionSlice } from './selection'
+import { environmentHoldsACommit } from '@/lib/commit-probe'
 import { startAnswer } from './start-refusal'
 import { sameImportFit, type ImportFit } from '@/lib/import-fit'
 
@@ -110,8 +111,6 @@ export function useMigrationRun(options: {
   selection: SelectionSlice
   previews: PreviewsSlice
   saved: RefObject<SavedSlice | null>
-  /** Whether this environment can hold a commit, from the provider's probe. */
-  commitFits: boolean
 }): RunSlice {
   const {
     sourceProvider,
@@ -122,14 +121,13 @@ export function useMigrationRun(options: {
     destination,
     selection,
     previews,
-    saved,
-    commitFits
+    saved
   } = options
   const {
     engine,
     destinationWriter,
     authenticatedSdk,
-    client,
+    client: clientRef,
     closeDestination,
     cancelTargetAccess,
     forgetTargetAccess
@@ -236,9 +234,9 @@ export function useMigrationRun(options: {
         )
           throw new Error('This saved import has no previews left to check')
         refuseWhileRunning()
-        const previous = client.current
+        const previous = clientRef.current
         if (previous) await previous.transport.close()
-        client.current = null
+        clientRef.current = null
         forgetTargetAccess()
         closeSource()
         closeDestination()
@@ -258,7 +256,7 @@ export function useMigrationRun(options: {
     },
     [
       engine,
-      client,
+      clientRef,
       closeSource,
       closeDestination,
       forgetTargetAccess,
@@ -314,7 +312,9 @@ export function useMigrationRun(options: {
       engine,
       plan: migrationPlan,
       running: running.current || !!engine?.isActive(),
-      commitFits,
+      // Asked here rather than read from a render: the press is where the answer is
+      // acted on, and it is remembered after the first ask.
+      commitFits: environmentHoldsACommit(),
       space: importSpace
     })
     if (!answer.ok) throw new Error(answer.reason)
@@ -360,7 +360,7 @@ export function useMigrationRun(options: {
         })
         if (snapshot.warning) setMigrationError(snapshot.warning)
       })
-      const storage = client.current ? await client.current.storage : null
+      const storage = clientRef.current ? await clientRef.current.storage : null
       // The stored preference decides: a callback created before the choice was
       // ticked still sees it, so a preview is not skipped because React handed the
       // call an older closure.
@@ -426,8 +426,8 @@ export function useMigrationRun(options: {
     selectedFiles,
     importSpace,
     makePreviews,
-    client,
-    setTransferPlan,
+    clientRef,
+    publishReport,
     setPreviewStates,
     setMigrationError,
     setIsPreviewResuming,

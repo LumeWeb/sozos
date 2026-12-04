@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { messageOf } from '@sozos/contracts'
 import { isAdmissionRejected } from '@sozos/sia-worker'
@@ -72,32 +72,44 @@ export function useDestinationConnection() {
   const mounted = useRef(false)
   const attemptEpoch = useRef(0)
   const approvalWait = useRef(false)
+  // The stage and the way out of an approval belong to the newest render, and the
+  // teardown runs after the last one, so they are kept current outside rendering.
   const latest = useRef({ stage, cancelTargetAccess })
-  latest.current = { stage, cancelTargetAccess }
+  useEffect(() => {
+    latest.current = { stage, cancelTargetAccess }
+  })
+
+  /**
+   * Leaving the screen abandons whatever it had pending: an attempt waiting for an
+   * approval has nobody left to answer to.
+   *
+   * Strict Mode replays effects on mount, so only a real route exit abandons it: the
+   * remount is what tells the two apart.
+   */
+  const leaveAttempt = useCallback(() => {
+    mounted.current = false
+    queueMicrotask(() => {
+      if (
+        mounted.current ||
+        [
+          DestinationStage.Select,
+          DestinationStage.Complete,
+          DestinationStage.Closing
+        ].includes(latest.current.stage)
+      )
+        return
+      attemptEpoch.current++
+      approvalWait.current = false
+      // The approval is provider-side and has no local undo; the request that
+      // would have used it is already abandoned by the epoch above.
+      void latest.current.cancelTargetAccess().catch(() => {})
+    })
+  }, [])
 
   useEffect(() => {
     mounted.current = true
-    return () => {
-      mounted.current = false
-      // Strict Mode replays effects on mount; only abandon an actual route exit.
-      queueMicrotask(() => {
-        if (
-          mounted.current ||
-          [
-            DestinationStage.Select,
-            DestinationStage.Complete,
-            DestinationStage.Closing
-          ].includes(latest.current.stage)
-        )
-          return
-        attemptEpoch.current++
-        approvalWait.current = false
-        // The approval is provider-side and has no local undo; the request that
-        // would have used it is already abandoned by the epoch above.
-        void latest.current.cancelTargetAccess().catch(() => {})
-      })
-    }
-  }, [])
+    return leaveAttempt
+  }, [leaveAttempt])
 
   const selected = targets.find((target) => target.key === targetKey)
   const provider = providers.find((choice) => choice.url === providerUrl)

@@ -15,7 +15,6 @@ import {
   resolveTheme,
   systemTheme,
   THEME_KEY,
-  themeInDocument,
   type ResolvedTheme,
   type ThemeChoice
 } from '@/lib/theme'
@@ -44,13 +43,16 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined)
  */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [choice, setChoice] = useState<ThemeChoice>(readChoice)
-  const [theme, setResolved] = useState<ResolvedTheme>(themeInDocument)
+  // The machine's answer, read once and then kept current by its own subscription.
+  // Deriving the theme here — rather than setting it from an effect — means the
+  // first render already shows what the pre-paint script decided, and no render is
+  // spent on the previous theme.
+  const [system, setSystem] = useState<ResolvedTheme>(systemTheme)
+  const theme = choice === 'system' ? system : resolveTheme(choice)
 
   useEffect(() => {
-    const resolved = resolveTheme(choice)
-    setResolved(resolved)
-    applyTheme(resolved)
-  }, [choice])
+    applyTheme(theme)
+  }, [theme])
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -63,16 +65,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    if (choice !== 'system') return
     const query = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = () => {
-      const resolved = systemTheme()
-      setResolved(resolved)
-      applyTheme(resolved)
-    }
+    const onChange = () => setSystem(systemTheme())
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
-  }, [choice])
+  }, [])
 
   const setTheme = useCallback((next: ThemeChoice) => {
     remember(next)

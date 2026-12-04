@@ -88,11 +88,16 @@ export function ReviewDialog({
   } = useMigration()
   const mode = reviewMode({ isResuming, isPreviewResuming })
   const copy = REVIEW_MODE_COPY[mode]
-  // Reading the plan and the accounts is one question with three answers, so it
-  // is one value: asking, answered, or refused with the reason.
-  const [preparation, setPreparation] = useState<Preparation>(
-    isResuming ? READY : CHECKING
-  )
+  // Reading the plan and the accounts is one question with three answers. The
+  // answer carries the ask it belongs to, so a different ask reads as unanswered
+  // until its own read answers: asking, answered, or refused with the reason.
+  const [answer, setAnswer] = useState<{
+    asked: () => Promise<void>
+    preparation: Preparation
+  } | null>(null)
+  let preparation: Preparation = CHECKING
+  if (isResuming) preparation = READY
+  else if (answer?.asked === prepareMigration) preparation = answer.preparation
   const checking = preparation.state === PreparationState.Checking
   const bindingError =
     preparation.state === PreparationState.Failed ? preparation.message : null
@@ -108,16 +113,18 @@ export function ReviewDialog({
   useEffect(() => {
     if (isResuming) return
     let active = true
-    setPreparation(CHECKING)
     void prepareMigration().then(
       () => {
-        if (active) setPreparation(READY)
+        if (active) setAnswer({ asked: prepareMigration, preparation: READY })
       },
       (cause: unknown) => {
         if (active)
-          setPreparation({
-            state: PreparationState.Failed,
-            message: messageOf(cause)
+          setAnswer({
+            asked: prepareMigration,
+            preparation: {
+              state: PreparationState.Failed,
+              message: messageOf(cause)
+            }
           })
       }
     )

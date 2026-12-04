@@ -54,20 +54,28 @@ it('shows the matches a search found', () => {
     pickerView({
       ...quiet,
       query: 'ap',
-      search: { query: 'ap', files: [file('a')] }
+      search: { query: 'ap', provider: null, files: [file('a')] }
     })
   ).toEqual({ state: PickerState.Matches, files: [file('a')] })
 })
 
 it('says there are no matches when the search found nothing', () => {
   expect(
-    pickerView({ ...quiet, query: 'ap', search: { query: 'ap', files: [] } })
+    pickerView({
+      ...quiet,
+      query: 'ap',
+      search: { query: 'ap', provider: null, files: [] }
+    })
   ).toEqual({ state: PickerState.NoMatches })
 })
 
 it('reads as searching until an answer for this text arrives', () => {
   expect(
-    pickerView({ ...quiet, query: 'app', search: { query: 'ap', files: [] } })
+    pickerView({
+      ...quiet,
+      query: 'app',
+      search: { query: 'ap', provider: null, files: [] }
+    })
   ).toEqual({ state: PickerState.Searching })
   expect(pickerView({ ...quiet, query: 'app' })).toEqual({
     state: PickerState.Searching
@@ -80,7 +88,7 @@ it('reports a search that failed with its own reason', () => {
       ...quiet,
       root: [],
       query: 'ap',
-      search: { query: 'ap', files: [], error: 'too many' }
+      search: { query: 'ap', provider: null, files: [], error: 'too many' }
     })
   ).toEqual({ state: PickerState.SearchFailed, error: 'too many' })
 })
@@ -89,7 +97,7 @@ it('puts a search above the listing it was typed over', () => {
   expect(
     pickerView({
       query: 'ap',
-      search: { query: 'ap', files: [file('a')] },
+      search: { query: 'ap', provider: null, files: [file('a')] },
       rootError: true,
       root: [file('b')]
     })

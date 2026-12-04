@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { CircleHelpIcon } from 'lucide-react'
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import {
   Tooltip,
   TooltipContent,
@@ -32,7 +32,7 @@ export function Explanation({
     <Tooltip>
       <TooltipTrigger
         aria-label={question}
-        className={`-m-1 inline-flex place-items-center rounded-full p-1 text-ink-faint hover:text-ink-strong ${focusRing}`}
+        className={`-m-1 inline-flex place-items-center rounded-full p-1 text-ink-faint hover:text-ink-strong ${FOCUS_RING_CLASS}`}
       >
         <CircleHelpIcon className="size-3.5" aria-hidden="true" />
       </TooltipTrigger>

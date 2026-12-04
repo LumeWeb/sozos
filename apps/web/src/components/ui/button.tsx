@@ -1,6 +1,6 @@
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import type { Ref } from 'react'
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { cn } from '@/lib/utils'
 
 /**
@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
  * action became an outline button 40px square, and rows built from a `Button` lost
  * their height to `size-10` and cropped a 42px avatar.
  */
-const base = `group/button inline-flex shrink-0 items-center justify-center rounded-control border bg-clip-padding text-body font-bold transition-colors select-none disabled:pointer-events-none disabled:opacity-55 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 ${focusRing}`
+const base = `group/button inline-flex shrink-0 items-center justify-center rounded-control border bg-clip-padding text-body font-bold transition-colors select-none disabled:pointer-events-none disabled:opacity-55 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 ${FOCUS_RING_CLASS}`
 
 const variants = {
   default:

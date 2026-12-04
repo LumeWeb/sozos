@@ -37,15 +37,14 @@ export function SelectFiles({
   const listing = useFolderListing(sourceProvider, !isResuming)
   const [search, setSearch] = useState('')
   const searchResult = useFileSearch(sourceProvider, search)
-  const [reviewOpen, setReviewOpen] = useState(reviewOnMount)
+  const [reviewRequested, setReviewRequested] = useState(reviewOnMount)
   const walked = useRef(false)
   const rootItems = listing.items.get(ROOT.id)
 
-  // A saved import has nothing to browse and nothing to pick: opening the review
-  // of what remains is the only read it deserves.
-  useEffect(() => {
-    if (isResuming) setReviewOpen(true)
-  }, [isResuming])
+  // A saved import has nothing to browse and nothing to pick: reviewing what
+  // remains is the only read it deserves, so the pause is open for as long as the
+  // screen is.
+  const reviewOpen = isResuming || reviewRequested
 
   // The first visit starts with everything importable already picked: the
   // screen's question is what to leave out, and an empty list would ask it
@@ -73,7 +72,7 @@ export function SelectFiles({
           <ReviewDialog
             open
             onOpenChange={(open) => {
-              setReviewOpen(open)
+              setReviewRequested(open)
               if (!open) void navigate('/connect')
             }}
           />
@@ -175,11 +174,11 @@ export function SelectFiles({
       <ContinueBar
         selection={selection}
         waiting={waiting}
-        onReview={() => setReviewOpen(true)}
+        onReview={() => setReviewRequested(true)}
       />
       {/* Mounted only when asked for: the review runs a destination check, so it
           must not start while someone is still picking files. */}
-      {reviewOpen && <ReviewDialog open onOpenChange={setReviewOpen} />}
+      {reviewOpen && <ReviewDialog open onOpenChange={setReviewRequested} />}
     </Page>
   )
 }

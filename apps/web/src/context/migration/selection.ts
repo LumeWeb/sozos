@@ -14,6 +14,12 @@ import type { DestinationSlice } from './destination'
 import type { RunSlice } from './run'
 import type { SavedSlice } from './saved'
 
+/** A plan, and the review inputs it was prepared from. */
+type PublishedPlan = {
+  plan: ByteTransferPlan
+  inputs: ReviewInputs | undefined
+}
+
 type ReviewInputs = {
   engine: TransferCoordinator | null
   sourceProvider: CloudProvider | null
@@ -85,9 +91,6 @@ export function useMigrationSelection(options: {
     cancelTargetAccess
   } = destination
   const [selectedFiles, setSelectedFiles] = useState<FileResource[]>([])
-  const [migrationPlan, setTransferPlan] = useState<ByteTransferPlan | null>(
-    null
-  )
   const [isPreviewResuming, setIsPreviewResuming] = useState(false)
 
   // The key follows the selection, not the render: the provider re-renders on every
@@ -96,6 +99,38 @@ export function useMigrationSelection(options: {
     () => JSON.stringify(selectedFiles),
     [selectedFiles]
   )
+  // What a review is being prepared from: the sessions it reads through, the drive
+  // it reads, and the selection. Two preparations with the same inputs are the same
+  // preparation.
+  const inputs = useMemo<ReviewInputs>(
+    () => ({
+      engine,
+      sourceProvider,
+      destinationWriter,
+      authenticatedSdk,
+      authSession,
+      isResuming,
+      selectionKey
+    }),
+    [
+      engine,
+      sourceProvider,
+      destinationWriter,
+      authenticatedSdk,
+      authSession,
+      isResuming,
+      selectionKey
+    ]
+  )
+  // The plan, and the review it was prepared from. A plan for another selection,
+  // drive or destination is not this review's plan, so it is not shown: the review
+  // goes back to reading rather than offering a press over a plan nobody reviewed.
+  // A resumed import is its own review, and its plan holds until it is left.
+  const [published, setPublished] = useState<PublishedPlan | null>(null)
+  const migrationPlan =
+    published && (isResuming || sameReviewInputs(published.inputs, inputs))
+      ? published.plan
+      : null
   const preparation = useRef<{
     active: boolean
     generation: number
@@ -121,45 +156,28 @@ export function useMigrationSelection(options: {
   useLayoutEffect(() => {
     const owner = preparation.current
     owner.active = true
-    const inputs: ReviewInputs = {
-      engine,
-      sourceProvider,
-      destinationWriter,
-      authenticatedSdk,
-      authSession,
-      isResuming,
-      selectionKey
-    }
     if (!sameReviewInputs(owner.inputs, inputs)) {
       invalidatePreparation()
       owner.inputs = inputs
-      if (!isResuming) setTransferPlan(null)
     }
     return () => {
       owner.active = false
     }
-  }, [
-    engine,
-    sourceProvider,
-    destinationWriter,
-    authenticatedSdk,
-    authSession,
-    isResuming,
-    selectionKey,
-    invalidatePreparation
-  ])
+  }, [inputs, invalidatePreparation])
+
+  /**
+   * Publish a plan for the review that is being prepared now.
+   *
+   * The inputs are the committed ones, which is what a plan published from a
+   * promise or a press was prepared from: the layout effect records them before any
+   * preparation starts.
+   */
+  const setTransferPlan = useCallback((plan: ByteTransferPlan | null) => {
+    setPublished(plan ? { plan, inputs: preparation.current.inputs } : null)
+  }, [])
 
   const prepareMigration = useCallback((): Promise<void> => {
     const owner = preparation.current
-    const inputs: ReviewInputs = {
-      engine,
-      sourceProvider,
-      destinationWriter,
-      authenticatedSdk,
-      authSession,
-      isResuming,
-      selectionKey
-    }
     if (!owner.active || !sameReviewInputs(owner.inputs, inputs) || isResuming)
       return Promise.resolve()
     if (!engine || !sourceProvider || !destinationWriter)
@@ -223,13 +241,12 @@ export function useMigrationSelection(options: {
   }, [
     engine,
     destinationWriter,
-    authenticatedSdk,
     sourceProvider,
-    authSession,
-    selectedFiles,
-    selectionKey,
+    inputs,
     isResuming,
-    saved
+    saved,
+    selectedFiles,
+    setTransferPlan
   ])
 
   const finishReview = useCallback(async (): Promise<void> => {
@@ -275,7 +292,8 @@ export function useMigrationSelection(options: {
     invalidatePreparation,
     closeSource,
     run,
-    saved
+    saved,
+    setTransferPlan
   ])
 
   return {

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { Page, PageColumn } from '@/components/layout/Page'
 
 /**
@@ -37,7 +37,7 @@ export function ImportStage({
       <PageColumn width={width}>
         {back && (
           <Link
-            className={`mb-9 block text-xs leading-normal font-bold text-accent-ink no-underline hover:underline ${focusRing}`}
+            className={`mb-9 block text-xs leading-normal font-bold text-accent-ink no-underline hover:underline ${FOCUS_RING_CLASS}`}
             to={back.to}
           >
             {back.label}

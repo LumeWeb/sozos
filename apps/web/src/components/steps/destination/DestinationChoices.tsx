@@ -2,7 +2,7 @@ import { AccountMode } from '@/target-registry'
 import { useState } from 'react'
 import { messageOf } from '@sozos/contracts'
 import { Button } from '@/components/ui/button'
-import { focusRing } from '@/components/ui/focus-ring'
+import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { Input } from '@/components/ui/input'
 import {
   indexerName,
@@ -31,7 +31,7 @@ const sectionTitle =
   'mt-1.5 mb-2.25 font-sans text-title font-bold tracking-title'
 const hint = 'text-xs leading-body text-ink-faint'
 const actions = 'mt-6 flex flex-wrap gap-2.75'
-const signup = `justify-self-end text-caption text-accent-ink underline underline-offset-2 ${focusRing}`
+const signup = `justify-self-end text-caption text-accent-ink underline underline-offset-2 ${FOCUS_RING_CLASS}`
 const addressForm = 'grid gap-1.25'
 /** The scheme the address is given, shown once so it is not typed twice. */
 const addressRow = 'flex items-center gap-2'

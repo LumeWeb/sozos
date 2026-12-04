@@ -32,7 +32,7 @@ import { ImportRunProvider } from './migration/import-run'
 import type { RunSlice, TransferItemResults } from './migration/run'
 import { useSavedImports } from './migration/saved'
 import type { SavedSlice } from './migration/saved'
-import { commitFitsInThisEnvironment } from '@/lib/commit-probe'
+import { environmentHoldsACommit } from '@/lib/commit-probe'
 import type { ImportFit } from '@/lib/import-fit'
 import { startAnswer } from './migration/start-refusal'
 import type { StartAnswer } from './migration/start-refusal'
@@ -123,20 +123,22 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
   const authSession = source?.auth ?? null
   const [isResuming, setIsResuming] = useState(false)
   const [migrationError, setMigrationError] = useState<string | null>(null)
-  // True until asked: a copy starts until the probe answers, and the answer decides
-  // starting, not what the page looks like.
+  // Asked once, off the render path: touching a block's worth of pages is a few
+  // milliseconds on a desktop and more on a phone, so the probe runs after the first
+  // paint. Until it answers, the run is treated as able to start — the refusal it
+  // produces is the last one on the list, and the press repeats the question.
   const [commitFits, setCommitFits] = useState(true)
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setCommitFits(environmentHoldsACommit()),
+      0
+    )
+    return () => window.clearTimeout(timer)
+  }, [])
 
   const selectionRef = useRef<SelectionSlice | null>(null)
   const runRef = useRef<RunSlice | null>(null)
   const savedRef = useRef<SavedSlice | null>(null)
-
-  // Asked after the first paint, once per document. Touching a block's worth of
-  // pages is a few milliseconds on a desktop and more on a phone, so the probe runs
-  // outside rendering; on a device that cannot hold it, this is the refusal.
-  useEffect(() => {
-    setCommitFits(commitFitsInThisEnvironment())
-  }, [])
 
   const previews = usePreviews()
   const destination: DestinationSlice = useMigrationDestination({
@@ -162,8 +164,7 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
     destination,
     selection,
     previews,
-    saved: savedRef,
-    commitFits
+    saved: savedRef
   })
   const saved: SavedSlice = useSavedImports({
     setIsResuming,

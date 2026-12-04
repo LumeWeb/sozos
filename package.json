@@ -8,13 +8,14 @@
     "build": "turbo run build",
     "fmt": "prettier --write .",
     "fmt:check": "prettier --check .",
-    "lint": "oxlint && turbo run lint",
+    "lint": "oxlint && node tools/css-guard/index.mjs && turbo run lint",
     "check-types": "turbo run check-types",
     "test": "vitest run",
     "build:storybook": "pnpm --filter @sozos/web build:storybook"
   },
   "devDependencies": {
     "oxlint": "catalog:",
+    "oxlint-tailwindcss": "catalog:",
     "prettier": "catalog:",
     "turbo": "catalog:",
     "typescript": "catalog:",

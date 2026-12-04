@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { DestinationAccount } from '@sozos/contracts'
 import type { SiaStorageWriter } from '@sozos/sia-storage'
 import { messageOf } from '@sozos/contracts'
@@ -15,6 +15,12 @@ export type DestinationSpace =
   | { state: 'checking'; account?: DestinationAccount }
   | { state: 'ready'; account: DestinationAccount }
   | { state: 'failed'; message: string; account?: DestinationAccount }
+
+/** There is no account to read, which is the state before there is a session. */
+const IDLE: DestinationSpace = { state: 'idle' }
+
+/** Asked, and not answered yet. */
+const CHECKING: DestinationSpace = { state: 'checking' }
 
 /**
  * The last figures the account answered, if it ever did.
@@ -37,55 +43,72 @@ function sameAccount(a: DestinationAccount, b: DestinationAccount): boolean {
   )
 }
 
+/** An answer, and the read it answers: a figure belongs to one session and one ask. */
+type Reading = {
+  writer: SiaStorageWriter
+  version: number
+  space: Exclude<DestinationSpace, { state: 'checking' | 'idle' }>
+}
+
 export function useDestinationAccount(
   writer: SiaStorageWriter | null,
   /** Bumped by a person asking for another reading. */
   version = 0
 ): DestinationSpace {
-  const [space, setSpace] = useState<DestinationSpace>({ state: 'idle' })
+  const [reading, setReading] = useState<Reading | null>(null)
+  const held = reading ? accountOf(reading.space) : null
+  // A read that has not answered yet is still one answer: the figures it stands in
+  // for are what make it a different one, so a render for another reason returns
+  // the same value rather than a copy of it.
+  const checking = useMemo<DestinationSpace>(
+    () => (held ? { state: 'checking', account: held } : CHECKING),
+    [held]
+  )
+
   useEffect(() => {
-    if (!writer?.account) {
-      // Idle is the answer whether or not it is already the state: a fresh object
-      // here would be a state change on every render.
-      setSpace((previous) =>
-        previous.state === 'idle' ? previous : { state: 'idle' }
-      )
-      return
-    }
+    if (!writer?.account) return
     let active = true
-    setSpace((previous) => {
-      const held = accountOf(previous)
-      if (previous.state === 'checking' && (previous.account ?? null) === held)
-        return previous
-      // The figures already given stay readable while the next ones are read.
-      return { state: 'checking', ...(held ? { account: held } : {}) }
-    })
     void writer.account().then(
       (account) => {
         if (!active) return
-        // The same figures are the same answer.
-        setSpace((previous) =>
-          previous.state === 'ready' && sameAccount(previous.account, account)
-            ? previous
-            : { state: 'ready', account }
-        )
+        setReading((previous) => {
+          const answered = previous?.space
+          // The same figures are the same answer.
+          return {
+            writer,
+            version,
+            space:
+              answered?.state === 'ready' &&
+              sameAccount(answered.account, account)
+                ? answered
+                : { state: 'ready', account }
+          }
+        })
       },
       (cause) => {
         if (!active) return
         const message = messageOf(cause)
-        setSpace((previous) => {
-          const held = accountOf(previous)
+        setReading((previous) => {
+          // Figures belong to the session that answered: another session's are not
+          // this one's fallback, while the same session asking again keeps them.
+          const mine = previous?.writer === writer ? previous : null
+          const answered = mine?.space
+          const last = mine ? accountOf(mine.space) : null
           if (
-            previous.state === 'failed' &&
-            previous.message === message &&
-            (previous.account ?? null) === held
+            answered?.state === 'failed' &&
+            answered.message === message &&
+            (answered.account ?? null) === last
           )
-            return previous
+            return { writer, version, space: answered }
           // A failed reading does not withdraw the last one.
           return {
-            state: 'failed',
-            message,
-            ...(held ? { account: held } : {})
+            writer,
+            version,
+            space: {
+              state: 'failed',
+              message,
+              ...(last ? { account: last } : {})
+            }
           }
         })
       }
@@ -94,5 +117,11 @@ export function useDestinationAccount(
       active = false
     }
   }, [writer, version])
-  return space
+
+  // A session that is gone has no account to read, and a reading taken for another
+  // session or another ask is not this render's answer.
+  if (!writer?.account) return IDLE
+  if (reading?.writer === writer && reading.version === version)
+    return reading.space
+  return checking
 }

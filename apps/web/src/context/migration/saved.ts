@@ -54,8 +54,12 @@ export function useSavedImports(options: {
   const { setPreviewStates } = previews
   const [incomplete, setIncomplete] = useState<TransferCheckpoint | null>(null)
   const [hasSavedImports, setHasSavedImports] = useState(false)
-  const [savedImportsSettled, setSavedImportsSettled] = useState(false)
+  // Discovery is a pass over whatever this browser holds, and a person can ask for
+  // another one. A pass answers the ask it was started for, so the listing counts
+  // as read only while no newer ask is outstanding.
   const [savedImportsRevision, setSavedImportsRevision] = useState(0)
+  const [settledFor, setSettledFor] = useState<number | null>(null)
+  const savedImportsSettled = settledFor === savedImportsRevision
   const [checkpointError, setCheckpointError] = useState<string | null>(null)
   const refreshSavedImports = useCallback(
     () => setSavedImportsRevision((value) => value + 1),
@@ -155,18 +159,18 @@ export function useSavedImports(options: {
         )
         if (!cancelled) {
           setIncomplete(found[0] ?? null)
-          setSavedImportsSettled(true)
+          setSettledFor(savedImportsRevision)
         }
       } finally {
         await storage.dispose()
-        if (!cancelled) setSavedImportsSettled(true)
+        if (!cancelled) setSettledFor(savedImportsRevision)
       }
     }
     void discover().catch(() => {
       // Unavailable storage is still an answer: the screen must not wait forever.
       if (!cancelled) {
         setCheckpointError('Saved migrations are unavailable in this browser.')
-        setSavedImportsSettled(true)
+        setSettledFor(savedImportsRevision)
       }
     })
     return () => {

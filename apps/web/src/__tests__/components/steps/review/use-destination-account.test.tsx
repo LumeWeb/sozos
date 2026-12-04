@@ -100,3 +100,28 @@ it('holds one "checking" answer, not a copy per read', async () => {
   expect(checking.length).toBeGreaterThan(1)
   expect(new Set(checking).size).toBe(1)
 })
+
+it('does not lend one session the figures another session answered', async () => {
+  // The screen reads a new session, and that read fails. The capacity the previous
+  // session reported is not a fallback: a figure belongs to the session it came from,
+  // and a run sized against it would be sized against another drive.
+  const account = vi.fn(async () => ({
+    limitBytes: 20,
+    pinnedBytes: 5,
+    freeBytes: 15
+  }))
+  const readable = { account } as unknown as SiaStorageWriter
+  const unreadable = {
+    account: vi.fn(() =>
+      Promise.reject(new Error('the indexer did not answer'))
+    )
+  } as unknown as SiaStorageWriter
+  const seen: DestinationSpace[] = []
+  const view = await render(<Probe writer={readable} seen={seen} />)
+  await vi.waitFor(() =>
+    expect(accountOf(seen[seen.length - 1]!)).not.toBeNull()
+  )
+  await view.rerender(<Probe writer={unreadable} seen={seen} />)
+  await vi.waitFor(() => expect(seen[seen.length - 1]!.state).toBe('failed'))
+  expect(accountOf(seen[seen.length - 1]!)).toBeNull()
+})

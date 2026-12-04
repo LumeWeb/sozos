@@ -1,0 +1,5 @@
+{
+  "illustration": "Welcome illustration: painted frame, rings, arrow glyph",
+  "folder": "The drawn folder inside .illustration",
+  "dark": "Theme root: dark token overrides"
+}

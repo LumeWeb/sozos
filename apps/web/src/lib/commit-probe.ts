@@ -81,3 +81,18 @@ export function commitFitsInThisEnvironment(
     return true
   return probe(ONE_COMMIT_BYTES).fits
 }
+
+let held: boolean | undefined
+
+/**
+ * The answer above, asked at most once.
+ *
+ * The probe writes a page's worth of bytes into linear memory, so it is asked where
+ * the answer is about to be used — at the press that starts a run, and once after
+ * the first paint for the screen that states it beforehand — and remembered, because
+ * a device does not change its mind about holding a block.
+ */
+export function environmentHoldsACommit(): boolean {
+  held ??= commitFitsInThisEnvironment()
+  return held
+}
