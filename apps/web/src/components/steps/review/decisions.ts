@@ -34,6 +34,17 @@ export interface BulkAction {
 }
 
 /**
+ * What a bulk button is keyed by.
+ *
+ * Both undos carry `Decision.None` and differ only in the list they clear, so the
+ * decision alone would give two buttons one identity: React would keep one of them
+ * across a re-render and bind the other's label to it.
+ */
+export function bulkActionKey(action: BulkAction): string {
+  return action.undoes ?? action.decision
+}
+
+/**
  * The bulk answers worth offering, given how many paths are still undecided.
  *
  * "All" needs a plural to be true: one undecided file is already one press away

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import {
+  bulkActionKey,
   bulkActions,
   conflictBadges
 } from '@/components/steps/review/decisions'
@@ -79,6 +80,8 @@ it('offers the way back out of a bulk skip, which is the same press in reverse',
     canReplace: true
   })
   expect(both.map((action) => action.undoes)).toEqual(['skips', 'replacements'])
+  // Two buttons, one decision value: the identity a row is keyed by has to differ.
+  expect(both.map(bulkActionKey)).toEqual(['skips', 'replacements'])
 })
 
 it('leaves out a replacement the destination cannot make', () => {
