@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createTransferStorage } from '@sozos/persist'
@@ -19,6 +20,9 @@ import {
   removeSavedImport,
   type SavedImportRow
 } from '@/lib/saved-imports'
+/** What the screen asked for, so a report knows which press reached the store. */
+const log = getLogger(['sozos', 'app', 'ui'])
+
 import {
   removalCopy,
   rowButtons,
@@ -85,13 +89,24 @@ export function SavedImports() {
           // confirmations: what stays here is work this
           // browser still has to do. A pass that cannot run (no Web Locks, a
           // storage error) leaves the record listed, with its own Forget action.
-          await compactFinishedImports(storage).catch(() => {})
+          await compactFinishedImports(storage).catch((failure: unknown) => {
+            log.warning(
+              'saved imports could not be compacted, so the list is what this browser still holds: {message}',
+              {
+                message:
+                  failure instanceof Error ? failure.message : String(failure)
+              }
+            )
+          })
           const saved = await listSavedImports(storage)
           if (!cancelled) setRows(saved)
         } finally {
           await storage.dispose()
         }
       } catch (cause) {
+        log.warning('the saved imports could not be listed: {message}', {
+          message: cause instanceof Error ? cause.message : String(cause)
+        })
         if (!cancelled) {
           setReadError(
             cause instanceof Error
@@ -121,6 +136,9 @@ export function SavedImports() {
     setPress({ running: true, answer: '' })
     try {
       if (action === 'resume') {
+        log.info('reopened saved import {id} from the saved list', {
+          id: row.id
+        })
         await beginResume(row.id)
         void navigate('/connect')
       } else {

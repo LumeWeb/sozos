@@ -1,8 +1,11 @@
-import { expect, it } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, expect, it } from 'vitest'
 import type { Storage } from 'unstorage'
 import {
   confirmedCopyHistory,
   createTransferStorage,
+  headerKey,
   readStoredCheckpoint,
   writeStoredCheckpoint
 } from '@sozos/persist'
@@ -22,9 +25,27 @@ import {
   cancelSavedImport,
   compactFinishedImports,
   forgetSavedImport,
-  listSavedImports
+  listSavedImports,
+  removeSavedImport
 } from '@/lib/saved-imports'
 import { previewStorage } from '@/lib/thumbnail-jobs'
+
+/** Records every line this module writes, so a test reads the report a person would. */
+function recording() {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos', 'persist'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  return logs
+}
+
+afterEach(() => {
+  resetSync()
+})
 
 /**
  * Persist a fixture in the stored layout.
@@ -916,6 +937,206 @@ it('writes the confirmation before it deletes anything, and repeats without dupl
     expect(
       (await storage.getKeys()).filter((key) => key.startsWith('confirmed:'))
     ).toHaveLength(1)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('says which record it cannot read, and why, so the row is explained in the report too', async () => {
+  const logs = recording()
+  const storage = await createTransferStorage('test')
+  try {
+    await storage.setItem('transfer:broken', { corrupt: true })
+    await writeFixture(storage, checkpoint('fine'))
+    await listSavedImports(storage)
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /saved import 'broken' cannot be read: /,
+      properties: { id: 'broken' }
+    })
+    // The pass itself is one line, so a report says how much of the list was blind.
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /read 2 saved import\(s\), 1 of them unreadable/,
+      properties: { records: 2, unreadable: 1 }
+    })
+  } finally {
+    await storage.dispose()
+  }
+})
+
+it('says what compaction removed and what it kept, so a record cannot vanish unseen', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    expect(await compactFinishedImports(storage)).toEqual(['waiting'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 1 record\(s\), kept 1, deferred 0, and failed on 0/,
+      properties: { cleared: 1, kept: 1 }
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'debug',
+      message: /compaction keeps 'waiting': it is not a finished copy/
+    })
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('names the removal route that ran, and the one that was refused', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    await storage.setItem('transfer:broken', { corrupt: true })
+
+    await removeSavedImport(storage, 'done', 'forget')
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /removed saved import 'done' by 'forgetting'/
+    })
+
+    // A record this browser refuses to parse leaves by the one route that can
+    // remove it without the proof the other two need.
+    await removeSavedImport(storage, 'broken', 'discard')
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /removed saved import 'broken' by 'discarding'/
+    })
+
+    await expect(
+      removeSavedImport(storage, 'waiting', 'forget')
+    ).rejects.toThrow()
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /kept saved import 'waiting': 'forgetting' was refused: /,
+      properties: { id: 'waiting' }
+    })
+    expect(await storage.hasItem('transfer:waiting')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('counts a record it left to another holder, so the pass cannot report nothing moved', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  let release!: () => void
+  let acquired!: () => void
+  const ready = new Promise<void>((resolve) => {
+    acquired = resolve
+  })
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // A thumbnail job or another tab holds the same per-job lock. Its record is not
+    // this pass's to judge, and the count says so rather than reporting an empty pass.
+    const holder = browserJobLease.withExclusive(
+      'done',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+          acquired()
+        })
+    )
+    await ready
+    try {
+      expect(await compactFinishedImports(storage)).toEqual([])
+    } finally {
+      release()
+      await holder
+    }
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 0, deferred 1, and failed on 0/,
+      properties: { cleared: 0, kept: 0, deferred: 1, failed: 0 }
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('reports a compaction that failed inside the record as a failure, and keeps the record listed', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // A store that refuses the first removal compaction makes, which is what a full
+    // quota looks like. Nobody else holds this record, so the pass has to own it.
+    const failing = Object.create(storage) as Storage
+    failing.removeItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('quota exceeded')
+      return storage.removeItem(key)
+    }
+    expect(await compactFinishedImports(failing)).toEqual(['done'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /compaction could not finish 'done': 'quota exceeded'/
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 1, deferred 0, and failed on 1/
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('keeps the pass going when the re-read after a failure cannot be answered', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    // The same store fails the removal and then the read that would say whether the
+    // record is still there, which is a connection that has already gone.
+    const failing = Object.create(storage) as Storage
+    failing.removeItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('connection closed')
+      return storage.removeItem(key)
+    }
+    failing.hasItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('connection closed')
+      return storage.hasItem(key)
+    }
+    // Both records are judged, so the record after the failing one is not lost, and
+    // the summary that says so is written at all.
+    expect(await compactFinishedImports(failing)).toEqual(['done', 'waiting'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 2, deferred 0, and failed on 1/
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
   } finally {
     restore()
     await storage.dispose()

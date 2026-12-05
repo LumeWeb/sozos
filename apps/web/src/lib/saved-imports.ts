@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import {
   ExecutionStatus,
@@ -22,6 +23,17 @@ import {
   previewStorage,
   readPreviewStates
 } from './thumbnail-jobs'
+
+/**
+ * What this browser holds, and what it did with it.
+ *
+ * A saved import is the only thing on the screen that a person cannot see, and a
+ * record that will not read or will not clear leaves no trace anywhere else. These
+ * records therefore name the id and say which of the five removal routes ran, so a
+ * report can tell a record that was cancelled from one that was compacted behind a
+ * person's back.
+ */
+const log = getLogger(['sozos', 'persist'])
 
 export type SavedImportRow = {
   id: string
@@ -151,7 +163,11 @@ export async function listSavedImports(
         try {
           const child = await readStoredCheckpoint(separate, childId)
           if (child) previewRecords.push(child)
-        } catch {
+        } catch (error) {
+          log.warning(
+            'preview evidence for a saved import cannot be read: {id}: {message}',
+            { id: childId, message: messageOf(error) }
+          )
           unreadablePreview = true
         }
       }
@@ -225,7 +241,14 @@ export async function listSavedImports(
             status = 'needs-checking'
           else if (values.includes(PreviewStatus.Waiting))
             status = 'previews-pending'
-        } catch {
+        } catch (error) {
+          log.warning(
+            'previews for saved import {id} cannot be read: {message}',
+            {
+              id,
+              message: messageOf(error)
+            }
+          )
           status = 'unreadable-previews'
         }
       }
@@ -249,6 +272,10 @@ export async function listSavedImports(
         unreadableReason: null
       })
     } catch (error) {
+      log.warning('saved import {id} cannot be read: {message}', {
+        id,
+        message: messageOf(error)
+      })
       // Naming the reason makes an unreadable record
       // actionable: it distinguishes a record from an older format from one
       // whose data this build wrongly refuses.
@@ -269,6 +296,17 @@ export async function listSavedImports(
     }
   }
   /* oxlint-enable no-await-in-loop */
+  const unreadable = rows.filter((row) => row.status === 'unreadable').length
+  log.info('read {records} saved import(s), {unreadable} of them unreadable', {
+    records: rows.length,
+    unreadable
+  })
+  for (const row of rows)
+    log.debug('saved import {id} is {status} with {files} file(s)', {
+      id: row.id,
+      status: row.status,
+      files: row.fileCount ?? 0
+    })
   return rows.sort(
     (a, b) => (b.savedAt ?? -1) - (a.savedAt ?? -1) || a.id.localeCompare(b.id)
   )
@@ -518,6 +556,9 @@ export function compactFinishedImports(storage: Storage): Promise<string[]> {
 
 async function runPass(storage: Storage): Promise<string[]> {
   const remaining: string[] = []
+  let cleared = 0
+  let deferred = 0
+  let failed = 0
   const keys = (await storage.getKeys()).filter((key) =>
     key.startsWith('transfer:')
   )
@@ -527,8 +568,12 @@ async function runPass(storage: Storage): Promise<string[]> {
     let seen: TransferCheckpoint | null
     try {
       seen = await readStoredCheckpoint(storage, id)
-    } catch {
+    } catch (error) {
       // An unreadable record is not finished, and cannot prove that it is.
+      log.debug('compaction keeps {id}: it cannot be read: {message}', {
+        id,
+        message: messageOf(error)
+      })
       remaining.push(id)
       continue
     }
@@ -537,18 +582,27 @@ async function runPass(storage: Storage): Promise<string[]> {
       seen.plan.mechanism !== 'bytes' ||
       !(await terminal(storage, seen))
     ) {
+      log.debug('compaction keeps {id}: it is not a finished copy', { id })
       remaining.push(id)
       continue
     }
     let removed = false
+    let entered = false
     try {
       await browserJobLease.withExclusive(id, async (held) => {
+        entered = true
         // Re-read under the same per-job lock as writes: the record this pass saw may
         // be stale, and list state does not authorize deletion.
         const checkpoint = await readStoredCheckpoint(storage, id)
         if (!checkpoint || !(await terminal(storage, checkpoint))) return
         const check = await removable(storage, checkpoint)
-        if (!check.ok) return
+        if (!check.ok) {
+          log.debug('compaction keeps {id}: {reason}', {
+            id,
+            reason: check.reason
+          })
+          return
+        }
         held.assertHeld()
         const copies = confirmations(checkpoint, checkpoint.savedAt)
         // Nothing was written, so there is nothing to remember: the record is removed,
@@ -562,14 +616,46 @@ async function runPass(storage: Storage): Promise<string[]> {
         held.assertHeld()
         await removeJournal(storage, checkpoint, check.children)
         removed = true
+        cleared += 1
       })
-    } catch {
-      // A live writer or another tab's cleanup leaves the record for next time.
+    } catch (error) {
+      if (!entered) {
+        // The lock was not taken, so this pass never judged the record: a live
+        // writer or another tab's cleanup is deciding its fate, and no Web Locks at
+        // all means nothing can. It stays out of `remaining` for that reason, and it
+        // is counted here or the summary reads as though it never existed.
+        deferred += 1
+        log.debug('compaction left {id} for another pass: {message}', {
+          id,
+          message: messageOf(error)
+        })
+        continue
+      }
+      // The body ran, so the failure is this pass's own. Re-reading the record says
+      // whether it is still here to list: `removeJournal` drops the parent key first,
+      // so a failure part-way through leaves the record going rather than staying.
+      failed += 1
+      log.warning('compaction could not finish {id}: {message}', {
+        id,
+        message: messageOf(error)
+      })
+      try {
+        if (await storage.hasItem(headerKey(id))) remaining.push(id)
+      } catch {
+        // A store that just failed a removal can fail a read too. The record is not
+        // this pass's to drop from the list, and one failed read is no reason to end
+        // the pass and lose every record after it.
+        remaining.push(id)
+      }
       continue
     }
     if (!removed) remaining.push(id)
   }
   /* oxlint-enable no-await-in-loop */
+  log.info(
+    'compaction removed {cleared} record(s), kept {kept}, deferred {deferred}, and failed on {failed}',
+    { cleared, kept: remaining.length, deferred, failed }
+  )
   return remaining
 }
 
@@ -579,12 +665,32 @@ export async function removeSavedImport(
   id: string,
   action: 'cancel' | 'discard' | 'forget'
 ): Promise<void> {
-  switch (action) {
-    case 'cancel':
-      return cancelSavedImport(storage, id)
-    case 'discard':
-      return discardUnreadableImport(storage, id)
-    case 'forget':
-      return forgetSavedImport(storage, id)
+  // Every removal in the app arrives here, so this is where a record leaving the
+  // browser is written down once, with the route that took it.
+  const doing = {
+    cancel: 'cancelling',
+    discard: 'discarding',
+    forget: 'forgetting'
+  }[action]
+  try {
+    switch (action) {
+      case 'cancel':
+        await cancelSavedImport(storage, id)
+        break
+      case 'discard':
+        await discardUnreadableImport(storage, id)
+        break
+      case 'forget':
+        await forgetSavedImport(storage, id)
+        break
+    }
+  } catch (error) {
+    log.warning('kept saved import {id}: {doing} was refused: {message}', {
+      id,
+      doing,
+      message: messageOf(error)
+    })
+    throw error
   }
+  log.info('removed saved import {id} by {doing}', { id, doing })
 }
