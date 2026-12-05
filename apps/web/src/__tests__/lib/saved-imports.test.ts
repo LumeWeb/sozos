@@ -1,4 +1,6 @@
-import { expect, it } from 'vitest'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { afterEach, expect, it } from 'vitest'
 import type { Storage } from 'unstorage'
 import {
   confirmedCopyHistory,
@@ -22,9 +24,27 @@ import {
   cancelSavedImport,
   compactFinishedImports,
   forgetSavedImport,
-  listSavedImports
+  listSavedImports,
+  removeSavedImport
 } from '@/lib/saved-imports'
 import { previewStorage } from '@/lib/thumbnail-jobs'
+
+/** Records every line this module writes, so a test reads the report a person would. */
+function recording() {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos', 'persist'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  return logs
+}
+
+afterEach(() => {
+  resetSync()
+})
 
 /**
  * Persist a fixture in the stored layout.
@@ -916,6 +936,97 @@ it('writes the confirmation before it deletes anything, and repeats without dupl
     expect(
       (await storage.getKeys()).filter((key) => key.startsWith('confirmed:'))
     ).toHaveLength(1)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('says which record it cannot read, and why, so the row is explained in the report too', async () => {
+  const logs = recording()
+  const storage = await createTransferStorage('test')
+  try {
+    await storage.setItem('transfer:broken', { corrupt: true })
+    await writeFixture(storage, checkpoint('fine'))
+    await listSavedImports(storage)
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /saved import 'broken' cannot be read: /,
+      properties: { id: 'broken' }
+    })
+    // The pass itself is one line, so a report says how much of the list was blind.
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /read 2 saved import\(s\), 1 of them unreadable/,
+      properties: { records: 2, unreadable: 1 }
+    })
+  } finally {
+    await storage.dispose()
+  }
+})
+
+it('says what compaction removed and what it kept, so a record cannot vanish unseen', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    expect(await compactFinishedImports(storage)).toEqual(['waiting'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /compaction removed 1 record\(s\) and kept 1/,
+      properties: { cleared: 1, kept: 1 }
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'debug',
+      message: /compaction keeps 'waiting': it is not a finished copy/
+    })
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('names the removal route that ran, and the one that was refused', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    await storage.setItem('transfer:broken', { corrupt: true })
+
+    await removeSavedImport(storage, 'done', 'forget')
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /removed saved import 'done' by 'forgetting'/
+    })
+
+    // A record this browser refuses to parse leaves by the one route that can
+    // remove it without the proof the other two need.
+    await removeSavedImport(storage, 'broken', 'discard')
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /removed saved import 'broken' by 'discarding'/
+    })
+
+    await expect(
+      removeSavedImport(storage, 'waiting', 'forget')
+    ).rejects.toThrow()
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /kept saved import 'waiting': 'forgetting' was refused: /,
+      properties: { id: 'waiting' }
+    })
+    expect(await storage.hasItem('transfer:waiting')).toBe(true)
   } finally {
     restore()
     await storage.dispose()
