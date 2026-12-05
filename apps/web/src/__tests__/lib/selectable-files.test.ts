@@ -79,7 +79,7 @@ describe('canSelectFile', () => {
 
 describe('collectSelectableFiles', () => {
   it('collects a converted document and leaves out the empty file beside it', async () => {
-    const files = await collectSelectableFiles(
+    const { files } = await collectSelectableFiles(
       providerListing([
         convertedFile(),
         storedFile({
@@ -95,14 +95,18 @@ describe('collectSelectableFiles', () => {
     expect(files.map((file) => file.path)).toEqual(['/Budget.docx'])
   })
 
-  it('refuses a listing that skipped something rather than importing a subset', async () => {
-    await expect(
-      collectSelectableFiles(
-        providerListing([storedFile()], {
-          unsupported: '"Survey" was skipped: Google Forms cannot be imported.'
-        }),
-        root
-      )
-    ).rejects.toThrow(/Google Forms cannot be imported/)
+  it('carries the rest of a folder and says what the drive left out', async () => {
+    // One name a destination path cannot hold is not a reason to cost the person
+    // every other file in the folder.
+    const { files, skipped } = await collectSelectableFiles(
+      providerListing([storedFile()], {
+        unsupported: '"Survey" was skipped: Google Forms cannot be imported.'
+      }),
+      root
+    )
+    expect(files.map((file) => file.path)).toEqual(['/photo.jpg'])
+    expect(skipped).toEqual([
+      '"Survey" was skipped: Google Forms cannot be imported.'
+    ])
   })
 })

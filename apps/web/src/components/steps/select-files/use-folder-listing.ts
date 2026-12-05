@@ -26,6 +26,8 @@ export interface FolderListing {
   loadingIds: Set<string>
   /** The drive itself refused: there is nothing to show until it answers. */
   rootError: boolean
+  /** Entries a drive listed and this app could not name, in the drive's words. */
+  skipped: string[]
   expand(folder: FolderResource): Promise<void>
 }
 
@@ -41,6 +43,10 @@ export function useFolderListing(
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set())
   const [rootError, setRootError] = useState(false)
+  // Kept per folder: a folder read again replaces what it said last time.
+  const [skippedByFolder, setSkippedByFolder] = useState<Map<string, string[]>>(
+    new Map()
+  )
   const opened = useRef(false)
   const epoch = useRef(0)
   const inFlight = useRef(new Set<string>())
@@ -57,6 +63,7 @@ export function useFolderListing(
     opened.current = false
     cache.current = new Map()
     setItems(new Map())
+    setSkippedByFolder(new Map())
     setExpandedIds(new Set())
     setLoadingIds(new Set())
     setRootError(false)
@@ -88,13 +95,18 @@ export function useFolderListing(
       setLoadingIds((previous) => new Set(previous).add(folder.id))
       try {
         const children: ResourceEntry[] = []
+        // One entry the app cannot name is one entry missing from the tree, not a
+        // folder that will not open: the rest of the drive is still worth showing,
+        // and the person is told which entry was left out.
+        const skipped: string[] = []
         // A folder that lists something twice, or a child that disagrees with where
         // it was found, cannot be described safely in a plan.
         const seenIds = new Set([folder.id])
         const seenPaths = new Set<string>()
         for await (const item of sourceProvider.listFolder(
           folder.id,
-          folder.path === '/' ? '' : folder.path.slice(1)
+          folder.path === '/' ? '' : folder.path.slice(1),
+          (message) => skipped.push(message)
         )) {
           if (!item.id || seenIds.has(item.id) || seenPaths.has(item.path))
             throw new Error('Unsupported cyclic or ambiguous source hierarchy')
@@ -105,6 +117,9 @@ export function useFolderListing(
         if (turn === epoch.current) {
           cache.current.set(folder.id, children)
           setItems(new Map(cache.current))
+          setSkippedByFolder((previous) =>
+            new Map(previous).set(folder.id, skipped)
+          )
         }
       } catch (cause) {
         // The screen says the drive has nothing to show; the message the drive gave
@@ -143,5 +158,12 @@ export function useFolderListing(
     void expand(ROOT)
   }, [enabled, expand, sourceProvider])
 
-  return { items, expandedIds, loadingIds, rootError, expand }
+  return {
+    items,
+    expandedIds,
+    loadingIds,
+    rootError,
+    skipped: [...skippedByFolder.values()].flat(),
+    expand
+  }
 }

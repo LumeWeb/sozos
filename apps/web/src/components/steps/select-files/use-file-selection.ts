@@ -89,6 +89,8 @@ export interface FileSelection {
   selectedPaths: Set<string>
   /** What the last press said, said once, next to the list. */
   notice: SelectionNotice | null
+  /** Entries the last walk stepped over, in the drive's words. */
+  skipped: string[]
   /** The folder whose contents are being walked, if any. */
   busyFolderId: string | null
   /** A whole-drive walk is running: rows and buttons wait for it. */
@@ -114,6 +116,9 @@ export function useFileSelection(): FileSelection {
   // One answer to the last press: what worked, or why it did not. Both are the
   // same slot because a success does not outlive the failure that follows it.
   const [notice, setNotice] = useState<SelectionNotice | null>(null)
+  // What the walk stepped over, in the drive's words. Kept beside the selection so
+  // the screen can say which entries are not in it and why.
+  const [skipped, setSkipped] = useState<string[]>([])
   const [knownPaths, setKnownPaths] = useState<Map<string, Set<string>>>(
     new Map()
   )
@@ -202,9 +207,11 @@ export function useFileSelection(): FileSelection {
       setWalk({ kind: WalkKind.Folder, id: folder.id })
       setNotice(null)
       try {
-        const files = await collectSelectableFiles(sourceProvider, folder, {
-          signal: controller.signal
-        })
+        const { files, skipped: left } = await collectSelectableFiles(
+          sourceProvider,
+          folder,
+          { signal: controller.signal }
+        )
         if (controller.signal.aborted || turn !== epoch.current) return
         remember(files, folder.path)
         const paths = new Set(files.map((file) => file.path))
@@ -215,6 +222,7 @@ export function useFileSelection(): FileSelection {
           ),
           ...files
         ])
+        setSkipped(left)
         setNotice({
           tone: SelectionTone.Ok,
           message: `${plural(files.length, 'file', 'files')} in ${folder.name} selected for review.`
@@ -242,20 +250,25 @@ export function useFileSelection(): FileSelection {
       setNotice(null)
       setWalk({ kind: WalkKind.All, scanned: 0 })
       try {
-        const files = await collectSelectableFiles(sourceProvider, ROOT, {
-          ...(firstChildren ? { firstChildren } : {}),
-          signal: controller.signal,
-          onProgress: (count) => {
-            if (!controller.signal.aborted)
-              setWalk((running) =>
-                running?.kind === WalkKind.All
-                  ? { kind: WalkKind.All, scanned: count }
-                  : running
-              )
+        const { files, skipped: left } = await collectSelectableFiles(
+          sourceProvider,
+          ROOT,
+          {
+            ...(firstChildren ? { firstChildren } : {}),
+            signal: controller.signal,
+            onProgress: (count) => {
+              if (!controller.signal.aborted)
+                setWalk((running) =>
+                  running?.kind === WalkKind.All
+                    ? { kind: WalkKind.All, scanned: count }
+                    : running
+                )
+            }
           }
-        })
+        )
         if (controller.signal.aborted || turn !== epoch.current) return
         remember(files, ROOT.path)
+        setSkipped(left)
         setSelectedFiles(files)
         setNotice({
           tone: SelectionTone.Ok,
@@ -294,12 +307,14 @@ export function useFileSelection(): FileSelection {
   const clear = useCallback(() => {
     replaceSelection([])
     setNotice(null)
+    setSkipped([])
   }, [replaceSelection])
 
   return {
     selectedFiles,
     selectedPaths,
     notice,
+    skipped,
     busyFolderId,
     scanning,
     scannedCount,

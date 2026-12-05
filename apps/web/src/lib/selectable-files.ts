@@ -24,12 +24,23 @@ export function canSelectFile(file: FileResource): boolean {
  * The walk refuses anything it cannot place: an entry whose id, parent or path
  * disagrees with where the walk found it stops the selection, because a folder
  * that lists something twice or misattributes a parent cannot be described
- * safely in a plan. A listing that reports itself incomplete stops it too: a partial
- * folder describes a different folder.
+ * safely in a plan. A listing that fails outright stops it too: a partial folder
+ * describes a different folder.
+ *
+ * An entry the drive could not hand over — a name this app cannot turn into a
+ * destination path, a document Google will not export — is reported and stepped
+ * over. One such entry must not cost the person every other file in the folder,
+ * and the caller says which entries were left out.
  *
  * Content equality is never inferred here. Two files with the same name and size
  * are two files until something reads them.
  */
+export interface CollectedFiles {
+  files: FileResource[]
+  /** What the drive said about each entry that could not be carried. */
+  skipped: string[]
+}
+
 export async function collectSelectableFiles(
   source: Pick<CloudProvider, 'listFolder'>,
   folder: FolderResource,
@@ -38,27 +49,25 @@ export async function collectSelectableFiles(
     signal?: AbortSignal
     onProgress?: (count: number) => void
   } = {}
-): Promise<FileResource[]> {
+): Promise<CollectedFiles> {
   const folders = [folder]
   const seenIds = new Set(['root', folder.id])
   const seenPaths = new Set(['/', folder.path])
   const files: FileResource[] = []
+  const skipped: string[] = []
   let count = 0
   for (let index = 0; index < folders.length; index++) {
     const current = folders[index]!
     const directory = current.path === '/' ? '' : current.path.slice(1)
-    const unsupported = { message: '' }
     const children =
       index === 0 && options.firstChildren
         ? options.firstChildren
-        : source.listFolder(current.id, directory, (message) => {
-            unsupported.message = message
-          })
+        : source.listFolder(current.id, directory, (message) =>
+            skipped.push(message)
+          )
     /* oxlint-disable no-await-in-loop -- the listing is an async iterator: the walk reads one page at a time and refuses a cursor that does not advance */
     for await (const child of children) {
       if (options.signal?.aborted) throw new Error('Selection cancelled')
-      if (unsupported.message)
-        throw new Error(`Source listing incomplete: ${unsupported.message}`)
       const path = reviewedChildPath(directory, child.name)
       if (
         !child.id ||
@@ -79,9 +88,7 @@ export async function collectSelectableFiles(
       else if (canSelectFile(child)) files.push(child)
     }
     /* oxlint-enable no-await-in-loop */
-    if (unsupported.message)
-      throw new Error(`Source listing incomplete: ${unsupported.message}`)
   }
   if (options.signal?.aborted) throw new Error('Selection cancelled')
-  return files
+  return { files, skipped }
 }

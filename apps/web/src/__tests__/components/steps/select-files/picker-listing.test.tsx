@@ -84,13 +84,18 @@ const file = (id: string, path: string, parentId = 'root'): FileResource => ({
 
 function drive(
   listing: Record<string, ResourceEntry[]>,
-  options: { fail?: string; results?: FileResource[] } = {}
+  options: { fail?: string; skip?: string; results?: FileResource[] } = {}
 ) {
   return {
     name: 'synthetic',
-    listFolder: (folderId: string) => {
+    listFolder: (
+      folderId: string,
+      _directory: string,
+      onUnsupported?: (message: string) => void
+    ) => {
       if (options.fail) throw new Error(options.fail)
       return (async function* () {
+        if (options.skip) onUnsupported?.(options.skip)
         yield* listing[folderId] ?? []
       })()
     },
@@ -281,4 +286,18 @@ it('shows the walk in progress rather than an empty list', async () => {
   await expect
     .element(page.getByRole('status', { name: 'Selecting files for review' }))
     .not.toBeInTheDocument()
+})
+
+it('lists what it can and names the entry the drive could not hand over', async () => {
+  const skipped =
+    '"a/b.jpeg" was skipped: its name cannot be used in a destination path.'
+  await mount(drive({ root: [file('a', '/a')] }, { skip: skipped }))
+  // The rest of the drive is on screen, picked and counted.
+  await expect.element(page.getByText('1 item here')).toBeVisible()
+  // And the entry that is missing is named, with what to do about it.
+  await expect.element(page.getByText('1 item was left out.')).toBeVisible()
+  await expect.element(page.getByText(/"a\/b\.jpeg"/)).toBeVisible()
+  await expect
+    .element(page.getByText(/Rename it in your drive and reload this page/))
+    .toBeVisible()
 })

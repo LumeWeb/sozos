@@ -46,6 +46,7 @@ function selection(overrides: Partial<FileSelection> = {}): FileSelection {
     selectedFiles: [],
     selectedPaths: new Set<string>(),
     notice: null,
+    skipped: [],
     busyFolderId: null,
     scanning: false,
     scannedCount: 0,
