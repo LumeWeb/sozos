@@ -610,10 +610,34 @@ describe('GoogleDriveProvider', () => {
         }
       ]
       const provider = makeProvider(mockFetchQueue([driveFileResponse(files)]))
+      const recorder = createLogRecorder()
+      configureSync({
+        sinks: { test: recorder.sink },
+        loggers: [
+          {
+            category: ['sozos', 'cloud', 'google-drive'],
+            sinks: ['test'],
+            lowestLevel: 'debug'
+          },
+          { category: ['logtape', 'meta'], sinks: [] }
+        ]
+      })
 
       await expect(collectItems(provider.listFolder('root'))).rejects.toThrow(
         'Unsupported or ambiguous source path component'
       )
+      // The failure carries the kind of problem, not which file has it, and a screen
+      // that shows an empty drive cannot say either. The log names the item.
+      const named = recorder.records.find((record) =>
+        record.message
+          .join('')
+          .includes('could not be named as a destination path')
+      )
+      expect(named?.properties).toMatchObject({
+        id: 'bad',
+        name: '"a/b.jpeg"'
+      })
+      resetSync()
     })
   })
 

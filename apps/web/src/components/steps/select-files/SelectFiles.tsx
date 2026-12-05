@@ -143,6 +143,10 @@ export function SelectFiles({
             search={search}
             onSearch={setSearch}
           />
+          <SkippedEntries
+            listing={listing.skipped}
+            selection={selection.skipped ?? []}
+          />
           {selection.notice && (
             <p
               role={
@@ -180,5 +184,46 @@ export function SelectFiles({
           must not start while someone is still picking files. */}
       {reviewOpen && <ReviewDialog open onOpenChange={setReviewRequested} />}
     </Page>
+  )
+}
+
+/**
+ * What the drives listed and this app could not carry, said once and in their words.
+ *
+ * An entry with a name a destination path cannot hold, or a document Google will not
+ * export, is not a reason to hide the rest of a folder: it is a reason to say which
+ * entry is missing and what to do about it. The advice is the same either way —
+ * rename it in the drive, or leave it behind and copy the rest.
+ */
+function SkippedEntries({
+  listing,
+  selection
+}: {
+  listing: string[]
+  selection: string[]
+}) {
+  const messages = [...new Set([...listing, ...selection])]
+  if (!messages.length) return null
+  return (
+    <div
+      data-slot="skipped"
+      role="status"
+      className="mt-3 rounded-control border border-line-soft bg-panel-soft p-3 text-xs leading-body text-ink-medium"
+    >
+      <strong className="block text-ink-strong">
+        {messages.length === 1
+          ? '1 item was left out.'
+          : `${messages.length} items were left out.`}
+      </strong>
+      <ul className="mt-1.5 list-disc space-y-1 pl-4">
+        {messages.map((message) => (
+          <li key={message}>{message}</li>
+        ))}
+      </ul>
+      <p className="mt-1.5">
+        Rename it in your drive and reload this page to include it, or copy the
+        rest without it.
+      </p>
+    </div>
   )
 }

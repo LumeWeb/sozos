@@ -92,3 +92,30 @@ it('says a folder could not be listed instead of only closing it', async () => {
   expect(listing.rootError).toBe(true)
   resetSync()
 })
+
+it('shows the rest of a folder when the drive could not hand over one entry', async () => {
+  // A drive reporting an entry it cannot place used to fail the whole listing, which
+  // reads on screen as a drive with nothing in it.
+  const message =
+    '"a/b.jpeg" was skipped: its name cannot be used in a destination path.'
+  const partial = {
+    name: 'synthetic',
+    listFolder: (
+      _folderId: string,
+      _directory: string,
+      onUnsupported?: (text: string) => void
+    ) =>
+      (async function* () {
+        onUnsupported?.(message)
+        yield folder('photo')
+      })()
+  } as unknown as CloudProvider
+
+  const { container } = await render(<Probe provider={partial} />)
+
+  await expect
+    .poll(() => container.querySelector('[data-slot="root"]')?.textContent)
+    .toContain('photo')
+  expect(listing.rootError).toBe(false)
+  expect(listing.skipped).toEqual([message])
+})

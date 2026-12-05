@@ -347,9 +347,25 @@ export class GoogleDriveProvider implements CloudProvider {
           // the listing: report it and keep going. A caller that cannot tolerate
           // a partial listing says so by not passing `onUnsupported`, and then the
           // listing fails.
-          if (!onUnsupported) throw cause
+          if (!onUnsupported) {
+            // The item is the answer to why a folder would not list, and it is the one
+            // thing the failure itself does not carry: a screen that shows nothing
+            // names the drive, and the drive names nothing.
+            log.warning(
+              '{name} could not be named as a destination path: {message}',
+              {
+                id: file.id,
+                name: JSON.stringify(file.name),
+                mimeType: file.mimeType,
+                message: messageOf(cause)
+              }
+            )
+            throw cause
+          }
+          // The reason is in the log, in the words of the rule that refused it; the
+          // sentence here is what a person reads.
           onUnsupported(
-            `${JSON.stringify(file.name)} was skipped: its name contains a character that cannot be used in a destination path.`
+            `${JSON.stringify(file.name)} was skipped: its name cannot be used in a destination path.`
           )
         }
       }

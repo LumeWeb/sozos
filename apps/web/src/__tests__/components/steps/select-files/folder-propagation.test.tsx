@@ -73,7 +73,8 @@ const file = (
 /** A drive that answers from a listing, and refuses when told to. */
 function drive(
   listing: Record<string, ResourceEntry[]>,
-  refuse?: (folderId: string) => string | undefined
+  refuse?: (folderId: string) => string | undefined,
+  fail?: (folderId: string) => string | undefined
 ) {
   return {
     name: 'synthetic',
@@ -82,6 +83,8 @@ function drive(
       _directory: string,
       onUnsupported?: (message: string) => void
     ) => {
+      const failure = fail?.(folderId)
+      if (failure) throw new Error(failure)
       const message = refuse?.(folderId)
       if (message) onUnsupported?.(message)
       const entries = listing[folderId] ?? []
@@ -157,13 +160,19 @@ it('refuses a folder of more than five thousand items and keeps the selection', 
 })
 
 it('refuses a listing that admits it is incomplete, and says so', async () => {
+  // An incomplete page describes a different folder, so the walk stops rather than
+  // importing a subset the person never chose.
   await mount(
     drive(
       {
         root: [folder('Shared', '/Shared')],
         Shared: [file('a', '/Shared/a', 'Shared')]
       },
-      (folderId) => (folderId === 'Shared' ? 'page 2 failed' : undefined)
+      undefined,
+      (folderId) =>
+        folderId === 'Shared'
+          ? 'Source listing incomplete: page 2 failed'
+          : undefined
     )
   )
   await act(async () => {
@@ -173,6 +182,32 @@ it('refuses a listing that admits it is incomplete, and says so', async () => {
     'Source listing incomplete: page 2 failed'
   )
   expect(selection.selectedFiles).toEqual([])
+})
+
+it('keeps the rest of a folder when the drive could not hand over one entry', async () => {
+  const refused =
+    '"a/b.jpeg" was skipped: its name cannot be used in a destination path.'
+  await mount(
+    drive(
+      {
+        root: [folder('Shared', '/Shared')],
+        Shared: [
+          file('a', '/Shared/a', 'Shared'),
+          file('b', '/Shared/b', 'Shared')
+        ]
+      },
+      (folderId) => (folderId === 'Shared' ? refused : undefined)
+    )
+  )
+  await act(async () => {
+    await selection.selectFolder(folder('Shared', '/Shared'))
+  })
+  expect(selection.selectedFiles.map((entry) => entry.path)).toEqual([
+    '/Shared/a',
+    '/Shared/b'
+  ])
+  expect(selection.skipped).toEqual([refused])
+  expect(selection.notice?.message).toContain('2 files in Shared selected')
 })
 
 it('selects everything importable in one press, nested folders included', async () => {
@@ -348,4 +383,39 @@ it('drops a folder walk that finishes after the picker is gone', async () => {
     await walk
   })
   expect(keeper).toEqual([])
+})
+
+it('stops announcing what a folder left out once that folder is removed', async () => {
+  const refused =
+    '"a/b.jpeg" was skipped: its name cannot be used in a destination path.'
+  await mount(
+    drive(
+      {
+        root: [folder('Shared', '/Shared')],
+        Shared: [file('a', '/Shared/a', 'Shared')]
+      },
+      (folderId) => (folderId === 'Shared' ? refused : undefined)
+    )
+  )
+  const shared = folder('Shared', '/Shared')
+  await act(async () => {
+    await selection.selectFolder(shared)
+  })
+  expect(selection.skipped).toEqual([refused])
+
+  // The note describes a walk of that folder. Removing the folder removes its files,
+  // so it no longer describes what is on screen.
+  await act(async () => {
+    selection.removeFolder(shared)
+  })
+  expect(selection.skipped).toEqual([])
+
+  await act(async () => {
+    await selection.selectFolder(shared)
+  })
+  expect(selection.skipped).toEqual([refused])
+  await act(async () => {
+    selection.clear()
+  })
+  expect(selection.skipped).toEqual([])
 })
