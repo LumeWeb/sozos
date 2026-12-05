@@ -639,7 +639,14 @@ async function runPass(storage: Storage): Promise<string[]> {
         id,
         message: messageOf(error)
       })
-      if (await storage.hasItem(headerKey(id))) remaining.push(id)
+      try {
+        if (await storage.hasItem(headerKey(id))) remaining.push(id)
+      } catch {
+        // A store that just failed a removal can fail a read too. The record is not
+        // this pass's to drop from the list, and one failed read is no reason to end
+        // the pass and lose every record after it.
+        remaining.push(id)
+      }
       continue
     }
     if (!removed) remaining.push(id)

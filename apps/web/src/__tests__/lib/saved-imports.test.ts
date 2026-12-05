@@ -1108,3 +1108,37 @@ it('reports a compaction that failed inside the record as a failure, and keeps t
     await storage.dispose()
   }
 })
+
+it('keeps the pass going when the re-read after a failure cannot be answered', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    // The same store fails the removal and then the read that would say whether the
+    // record is still there, which is a connection that has already gone.
+    const failing = Object.create(storage) as Storage
+    failing.removeItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('connection closed')
+      return storage.removeItem(key)
+    }
+    failing.hasItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('connection closed')
+      return storage.hasItem(key)
+    }
+    // Both records are judged, so the record after the failing one is not lost, and
+    // the summary that says so is written at all.
+    expect(await compactFinishedImports(failing)).toEqual(['done', 'waiting'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 2, deferred 0, and failed on 1/
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
