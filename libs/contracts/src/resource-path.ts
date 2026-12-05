@@ -1,49 +1,26 @@
 /**
- * A character no path component can carry: the two separators, which would turn one
- * component into two, and control characters, which the destination strips out of a
- * folder name — a file that reaches storage under a different name than the one it
- * was reviewed as.
- */
-function usable(part: string): boolean {
-  for (const character of part) {
-    const code = character.codePointAt(0)!
-    if (character === '\\' || character === '/' || code < 0x20 || code === 0x7f)
-      return false
-  }
-  return true
-}
-
-/**
  * Canonical reviewed paths: one leading slash, and `relativeDirectory` without it.
  * Traversal from the selected root supplies the ancestry; provider path labels do
  * not.
- *
- * A component is kept as the drive spelled it, with one exception: it is normalized
- * to NFC, which is what the destination stores. A name composed on a Mac arrives
- * decomposed, and a path that differs from the stored one only in its bytes is a
- * file the review cannot recognise as already copied.
  */
 export function reviewedChildPath(
   relativeDirectory: string,
   name: string
 ): string {
   const components =
-    relativeDirectory === ''
-      ? []
-      : relativeDirectory.split('/').map(reviewedComponent)
-  return '/' + [...components, reviewedComponent(name)].join('/')
-}
-
-function reviewedComponent(part: string): string {
-  if (!part || part === '.' || part === '..' || !usable(part))
-    throw new Error('Unsupported or ambiguous source path component')
-  // A destination trims a folder name, so a component that is only spaces, or that
-  // starts or ends with one, would be stored as something else.
-  if (part.trim() !== part)
-    throw new Error(
-      'Unsupported source path component: a name cannot begin or end with a space'
+    relativeDirectory === '' ? [] : relativeDirectory.split('/')
+  for (const part of [...components, name]) {
+    if (
+      !part ||
+      part === '.' ||
+      part === '..' ||
+      part.includes('\\') ||
+      part.includes('/') ||
+      part.includes('\u0000')
     )
-  return part.normalize('NFC')
+      throw new Error('Unsupported or ambiguous source path component')
+  }
+  return '/' + [...components, name].join('/')
 }
 
 /**

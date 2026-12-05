@@ -171,6 +171,8 @@ export function useFileSelection(): FileSelection {
     (files: FileResource[]) => {
       abandon()
       setSelectedFiles(files)
+      // The note describes a walk. A selection replacing it has no walk behind it.
+      setSkipped([])
     },
     [abandon, setSelectedFiles]
   )
@@ -206,6 +208,7 @@ export function useFileSelection(): FileSelection {
       walking.current = controller
       setWalk({ kind: WalkKind.Folder, id: folder.id })
       setNotice(null)
+      setSkipped([])
       try {
         const { files, skipped: left } = await collectSelectableFiles(
           sourceProvider,
@@ -228,11 +231,13 @@ export function useFileSelection(): FileSelection {
           message: `${plural(files.length, 'file', 'files')} in ${folder.name} selected for review.`
         })
       } catch (cause) {
-        if (!controller.signal.aborted && turn === epoch.current)
+        if (!controller.signal.aborted && turn === epoch.current) {
+          setSkipped([])
           setNotice({
             tone: SelectionTone.Error,
             message: `Couldn’t select ${folder.name}: ${detail(cause)}. Your selection hasn’t changed.`
           })
+        }
       } finally {
         if (walking.current === controller) walking.current = null
         if (!controller.signal.aborted && turn === epoch.current) setWalk(null)
@@ -249,6 +254,7 @@ export function useFileSelection(): FileSelection {
       walking.current = controller
       setNotice(null)
       setWalk({ kind: WalkKind.All, scanned: 0 })
+      setSkipped([])
       try {
         const { files, skipped: left } = await collectSelectableFiles(
           sourceProvider,
@@ -275,11 +281,13 @@ export function useFileSelection(): FileSelection {
           message: `${plural(files.length, 'importable file is', 'importable files are')} selected for review.`
         })
       } catch (cause) {
-        if (!controller.signal.aborted && turn === epoch.current)
+        if (!controller.signal.aborted && turn === epoch.current) {
+          setSkipped([])
           setNotice({
             tone: SelectionTone.Error,
             message: `Couldn’t select all files: ${detail(cause)}. Choose files manually.`
           })
+        }
       } finally {
         if (walking.current === controller) walking.current = null
         if (!controller.signal.aborted && turn === epoch.current) setWalk(null)
@@ -295,6 +303,7 @@ export function useFileSelection(): FileSelection {
       walking.current = null
       setWalk(null)
       setNotice(null)
+      setSkipped([])
       setSelectedFiles(
         selectedFilesRef.current.filter(
           (file) => !file.path.startsWith(`${folder.path}/`)

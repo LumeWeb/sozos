@@ -384,3 +384,38 @@ it('drops a folder walk that finishes after the picker is gone', async () => {
   })
   expect(keeper).toEqual([])
 })
+
+it('stops announcing what a folder left out once that folder is removed', async () => {
+  const refused =
+    '"a/b.jpeg" was skipped: its name cannot be used in a destination path.'
+  await mount(
+    drive(
+      {
+        root: [folder('Shared', '/Shared')],
+        Shared: [file('a', '/Shared/a', 'Shared')]
+      },
+      (folderId) => (folderId === 'Shared' ? refused : undefined)
+    )
+  )
+  const shared = folder('Shared', '/Shared')
+  await act(async () => {
+    await selection.selectFolder(shared)
+  })
+  expect(selection.skipped).toEqual([refused])
+
+  // The note describes a walk of that folder. Removing the folder removes its files,
+  // so it no longer describes what is on screen.
+  await act(async () => {
+    selection.removeFolder(shared)
+  })
+  expect(selection.skipped).toEqual([])
+
+  await act(async () => {
+    await selection.selectFolder(shared)
+  })
+  expect(selection.skipped).toEqual([refused])
+  await act(async () => {
+    selection.clear()
+  })
+  expect(selection.skipped).toEqual([])
+})
