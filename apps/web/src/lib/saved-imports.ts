@@ -557,7 +557,8 @@ export function compactFinishedImports(storage: Storage): Promise<string[]> {
 async function runPass(storage: Storage): Promise<string[]> {
   const remaining: string[] = []
   let cleared = 0
-  let left = 0
+  let deferred = 0
+  let failed = 0
   const keys = (await storage.getKeys()).filter((key) =>
     key.startsWith('transfer:')
   )
@@ -586,8 +587,10 @@ async function runPass(storage: Storage): Promise<string[]> {
       continue
     }
     let removed = false
+    let entered = false
     try {
       await browserJobLease.withExclusive(id, async (held) => {
+        entered = true
         // Re-read under the same per-job lock as writes: the record this pass saw may
         // be stale, and list state does not authorize deletion.
         const checkpoint = await readStoredCheckpoint(storage, id)
@@ -616,22 +619,35 @@ async function runPass(storage: Storage): Promise<string[]> {
         cleared += 1
       })
     } catch (error) {
-      // A live writer or another tab's cleanup leaves the record for next time. It
-      // stays out of `remaining`, because its holder is already deciding its fate, so
-      // it is counted here or the summary reads as though it never existed.
-      left += 1
-      log.debug('compaction leaves {id} to whoever holds it: {message}', {
+      if (!entered) {
+        // The lock was not taken, so this pass never judged the record: a live
+        // writer or another tab's cleanup is deciding its fate, and no Web Locks at
+        // all means nothing can. It stays out of `remaining` for that reason, and it
+        // is counted here or the summary reads as though it never existed.
+        deferred += 1
+        log.debug('compaction left {id} for another pass: {message}', {
+          id,
+          message: messageOf(error)
+        })
+        continue
+      }
+      // The body ran, so the failure is this pass's own. Re-reading the record says
+      // whether it is still here to list: `removeJournal` drops the parent key first,
+      // so a failure part-way through leaves the record going rather than staying.
+      failed += 1
+      log.warning('compaction could not finish {id}: {message}', {
         id,
         message: messageOf(error)
       })
+      if (await storage.hasItem(headerKey(id))) remaining.push(id)
       continue
     }
     if (!removed) remaining.push(id)
   }
   /* oxlint-enable no-await-in-loop */
   log.info(
-    'compaction removed {cleared} record(s), kept {kept}, and left {left} to a holder',
-    { cleared, kept: remaining.length, left }
+    'compaction removed {cleared} record(s), kept {kept}, deferred {deferred}, and failed on {failed}',
+    { cleared, kept: remaining.length, deferred, failed }
   )
   return remaining
 }

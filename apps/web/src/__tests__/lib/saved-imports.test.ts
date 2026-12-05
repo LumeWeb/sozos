@@ -5,6 +5,7 @@ import type { Storage } from 'unstorage'
 import {
   confirmedCopyHistory,
   createTransferStorage,
+  headerKey,
   readStoredCheckpoint,
   writeStoredCheckpoint
 } from '@sozos/persist'
@@ -979,7 +980,7 @@ it('says what compaction removed and what it kept, so a record cannot vanish uns
       category: 'sozos.persist',
       level: 'info',
       message:
-        /compaction removed 1 record\(s\), kept 1, and left 0 to a holder/,
+        /compaction removed 1 record\(s\), kept 1, deferred 0, and failed on 0/,
       properties: { cleared: 1, kept: 1 }
     })
     logs.assertLogged({
@@ -1066,8 +1067,40 @@ it('counts a record it left to another holder, so the pass cannot report nothing
       category: 'sozos.persist',
       level: 'info',
       message:
-        /compaction removed 0 record\(s\), kept 0, and left 1 to a holder/,
-      properties: { cleared: 0, kept: 0, left: 1 }
+        /compaction removed 0 record\(s\), kept 0, deferred 1, and failed on 0/,
+      properties: { cleared: 0, kept: 0, deferred: 1, failed: 0 }
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('reports a compaction that failed inside the record as a failure, and keeps the record listed', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // A store that refuses the first removal compaction makes, which is what a full
+    // quota looks like. Nobody else holds this record, so the pass has to own it.
+    const failing = Object.create(storage) as Storage
+    failing.removeItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('quota exceeded')
+      return storage.removeItem(key)
+    }
+    expect(await compactFinishedImports(failing)).toEqual(['done'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /compaction could not finish 'done': 'quota exceeded'/
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 1, deferred 0, and failed on 1/
     })
     expect(await storage.hasItem('transfer:done')).toBe(true)
   } finally {
