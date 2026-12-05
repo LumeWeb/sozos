@@ -978,7 +978,8 @@ it('says what compaction removed and what it kept, so a record cannot vanish uns
     logs.assertLogged({
       category: 'sozos.persist',
       level: 'info',
-      message: /compaction removed 1 record\(s\) and kept 1/,
+      message:
+        /compaction removed 1 record\(s\), kept 1, and left 0 to a holder/,
       properties: { cleared: 1, kept: 1 }
     })
     logs.assertLogged({
@@ -1027,6 +1028,48 @@ it('names the removal route that ran, and the one that was refused', async () =>
       properties: { id: 'waiting' }
     })
     expect(await storage.hasItem('transfer:waiting')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('counts a record it left to another holder, so the pass cannot report nothing moved', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  let release!: () => void
+  let acquired!: () => void
+  const ready = new Promise<void>((resolve) => {
+    acquired = resolve
+  })
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // A thumbnail job or another tab holds the same per-job lock. Its record is not
+    // this pass's to judge, and the count says so rather than reporting an empty pass.
+    const holder = browserJobLease.withExclusive(
+      'done',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+          acquired()
+        })
+    )
+    await ready
+    try {
+      expect(await compactFinishedImports(storage)).toEqual([])
+    } finally {
+      release()
+      await holder
+    }
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 0, and left 1 to a holder/,
+      properties: { cleared: 0, kept: 0, left: 1 }
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
   } finally {
     restore()
     await storage.dispose()

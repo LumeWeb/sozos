@@ -557,6 +557,7 @@ export function compactFinishedImports(storage: Storage): Promise<string[]> {
 async function runPass(storage: Storage): Promise<string[]> {
   const remaining: string[] = []
   let cleared = 0
+  let left = 0
   const keys = (await storage.getKeys()).filter((key) =>
     key.startsWith('transfer:')
   )
@@ -615,7 +616,10 @@ async function runPass(storage: Storage): Promise<string[]> {
         cleared += 1
       })
     } catch (error) {
-      // A live writer or another tab's cleanup leaves the record for next time.
+      // A live writer or another tab's cleanup leaves the record for next time. It
+      // stays out of `remaining`, because its holder is already deciding its fate, so
+      // it is counted here or the summary reads as though it never existed.
+      left += 1
       log.debug('compaction leaves {id} to whoever holds it: {message}', {
         id,
         message: messageOf(error)
@@ -625,10 +629,10 @@ async function runPass(storage: Storage): Promise<string[]> {
     if (!removed) remaining.push(id)
   }
   /* oxlint-enable no-await-in-loop */
-  log.info('compaction removed {cleared} record(s) and kept {kept}', {
-    cleared,
-    kept: remaining.length
-  })
+  log.info(
+    'compaction removed {cleared} record(s), kept {kept}, and left {left} to a holder',
+    { cleared, kept: remaining.length, left }
+  )
   return remaining
 }
 
