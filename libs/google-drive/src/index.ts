@@ -362,8 +362,10 @@ export class GoogleDriveProvider implements CloudProvider {
             )
             throw cause
           }
+          // The reason is in the log, in the words of the rule that refused it; the
+          // sentence here is what a person reads.
           onUnsupported(
-            `${JSON.stringify(file.name)} was skipped: its name contains a character that cannot be used in a destination path.`
+            `${JSON.stringify(file.name)} was skipped: its name cannot be used in a destination path.`
           )
         }
       }

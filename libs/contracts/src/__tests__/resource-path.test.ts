@@ -105,3 +105,50 @@ it('builds the reviewed path from live ancestry, not from a saved one', async ()
     )
   ).resolves.toBe('/Photos/trip.jpg')
 })
+
+/**
+ * A name is a label, not a path step. Anything a person could call a file belongs
+ * to a destination path unchanged, and only the characters that would turn one
+ * component into two are refused.
+ */
+for (const name of [
+  '写真.jpeg',
+  'Жимолость.mp4',
+  '한글 문서.pdf',
+  'مستند.txt',
+  'ñandú.jpg',
+  'résumé.docx',
+  '~batman.txt',
+  '100% done.bin',
+  'a&b (copy).zip',
+  'ドキュメント（下書き）.docx',
+  '🐦 birdsong.mp3'
+])
+  it(`keeps the name ${JSON.stringify(name)} as one path component`, () => {
+    expect(reviewedChildPath('', name)).toBe(`/${name}`)
+    expect(reviewedChildPath('nested', name)).toBe(`/nested/${name}`)
+  })
+
+it('normalizes a decomposed name to the form the destination stores', () => {
+  // A name composed on a Mac arrives as `cafe` + U+0301. Storing the text unchanged
+  // would make the reviewed path differ from the stored one in its bytes alone, and
+  // a file already copied would look new every run.
+  expect(reviewedChildPath('', 'cafe\u0301.txt')).toBe('/café.txt')
+  expect(reviewedChildPath('cafe\u0301', 'notes.txt')).toBe('/café/notes.txt')
+})
+
+it('refuses a name whose edge whitespace the destination would trim away', () => {
+  expect(() => reviewedChildPath('', ' ')).toThrow('begin or end with a space')
+  expect(() => reviewedChildPath(' ', 'notes.txt')).toThrow(
+    'begin or end with a space'
+  )
+  expect(() => reviewedChildPath('', 'notes.txt ')).toThrow(
+    'begin or end with a space'
+  )
+})
+
+it('refuses a control character the destination would drop', () => {
+  expect(() => reviewedChildPath('a\tb', 'notes.txt')).toThrow('ambiguous')
+  expect(() => reviewedChildPath('', 'notes\t.txt')).toThrow('ambiguous')
+  expect(() => reviewedChildPath('', 'bell\u0007.txt')).toThrow('ambiguous')
+})
