@@ -8,3 +8,5 @@ storybook-static
 .vitest
 .turbo
 pnpm-lock.yaml
+.pi
+.sisyphus
