@@ -132,20 +132,24 @@ it('records what it measured without publishing it where nothing will read it', 
   ])
 })
 
-it('states the thread its spans ran on, from the realm it ran in', () => {
+it('states the thread its spans ran on, in both records of the span', () => {
   // A worker's spans ran on the worker's thread. What the page does with them
   // afterwards is the page's record, not this one's.
   ;(
     globalThis as unknown as { WorkerGlobalScope?: unknown }
   ).WorkerGlobalScope = function WorkerGlobalScope() {}
   try {
-    const profile = createProfile({ log: false, publish: false })
+    const profile = createProfile({ log: false })
     const commit = profile.begin('commit', {})
     commit.move(1)
     commit.end()
+    // The recorder answers with what it kept, and a reader of the timeline answers
+    // from the measurement's payload, so both must name the same thread.
     expect(profile.spans().map((span) => span.thread)).toEqual(['worker'])
+    expect(spans().map((span) => span.thread)).toEqual(['worker'])
   } finally {
     delete (globalThis as unknown as { WorkerGlobalScope?: unknown })
       .WorkerGlobalScope
+    performance.clearMeasures()
   }
 })
