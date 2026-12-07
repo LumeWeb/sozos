@@ -13,7 +13,12 @@ import { deviceLanes } from './lanes'
 
 const log = getLogger(['sozos', 'perf'])
 
-/** Where a tab that asked to be measured keeps the answer. */
+/**
+ * Where a tab that asked to be measured keeps the answer.
+ *
+ * The tab's own storage, not the browser's: the answer has to outlive a sign-in
+ * return, which keeps the tab, and it should not outlive the tab.
+ */
 const PERF_KEY = 'sozos:perf'
 
 /** What the tab asked for, by URL or by the spec it remembered. */
@@ -26,7 +31,7 @@ function storedSpec(): string {
 }
 
 function storedPerf(): string {
-  return globalThis.localStorage?.getItem(PERF_KEY) ?? ''
+  return globalThis.sessionStorage?.getItem(PERF_KEY) ?? ''
 }
 
 /**
@@ -76,8 +81,8 @@ let settled:
 export function rememberPerf(search: string): void {
   const asks = new URLSearchParams(search).get('perf')
   try {
-    if (asks === '1') globalThis.localStorage?.setItem(PERF_KEY, '1')
-    if (asks === '0') globalThis.localStorage?.removeItem(PERF_KEY)
+    if (asks === '1') globalThis.sessionStorage?.setItem(PERF_KEY, '1')
+    if (asks === '0') globalThis.sessionStorage?.removeItem(PERF_KEY)
   } catch {
     /* a browser with no storage measures this page only */
   }

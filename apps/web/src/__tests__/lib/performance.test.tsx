@@ -28,6 +28,7 @@ const original = `${window.location.pathname}${window.location.search}`
 
 afterEach(() => {
   window.history.replaceState({}, '', original)
+  window.sessionStorage.removeItem('sozos:perf')
   window.localStorage.removeItem('sozos:perf')
   resetPerf()
   resetSync()
@@ -239,8 +240,17 @@ it('keeps measuring after the address bar is put back', () => {
   expect(activeMeter()).toBeTruthy()
 })
 
+it('keeps the answer for this tab, not for every visit after it', () => {
+  window.history.replaceState({}, '', '/?perf=1')
+  rememberPerf(window.location.search)
+  // A session that was measured once does not measure the next one, which nobody
+  // asked about.
+  expect(window.sessionStorage.getItem('sozos:perf')).toBe('1')
+  expect(window.localStorage.getItem('sozos:perf')).toBeNull()
+})
+
 it('stops measuring when the tab is opened asking not to', () => {
-  window.localStorage.setItem('sozos:perf', '1')
+  window.sessionStorage.setItem('sozos:perf', '1')
   window.history.replaceState({}, '', '/?perf=0')
   rememberPerf(window.location.search)
   expect(collecting()).toBe(false)
