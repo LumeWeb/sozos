@@ -1,4 +1,5 @@
 /** Executes packed writes in the SDK owner's runtime and returns only serializable results. */
+import type { Meter } from '@sozos/contracts'
 import { Buffer } from 'buffer'
 import { sha256 } from '@noble/hashes/sha256'
 import { assertSiaMetadataDraft, encodeFileMetadata } from './metadata'
@@ -27,6 +28,10 @@ export interface UploadSdkOptions {
   maxBufferedSlabs?: number
   /** Where send progress goes; the SDK receives a wrapped version. */
   onSending?(progress: SendingProgress): void
+  /** Where this commit's timing goes, when a run is being measured. */
+  meter?: Meter
+  /** The run this commit belongs to, as an opaque id. */
+  trace?: string
 }
 
 interface ShardUpload {
@@ -213,7 +218,12 @@ export function createPackedWriter<Object extends WritableObject>(
 
   function openUpload(options: UploadSdkOptions, payloadBytes: number) {
     // The sink belongs to this app; the SDK sees only shard reports.
-    const { onSending: _sink, ...sdkOptions } = options
+    const {
+      onSending: _sink,
+      meter: _meter,
+      trace: _trace,
+      ...sdkOptions
+    } = options
     const shards = withoutProgress.has(sdk)
       ? undefined
       : sendingTracker(options, payloadBytes)
@@ -277,6 +287,13 @@ export function createPackedWriter<Object extends WritableObject>(
       const ids: string[] = []
       const snapshot = { ...metadata }
       let settleSource = async (_reason: unknown): Promise<void> => {}
+      // Declared here, outside the try, because the finally that ends it is in this
+      // block. A span opened inside a narrower block cannot be closed from here.
+      const commit = options.meter?.begin(
+        'commit',
+        {},
+        options.trace ? { trace: options.trace } : undefined
+      )
       active++
       try {
         if (disposed) throw new Error('Packed writer is disposed')
@@ -286,8 +303,22 @@ export function createPackedWriter<Object extends WritableObject>(
         settleSource = source.settle
         const upload = openUpload(options, snapshot.size)
         uploads.add(upload)
+        const assemble = options.meter?.begin(
+          'slab-assemble',
+          {},
+          options.trace ? { trace: options.trace } : undefined
+        )
         const addStart = clock()
-        const added = await upload.add(source.stream)
+        let added: Awaited<ReturnType<typeof upload.add>>
+        try {
+          added = await upload.add(source.stream)
+          assemble?.move(snapshot.size)
+          // The commit is credited with the payload once it has been handed over,
+          // so a write that failed before this point reports no bytes.
+          commit?.move(snapshot.size)
+        } finally {
+          assemble?.end()
+        }
         const addMs = since(addStart)
         uploads.delete(upload)
         const sealStart = clock()
@@ -341,6 +372,7 @@ export function createPackedWriter<Object extends WritableObject>(
           error: messageOf(error)
         }
       } finally {
+        commit?.end()
         active--
       }
     },
@@ -425,6 +457,12 @@ export function createPackedWriter<Object extends WritableObject>(
           index: number
           source: ReturnType<typeof observeSource>
         }[] = []
+        const commit = options.meter?.begin(
+          'commit',
+          {},
+          options.trace ? { trace: options.trace } : undefined
+        )
+        let carried = 0
         try {
           for (const index of pending) {
             const write = writes[index]!
@@ -432,12 +470,23 @@ export function createPackedWriter<Object extends WritableObject>(
             sources.push(source)
             started.add(index)
             let consumed: number | bigint
+            // One assembly per file, so its trace is that file rather than the
+            // group: two files of one size would otherwise arrive under one
+            // identity and one of them would be dropped as a copy.
+            const assemble = options.meter?.begin(
+              'slab-assemble',
+              {},
+              { trace: write.metadata.id }
+            )
             const addStart = clock()
             try {
               // Serial by design: one upload, sources added in the order reviewed.
               // oxlint-disable-next-line no-await-in-loop
               consumed = await upload.add(source.stream)
+              assemble?.move(write.metadata.size)
+              assemble?.end()
             } catch (error) {
+              assemble?.end()
               // The SDK registers no object for a failed add, and drops the bytes
               // it had buffered but not committed. That is this object's failure;
               // the packer is still usable, so the rest of the group continues.
@@ -479,6 +528,7 @@ export function createPackedWriter<Object extends WritableObject>(
               continue
             }
             addMs.set(index, since(addStart))
+            carried += write.metadata.size
             accepted.push({ index, source })
           }
           // Finalize is the commit. Once it is called, a failure is nobody's
@@ -488,6 +538,9 @@ export function createPackedWriter<Object extends WritableObject>(
           // already has its own refusal and no commit exists to fail.
           if (!accepted.length)
             return writes.map((_, index) => outcomes[index]!)
+          // The commit is credited with what the upload took, not with what the
+          // group was asked to take.
+          commit?.move(carried)
           atCommit = true
           let originals: Object[]
           const sealStart = clock()
@@ -550,6 +603,7 @@ export function createPackedWriter<Object extends WritableObject>(
             }
           }
           uploads.delete(upload)
+          commit?.end()
         }
         return writes.map((_, index) => outcomes[index]!)
       } catch (error) {

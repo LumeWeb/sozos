@@ -1,4 +1,5 @@
 /** Job-owned addresses select independent access controllers; libraries own native authorization and borrows. */
+import { createProfile } from '@sozos/performance'
 import { getLogger } from '@logtape/logtape'
 import {
   AccessIntent,
@@ -20,7 +21,7 @@ import {
 } from './reference'
 import { admissionRejected } from './admission'
 export type { ReferenceObject, WorkerSession } from './reference'
-import type { AppMetadata, SendingProgress } from '@sozos/contracts'
+import type { AppMetadata, SendingProgress, Span } from '@sozos/contracts'
 import type {
   SessionCapabilities,
   SessionHandoff,
@@ -130,6 +131,16 @@ export function createWorkerApi<
    * A function cannot cross the RPC boundary: the worker keeps the callback, and the
    * screen listens for plain messages.
    */
+  function reportSpans(trace: string, spans: readonly Span[]): void {
+    if (!spans.length) return
+    try {
+      ;(
+        globalThis as unknown as { postMessage?: (message: unknown) => void }
+      ).postMessage?.({ sozosSpans: spans, sozosTrace: trace })
+    } catch {
+      /* a tab that is not listening costs nothing */
+    }
+  }
   function reportSending(progressId: string, progress: SendingProgress): void {
     try {
       ;(
@@ -435,6 +446,10 @@ export function createWorkerApi<
       )
     },
     writePacked(id, data, metadata, options) {
+      // The meter stays inside the worker: a trace means the caller is collecting,
+      // and the spans travel back as plain data on the result.
+      const measured =
+        options.trace === undefined ? undefined : createProfile({ log: false })
       const writing = (async () => {
         let reason: unknown = new Error('Sia write settled before source EOF')
         try {
@@ -444,7 +459,10 @@ export function createWorkerApi<
                 throw admissionRejected(
                   'Sia packed write capability unavailable'
                 )
-              return writer.writePacked(data, metadata, observed(options))
+              return writer.writePacked(data, metadata, {
+                ...observed(options),
+                ...(measured ? { meter: measured } : {})
+              })
             })
           )
           if (!result.success) reason = new Error(result.error)
@@ -453,6 +471,10 @@ export function createWorkerApi<
           reason = error
           throw error
         } finally {
+          // The spans of this write are posted whether it returned or failed, so
+          // the caller hears the measurement on the same channel as the answer.
+          if (measured && options.trace)
+            reportSpans(options.trace, measured.spans())
           try {
             if (!data.locked) await data.cancel(reason)
           } catch {
@@ -468,6 +490,8 @@ export function createWorkerApi<
       return writing
     },
     writeGroupPacked(id, writes, options) {
+      const measured =
+        options.trace === undefined ? undefined : createProfile({ log: false })
       const writing = (async () => {
         let reason: unknown = new Error(
           'Sia grouped write settled before every source reached EOF'
@@ -479,7 +503,10 @@ export function createWorkerApi<
                 throw admissionRejected(
                   'Sia grouped packed write capability unavailable'
                 )
-              return writer.writeGroup(writes, observed(options))
+              return writer.writeGroup(writes, {
+                ...observed(options),
+                ...(measured ? { meter: measured } : {})
+              })
             })
           )
           const failure = results.find((result) => !result.success)
@@ -489,6 +516,8 @@ export function createWorkerApi<
           reason = error
           throw error
         } finally {
+          if (measured && options.trace)
+            reportSpans(options.trace, measured.spans())
           // Every received stream is owned here, including those the packer
           // never reached, so an aborted group cannot leave a producer draining.
           for (const write of writes) {

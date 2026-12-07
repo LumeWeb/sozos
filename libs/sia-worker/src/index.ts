@@ -1,3 +1,4 @@
+import { absentProfile, createProfile } from '@sozos/performance'
 import { getLogger } from '@logtape/logtape'
 /** Main-thread session facades; the worker owns native SDK state and stream admission. */
 import * as Comlink from 'comlink'
@@ -18,12 +19,19 @@ import type {
   SendingProgress,
   GroupedPackedWrite,
   ReferenceCopyClient,
-  ReferenceCopyResult
+  ReferenceCopyResult,
+  Span
 } from '@sozos/contracts'
 
 type Write = SiaPackedWriter['writePacked']
 // Progress travels as a plain message; the worker owns the SDK callback.
 type WriteGroup = NonNullable<SiaPackedWriter['writeGroup']>
+/** What a write may send across the boundary: a meter carries functions. */
+type WriteOptionsSent = Omit<NonNullable<Parameters<Write>[2]>, 'meter'>
+type WriteGroupOptionsSent = Omit<
+  NonNullable<Parameters<WriteGroup>[1]>,
+  'meter'
+>
 export interface RegistrationOptions {
   existingOnly?: boolean
 }
@@ -50,6 +58,7 @@ export interface WorkerApi {
     ...args: Parameters<ReferenceCopyClient['copy']>
   ): ReturnType<ReferenceCopyClient['copy']>
   generateRecoveryPhrase(): Promise<string>
+
   connect(
     endpoint: string,
     appMeta: AppMetadata,
@@ -71,7 +80,9 @@ export interface WorkerApi {
    */
   writePacked(
     sessionId: SessionId,
-    ...args: Parameters<Write>
+    data: Parameters<Write>[0],
+    metadata: Parameters<Write>[1],
+    options: WriteOptionsSent
   ): Promise<PackedWriteResult>
   /** One packed upload for several objects. Every received stream is owned and
    * released by the receiver, including the ones the packer never reached.
@@ -79,7 +90,7 @@ export interface WorkerApi {
   writeGroupPacked(
     sessionId: SessionId,
     writes: readonly GroupedPackedWrite[],
-    options: Parameters<WriteGroup>[1]
+    options: WriteGroupOptionsSent
   ): Promise<readonly PackedWriteResult[]>
   /** Fence admission; drain native operations and currently received stream cleanup.
    * Raw RPC users must separately own their original transferred producer's drain.
@@ -185,14 +196,51 @@ export class BrowserSiaTransport implements SiaTransport {
     options: (O & { onSending?(progress: SendingProgress): void }) | undefined,
     work: (sent: O) => Promise<T>
   ): Promise<T> {
-    const sink = options?.onSending
-    if (!sink || !options) return work(options as O)
-    const { onSending: _omitted, ...sent } = options
+    if (!options) return work(undefined as unknown as O)
+    const sink = options.onSending
+    // A sink and a meter are state this side owns; what crosses is what a worker
+    // can clone, which is the rest of the options.
+    const {
+      onSending: _sent,
+      meter: _measured,
+      onSpans: _spans,
+      ...sent
+    } = options as O & {
+      onSending?: unknown
+      meter?: unknown
+      onSpans?: unknown
+    }
+    if (!sink) return work(sent as O)
     // The worker echoes this back with every shard report, so this sink hears only
     // the upload it belongs to.
     const progress = crypto.randomUUID()
     const stop = this.onWriteProgress(sink, progress)
     return work({ ...sent, progress } as O).finally(stop)
+  }
+  /**
+   * The spans a write posts while it runs, gathered for the call that asked.
+   *
+   * A meter carries functions and cannot cross the boundary, so the worker posts
+   * plain data on the channel it already uses for shard reports; the trace the
+   * caller sent is echoed back, so a second upload is never this one's report.
+   */
+  private spanSink(trace: string | undefined): {
+    spans(): readonly Span[]
+    stop(): void
+  } {
+    const spans: Span[] = []
+    if (trace === undefined) return { spans: () => spans, stop() {} }
+    const listener = (event: Event) => {
+      const data = (event as MessageEvent).data as
+        { sozosSpans?: readonly Span[]; sozosTrace?: string } | undefined
+      if (!data?.sozosSpans || data.sozosTrace !== trace) return
+      spans.push(...data.sozosSpans)
+    }
+    this.worker.addEventListener('message', listener)
+    return {
+      spans: () => spans,
+      stop: () => this.worker.removeEventListener('message', listener)
+    }
   }
   private assertOpen() {
     if (this.disposed) throw new Error('Sia transport is disposed')
@@ -335,7 +383,20 @@ export class BrowserSiaTransport implements SiaTransport {
         : {}),
       writePacked: async (data, metadata, options) => {
         this.assertOpen()
-        const source = ownSource(data, this.closed.signal)
+        // A meter carries functions, so the caller could not post one here. A trace
+        // means the caller is collecting, and only then does the worker measure its
+        // own side and hand the spans back as plain data.
+        const measured =
+          options.trace === undefined
+            ? undefined
+            : createProfile({ log: false })
+        const source = ownSource(
+          data,
+          this.closed.signal,
+          measured ?? absentProfile,
+          options.trace
+        )
+        const gathered = this.spanSink(options.trace)
         const writing = (async () => {
           let reason: unknown = new Error('Sia RPC settled before source EOF')
           try {
@@ -356,6 +417,10 @@ export class BrowserSiaTransport implements SiaTransport {
             reason = error
             throw error
           } finally {
+            // The spans are handed over before the call settles, so a failure is
+            // never the case that arrives without its measurement.
+            gathered.stop()
+            options.onSpans?.(gathered.spans())
             try {
               await source.settle(reason)
             } catch (error) {
@@ -369,6 +434,10 @@ export class BrowserSiaTransport implements SiaTransport {
       },
       writeGroup: async (writes, options) => {
         this.assertOpen()
+        const measured =
+          options.trace === undefined
+            ? undefined
+            : createProfile({ log: false })
         const owned: {
           metadata: (typeof writes)[number]['metadata']
           source: ReturnType<typeof ownSource>
@@ -377,7 +446,14 @@ export class BrowserSiaTransport implements SiaTransport {
           for (const write of writes)
             owned.push({
               metadata: write.metadata,
-              source: ownSource(write.data, this.closed.signal)
+              source: ownSource(
+                write.data,
+                this.closed.signal,
+                measured ?? absentProfile,
+                // One hand-off per file, so its trace is that file and not the
+                // group the commit runs under.
+                write.metadata.id
+              )
             })
         } catch (error) {
           // A stream that cannot be taken leaves the ones before it holding their
@@ -388,6 +464,7 @@ export class BrowserSiaTransport implements SiaTransport {
           }
           throw error
         }
+        const gathered = this.spanSink(options.trace)
         const writing = (async () => {
           let reason: unknown = new Error(
             'Sia grouped RPC settled before every source reached EOF'
@@ -416,6 +493,8 @@ export class BrowserSiaTransport implements SiaTransport {
             reason = error
             throw error
           } finally {
+            gathered.stop()
+            options.onSpans?.(gathered.spans())
             for (const entry of owned) {
               try {
                 // oxlint-disable-next-line no-await-in-loop

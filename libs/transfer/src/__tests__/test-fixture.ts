@@ -2,6 +2,7 @@ import { vi } from 'vitest'
 import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
 import { TransferCoordinator } from '../index'
+import type { Meter } from '@sozos/contracts'
 import type { FileReader, FileResource, FileWriter } from '@sozos/contracts'
 
 export function controlledLease() {
@@ -30,10 +31,12 @@ export function controlledLease() {
     }
   }
 }
-export async function fixture(count = 1) {
+export async function fixture(count = 1, meter?: Meter) {
   const storage = createStorage({ driver: memoryDriver() })
   const lease = controlledLease()
-  const engine = new TransferCoordinator(storage, lease)
+  const engine = new TransferCoordinator(storage, lease, {
+    ...(meter ? { meter } : {})
+  })
   const files = Array.from({ length: count }, (_, i): FileResource => ({
     id: String(i),
     name: `a${i}`,

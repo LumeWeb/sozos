@@ -416,6 +416,9 @@ importers:
       '@logtape/testing':
         specifier: 'catalog:'
         version: 2.4.3(@logtape/logtape@2.4.3)
+      '@sozos/performance':
+        specifier: workspace:*
+        version: link:../performance
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -632,6 +635,9 @@ importers:
       '@lumeweb/sia-testing':
         specifier: 'catalog:'
         version: 0.0.6(@siafoundation/sia-storage@0.2.0)(msw@2.14.6(@types/node@26.6.11)(typescript@6.0.3))(vitest@5.1.2)
+      '@sozos/performance':
+        specifier: workspace:*
+        version: link:../performance
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -662,6 +668,9 @@ importers:
       '@sozos/diagnostics':
         specifier: workspace:*
         version: link:../diagnostics
+      '@sozos/performance':
+        specifier: workspace:*
+        version: link:../performance
       '@sozos/sia-storage':
         specifier: workspace:*
         version: link:../sia-storage
@@ -690,6 +699,9 @@ importers:
       '@logtape/logtape':
         specifier: 'catalog:'
         version: 2.4.3
+      '@sozos/cloud':
+        specifier: workspace:*
+        version: link:../cloud
       '@sozos/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -706,6 +718,9 @@ importers:
       '@sozos/dropbox':
         specifier: workspace:*
         version: link:../dropbox
+      '@sozos/performance':
+        specifier: workspace:*
+        version: link:../performance
       '@sozos/sia-storage':
         specifier: workspace:*
         version: link:../sia-storage

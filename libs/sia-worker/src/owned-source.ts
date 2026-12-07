@@ -1,9 +1,12 @@
+import type { Meter } from '@sozos/contracts'
 /** A receiver's transferred-stream cancel ACK can precede the original producer's cancellation.
  * Keep the sender's reader until its read and cancellation promises settle.
  */
 export function ownSource(
   data: ReadableStream<Uint8Array>,
-  abandoned: AbortSignal
+  abandoned: AbortSignal,
+  meter?: Meter,
+  trace?: string
 ) {
   const reader = data.getReader()
   let pending: Promise<ReadableStreamReadResult<Uint8Array>> | undefined
@@ -42,6 +45,14 @@ export function ownSource(
       },
       async pull(value) {
         if (stopped) return
+        // One span per hand-off: how long this side waited for the next buffer,
+        // and the bytes it took. A stall here is the main thread's to explain.
+        const handoff = meter?.begin(
+          'slab-handoff',
+          {},
+          trace ? { trace } : undefined
+        )
+        let carried = false
         pending = reader.read()
         try {
           const part = await pending
@@ -49,10 +60,18 @@ export function ownSource(
           if (part.done) {
             release()
             value.close()
-          } else value.enqueue(part.value)
+          } else {
+            handoff?.move(part.value.byteLength)
+            value.enqueue(part.value)
+            carried = true
+          }
         } catch (error) {
           value.error(error)
           await settle(error).catch(() => {})
+        } finally {
+          // A pull that found the end carried nothing, and a zero-byte hand-off
+          // in the report would move the percentiles without saying anything.
+          if (carried) handoff?.end()
         }
       },
       cancel: settle

@@ -18,7 +18,7 @@ import {
   type PackedWriteResult,
   type WriteOptions
 } from '@sozos/contracts'
-import { DEFAULT_INDEXER_URL } from '@sozos/contracts'
+import { DEFAULT_INDEXER_URL, type Meter, type Span } from '@sozos/contracts'
 import { assertSiaMetadataDraft } from './metadata'
 import { DATA_SHARDS, PARITY_SHARDS, SIA_SLAB_BYTES } from './geometry'
 import { createWriteRails } from './rails'
@@ -175,13 +175,36 @@ export class SiaStorageWriter implements FileWriter {
    * that can afford one is told one. Tests inject a fixed value.
    */
   private readonly rails: () => number
+  /**
+   * Where each commit's timing goes, when a tab is measuring itself.
+   *
+   * A getter rather than a meter, because a measurement can be turned on after
+   * the writer exists and a value read once would pin it to the wrong answer. A
+   * meter carries functions, so it cannot be posted to a worker and has to be
+   * handed to a writer in the realm that records it.
+   */
+  private readonly meter: (() => Meter | undefined) | undefined
+  /**
+   * Spans a write measured behind the worker, recorded once for the call.
+   *
+   * The writer hands them over through the sink of the call itself, because a
+   * meter carries functions and a worker has none of this side's.
+   */
+  private readonly recording = (spans: readonly Span[]): void => {
+    this.meter?.()?.record(spans, 'worker')
+  }
   constructor(
-    options: { uploadSlabs?: () => number; rails?: () => number } = {}
+    options: {
+      uploadSlabs?: () => number
+      rails?: () => number
+      meter?: () => Meter | undefined
+    } = {}
   ) {
     const budget = () =>
       laneBudget(readDeviceSignals(), { slabBytes: SIA_SLAB_BYTES })
     this.uploadSlabs = options.uploadSlabs ?? (() => budget().uploadSlabs)
     this.rails = options.rails ?? (() => budget().rails)
+    this.meter = options.meter ?? undefined
   }
   // Rails: the device decides how many commits fit, and a caller that starts more
   // waits for a permit.
@@ -464,12 +487,19 @@ export class SiaStorageWriter implements FileWriter {
     try {
       const sdk = this.sdk
       const maxBufferedSlabs = Math.max(1, Math.floor(this.uploadSlabs()))
+      const meter = this.meter?.()
       const result = await this.rail(() =>
         sdk.writePacked(data, draft, {
           dataShards: DATA_SHARDS,
           parityShards: PARITY_SHARDS,
           maxBufferedSlabs,
-          ...(options?.onSending ? { onSending: options.onSending } : {})
+          ...(options?.onSending ? { onSending: options.onSending } : {}),
+          // A trace is a string and travels; a meter carries functions and stays on
+          // the side that records it. No trace means nobody is measuring, so the
+          // worker records nothing.
+          ...(meter ? { trace: id } : {}),
+          // Spans arrive once for the call, on the side that wrote them.
+          ...(meter ? { onSpans: this.recording } : {})
         })
       )
       return {
@@ -615,6 +645,9 @@ export class SiaStorageWriter implements FileWriter {
 
     if (usable.length) {
       const maxBufferedSlabs = Math.max(1, Math.floor(this.uploadSlabs()))
+      // One commit serves the whole group, so its trace names the commit and not a
+      // file, and the meter that asked for it is the one that records the answer.
+      const groupTrace = this.meter?.() ? crypto.randomUUID() : undefined
       let results: readonly PackedWriteResult[]
       try {
         results = await this.rail(() =>
@@ -627,7 +660,9 @@ export class SiaStorageWriter implements FileWriter {
               dataShards: DATA_SHARDS,
               parityShards: PARITY_SHARDS,
               maxBufferedSlabs,
-              ...(options?.onSending ? { onSending: options.onSending } : {})
+              ...(options?.onSending ? { onSending: options.onSending } : {}),
+              ...(groupTrace ? { trace: groupTrace } : {}),
+              ...(groupTrace ? { onSpans: this.recording } : {})
             }
           )
         )
@@ -799,11 +834,15 @@ export class SiaStorageWriter implements FileWriter {
     try {
       const sdk = this.sdk
       const maxBufferedSlabs = Math.max(1, Math.floor(this.uploadSlabs()))
+      const meter = this.meter?.()
       const result = await this.rail(() =>
         sdk.writePacked(data, draft, {
           dataShards: DATA_SHARDS,
           parityShards: PARITY_SHARDS,
-          maxBufferedSlabs
+          maxBufferedSlabs,
+          ...(meter ? { trace: id } : {}),
+          // Spans arrive once for the call, on the side that wrote them.
+          ...(meter ? { onSpans: this.recording } : {})
         })
       )
       return {

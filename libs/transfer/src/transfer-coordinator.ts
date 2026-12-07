@@ -22,6 +22,7 @@ import {
   type ByteTransferPlan,
   type ReferenceTransferPlan,
   type FileResource,
+  type Meter,
   type PlannedFileMetadata,
   type FileMetadata,
   type FileReader,
@@ -46,6 +47,7 @@ import { reviewedIntent, assertReviewedFiles } from './reviewed-intent'
 import { freesSpaceOnCommit, planWriteGroups } from './grouping'
 import { compareText } from './order'
 import type { JobLease, HeldJobLease } from './lease'
+import { hostOf, measureRead, noMeter } from '@sozos/cloud'
 const log = getLogger(['sozos', 'transfer'])
 
 interface Operation {
@@ -294,6 +296,11 @@ export class TransferCoordinator {
   #snapshot?: TransferSnapshot
   /** Live bytes read per in-flight item; the sum is what progress reports. */
   #readBytes = new Map<string, number>()
+  /** Where this run's timing goes, and when the measured run began. */
+  #meter: Meter = noMeter
+  #runStartedAt: number | undefined
+  /** Bytes the plan had already committed when this run began, which are not its pace. */
+  #committedAtStart = 0
   /* Where an item's time went. Timing details are observation, not proof of arrival. */
   #timings = new Map<string, ItemTimings>()
   #itemStart = new Map<string, number>()
@@ -326,6 +333,8 @@ export class TransferCoordinator {
     private storage: Storage,
     private lease: JobLease,
     options: {
+      /** Where this run's timing goes. Absent keeps every call site free. */
+      meter?: Meter | undefined
       concurrency?: number
       /** Enables grouped writes for destinations that advertise them. */
       grouping?: { maxBytes: number; maxItems: number }
@@ -350,6 +359,7 @@ export class TransferCoordinator {
         maxBytes: Math.floor(grouping.maxBytes),
         maxItems: grouping.maxItems
       }
+    this.#meter = options.meter ?? noMeter
     const requested = Math.floor(options.concurrency ?? 1)
     // The caller owns the lane count: it derives it from the device and the
     // destination's cost per upload. Only nonsense is corrected here.
@@ -385,6 +395,25 @@ export class TransferCoordinator {
   #owns(plan: TransferPlan): boolean {
     return this.#progressJob === plan.id
   }
+  /**
+   * The rate a person is shown, measured rather than assumed.
+   *
+   * Bytes counted are the ones the source actually handed over, so the figure is
+   * what the copy has moved, and a run that has moved nothing reports nothing.
+   */
+  #rate(committed: number): number {
+    if (this.#runStartedAt === undefined) return 0
+    // The files already committed moved their bytes, and a file still reading has
+    // its own count, so the figure states the pace rather than falling to zero
+    // whenever one file settles before the next begins.
+    let bytes = committed - this.#committedAtStart
+    for (const read of this.#readBytes.values())
+      bytes = Math.max(bytes, 0) + read
+    if (bytes <= 0) return 0
+    const seconds = (this.#clock() - this.#runStartedAt) / 1000
+    return seconds > 0 ? Math.round(bytes / seconds) : 0
+  }
+
   #view(
     plan: TransferPlan,
     state: ExecutionStatus,
@@ -426,7 +455,10 @@ export class TransferCoordinator {
             ? 0
             : committed.reduce((n, i) => n + resourceSize(i), 0),
         totalBytes: plan.totalSize,
-        transferRate: 0
+        transferRate:
+          plan.mechanism === 'bytes'
+            ? this.#rate(committed.reduce((n, i) => n + resourceSize(i), 0))
+            : 0
       }
     }
   }
@@ -1440,13 +1472,22 @@ export class TransferCoordinator {
       mechanism: PlanMechanism.Bytes,
       verify: (plan) => this.#verify(plan, reader, writer),
       inspect: (plan, item) => this.#inspect(plan, item, reader, writer),
-      read: (item) => {
+      read: async (item) => {
         const file = fileOf(item)
-        return reader.readFile(
-          file.id,
-          undefined,
-          undefined,
-          readExpectation(file)
+        const measurement = {
+          trace: file.id,
+          labels: {
+            adapter: input.source.adapter,
+            ...(hostOf(input.source.deployment) === undefined
+              ? {}
+              : { host: hostOf(input.source.deployment)! }),
+            // One for an attempt the file needed again, so a stage total is the
+            // sum of what each span cost rather than a sum of running totals.
+            ...(item.retryCount > 0 ? { retries: 1 } : {})
+          }
+        }
+        return measureRead(this.#meter, measurement, () =>
+          reader.readFile(file.id, undefined, undefined, readExpectation(file))
         )
       },
       transfer: async (plan, item, stream, recordUploaded) => {
@@ -1682,6 +1723,12 @@ export class TransferCoordinator {
     this.#active = true
     this.#paused = false
     this.#stopped = false
+    // A rate is a fact about the run that is running, so it starts here and leaves
+    // with the run rather than outliving it into the next one.
+    this.#runStartedAt = this.#clock()
+    this.#committedAtStart = reviewed.items
+      .filter((item) => outcome(item) === 'committed')
+      .reduce((total, item) => total + resourceSize(item), 0)
     this.#beginJob()
     this.#progressJob = reviewed.id
     let executionPlan: TransferPlan | undefined
@@ -1789,6 +1836,8 @@ export class TransferCoordinator {
       throw error
     } finally {
       this.#readBytes.clear()
+      this.#runStartedAt = undefined
+      this.#committedAtStart = 0
       this.#active = false
     }
   }

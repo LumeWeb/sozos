@@ -20,12 +20,14 @@
     "@siafoundation/sia-storage": "catalog:",
     "@sozos/contracts": "workspace:*",
     "@sozos/diagnostics": "workspace:*",
+    "@sozos/performance": "workspace:*",
     "@sozos/sia-storage": "workspace:*",
     "comlink": "catalog:"
   },
   "devDependencies": {
     "@logtape/testing": "catalog:",
     "@lumeweb/sia-testing": "catalog:",
+    "@sozos/performance": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
