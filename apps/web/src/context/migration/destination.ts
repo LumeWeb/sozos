@@ -113,9 +113,9 @@ export function useMigrationDestination(options: {
               // Rails are the commits this device can hold, from the budget the
               // destination writer reads too.
               rails: deviceLanes().rails,
-              // A run that has not asked to be measured gets the meter that
-              // records nothing, so the copy path reads the same either way.
-              meter: activeMeter()
+              // Read when a read happens, because a decision to measure can be
+              // made after this engine was built.
+              meter: activeMeter
             })
         )
       }
