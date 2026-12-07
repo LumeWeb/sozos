@@ -131,3 +131,21 @@ it('records what it measured without publishing it where nothing will read it', 
     ['slab-handoff', 4]
   ])
 })
+
+it('states the thread its spans ran on, from the realm it ran in', () => {
+  // A worker's spans ran on the worker's thread. What the page does with them
+  // afterwards is the page's record, not this one's.
+  ;(
+    globalThis as unknown as { WorkerGlobalScope?: unknown }
+  ).WorkerGlobalScope = function WorkerGlobalScope() {}
+  try {
+    const profile = createProfile({ log: false, publish: false })
+    const commit = profile.begin('commit', {})
+    commit.move(1)
+    commit.end()
+    expect(profile.spans().map((span) => span.thread)).toEqual(['worker'])
+  } finally {
+    delete (globalThis as unknown as { WorkerGlobalScope?: unknown })
+      .WorkerGlobalScope
+  }
+})

@@ -44,12 +44,10 @@ export interface ProfileOptions {
 /**
  * What a measurement carries besides its name and its two ends.
  *
- * It is the `detail` of the measure, so a profiler shows the payload and this
- * module reads it back as a span without a store of its own.
+ * It is the `detail` of the measure, so a profiler shows the payload, and a reader
+ * of the timeline gets a span back from the same fields a recorder keeps.
  */
 interface Detail {
-  /** The recorder that measured this span, so its reader answers for its own. */
-  profile: string
   trace: string
   thread: SpanThread
   bytes: number
@@ -70,21 +68,24 @@ function measure(
 /**
  * The recorder a run is measured with.
  *
- * The timeline is the store: a span is one measure, closed through a handle
- * because the bytes of a read arrive over time and the waits around them are
- * known only to the code holding the stream. Closing twice is allowed, so a
- * `finally` may close what a success already did.
+ * A span is closed through a handle because the bytes of a read arrive over time
+ * and the waits around them are known only to the code holding the stream.
+ * Closing twice is allowed, so a `finally` may close what a success already did.
  */
-let recorders = 0
-
 export function createProfile(options: ProfileOptions = {}): Profile {
   const writeSpan = options.log ?? true
   const publish = options.publish ?? true
   /** What this recorder measured, which is what it answers with. */
   const kept: Span[] = []
-  // A page can hold more than one recorder, and a worker starts one per write, so
-  // each measurement names the recorder that took it.
-  const id = `profile-${++recorders}`
+  // Where this recorder's spans ran, which the trace draws as its own track. A
+  // worker has a scope of its own and a page does not, so the realm decides it
+  // rather than a caller: a worker's spans travel to the page as data, and nothing
+  // at the call site knows which side of the boundary it is on.
+  const realm: SpanThread =
+    typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope ===
+    'undefined'
+      ? 'main'
+      : 'worker'
   // Spans measured on another thread keep their own clock, and the page's timeline
   // cannot hold a time before its own origin, so they are kept beside it as values.
   const adopted: Span[] = []
@@ -115,9 +116,8 @@ export function createProfile(options: ProfileOptions = {}): Profile {
         closed = true
         const endedAt = performance.now()
         const detail: Detail = {
-          profile: id,
           trace,
-          thread: 'main',
+          thread: realm,
           bytes,
           waitOnProducerMs,
           waitOnConsumerMs,
@@ -127,7 +127,7 @@ export function createProfile(options: ProfileOptions = {}): Profile {
         kept.push({
           name,
           trace,
-          thread: 'main',
+          thread: realm,
           startedAt: performance.timeOrigin + startedAt,
           endedAt: performance.timeOrigin + endedAt,
           bytes,
@@ -164,21 +164,10 @@ export function createProfile(options: ProfileOptions = {}): Profile {
 
 /** Every measurement on this page, as spans on the wall clock. */
 export function spans(): readonly Span[] {
-  return spansOf()
-}
-
-/** The measurements one recorder wrote, or every one when none is named. */
-function spansOf(profile?: string): readonly Span[] {
   const origin = performance.timeOrigin
   return performance
     .getEntriesByType('measure')
     .filter((entry) => entry.name.startsWith(PREFIX))
-    .filter(
-      (entry) =>
-        profile === undefined ||
-        ((entry as PerformanceMeasure).detail as Detail | undefined)
-          ?.profile === profile
-    )
     .map((entry) => {
       const detail = (entry as PerformanceMeasure).detail as Detail
       return {
