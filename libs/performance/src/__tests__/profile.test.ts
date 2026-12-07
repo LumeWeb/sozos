@@ -118,3 +118,16 @@ it('answers a second run of the same recorder with what that run measured', () =
   profile.begin('slab-handoff', {}).end()
   expect(profile.spans().map((span) => span.name)).toEqual(['slab-handoff'])
 })
+
+it('records what it measured without publishing it where nothing will read it', () => {
+  // A worker's timeline is its own, and its spans travel as data, so publishing
+  // them would grow a store no reader of the run can reach.
+  const profile = createProfile({ log: false, publish: false })
+  const handoff = profile.begin('slab-handoff', {})
+  handoff.move(4)
+  handoff.end()
+  expect(performance.getEntriesByType('measure')).toEqual([])
+  expect(profile.spans().map((span) => [span.name, span.bytes])).toEqual([
+    ['slab-handoff', 4]
+  ])
+})

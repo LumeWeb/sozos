@@ -31,6 +31,14 @@ export interface Profile extends Meter {
 export interface ProfileOptions {
   /** Whether each closed span is also written to the log. */
   log?: boolean
+  /**
+   * Whether each closed span is written to this realm's performance timeline.
+   *
+   * The page publishes, so a profiler draws the stages of a copy beside the rest
+   * of the page. A worker does not: its spans travel to the run as data, and a
+   * timeline no report reads would only grow with the run.
+   */
+  publish?: boolean
 }
 
 /**
@@ -71,6 +79,9 @@ let recorders = 0
 
 export function createProfile(options: ProfileOptions = {}): Profile {
   const writeSpan = options.log ?? true
+  const publish = options.publish ?? true
+  /** What this recorder measured, which is what it answers with. */
+  const kept: Span[] = []
   // A page can hold more than one recorder, and a worker starts one per write, so
   // each measurement names the recorder that took it.
   const id = `profile-${++recorders}`
@@ -112,7 +123,18 @@ export function createProfile(options: ProfileOptions = {}): Profile {
           waitOnConsumerMs,
           labels
         }
-        measure(name, startedAt, endedAt, detail)
+        if (publish) measure(name, startedAt, endedAt, detail)
+        kept.push({
+          name,
+          trace,
+          thread: 'main',
+          startedAt: performance.timeOrigin + startedAt,
+          endedAt: performance.timeOrigin + endedAt,
+          bytes,
+          waitOnProducerMs,
+          waitOnConsumerMs,
+          labels
+        })
         if (writeSpan)
           log.debug('{stage} took {seconds}s for {bytes} bytes', {
             stage: name,
@@ -129,11 +151,12 @@ export function createProfile(options: ProfileOptions = {}): Profile {
       for (const span of measured)
         adopted.push({ ...span, thread, labels: { ...span.labels } })
     },
-    spans: () => [...spansOf(id), ...adopted],
+    spans: () => [...kept, ...adopted],
     // Measurements are the only thing this recorder writes, and a page has one
     // report at a time, so clearing them all is clearing this run's.
     reset: () => {
       performance.clearMeasures()
+      kept.length = 0
       adopted.length = 0
     }
   }
