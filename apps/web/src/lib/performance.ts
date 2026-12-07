@@ -1,10 +1,11 @@
 import { getLogger } from '@logtape/logtape'
-import type { Meter, PerformanceReport } from '@sozos/contracts'
+import type { Meter, PerformanceReport, Span } from '@sozos/contracts'
 import { parseSpec } from '@sozos/diagnostics'
 import {
   absentProfile,
   buildReport,
   createProfile,
+  runFiles,
   traceFor,
   type Profile
 } from '@sozos/performance'
@@ -48,7 +49,8 @@ export function collecting(): boolean {
 
 let profile: Profile | undefined
 let startedAt: number | undefined
-let ended: PerformanceReport | undefined
+/** The run a finished report states, with the spans it was built from. */
+let ended: { report: PerformanceReport; spans: readonly Span[] } | undefined
 let indexer: string | undefined
 
 /** Where the destination is, so a report names the indexer rather than a host. */
@@ -114,23 +116,24 @@ function ends() {
 /**
  * The report a run leaves behind, built from what was measured.
  *
- * Bytes are the sum of the files' own spans, which is the payload the copy moved.
- * A run with no file span falls back to the largest stage, because stages overlap
- * and a sum there would count the same bytes several times.
+ * Bytes are the sum of the files' own spans, which is the payload the copy moved,
+ * counted once per file however many attempts its read needed. A run with no file
+ * span falls back to the largest stage, because stages overlap and a sum there
+ * would count the same bytes several times.
  */
 export function perfReport(): PerformanceReport | undefined {
   // A finished run keeps the report it produced, so a download after previews or
   // after a second copy answers for the copy that prompted it.
-  if (ended) return ended
+  if (ended) return ended.report
   if (!profile) return undefined
   const spans = profile.spans()
   if (!spans.length) return undefined
   const seconds = startedAt ? (Date.now() - startedAt) / 1000 : 0
-  const files = spans.filter((span) => span.name === 'file')
-  // A file's own span carries its bytes; a run without them is stated by the
-  // largest stage, because stages overlap and a sum would count bytes twice.
-  const bytes = files.length
-    ? files.reduce((total, span) => total + span.bytes, 0)
+  const moved = runFiles(spans)
+  // A run without a file span is stated by the largest stage, because stages
+  // overlap and a sum would count the same bytes twice.
+  const bytes = moved.files
+    ? moved.bytes
     : spans.reduce((most, span) => Math.max(most, span.bytes), 0)
   const lanes = ends()
   const hosts = spans.flatMap((span) =>
@@ -138,7 +141,7 @@ export function perfReport(): PerformanceReport | undefined {
   )
   return buildReport({
     run: {
-      files: files.length,
+      files: moved.files,
       bytes,
       seconds
     },
@@ -155,9 +158,12 @@ export function perfReport(): PerformanceReport | undefined {
 
 /** One line at the end of a run, naming the stage that held the time. */
 export function finishPerfRun(): void {
+  // The spans are frozen with the report, because the file this run writes holds
+  // both: a trace taken later would draw a run the report does not state.
+  const measured = profile?.spans() ?? []
   const report = perfReport()
   if (!report) return
-  ended = report
+  ended = { report, spans: [...measured] }
   const { limiter, share, alsoHeld } = report.verdict
   log.info(
     `${limiter} held ${Math.round(share * 100)}% of the run${
@@ -198,7 +204,8 @@ export function installPerf(): void {
       // The file is a trace a profiler opens, with the report beside it: the
       // format is the one Chrome and Perfetto read, so no reader is invented.
       const file = {
-        traceEvents: traceFor(profile?.spans() ?? []).traceEvents,
+        traceEvents: traceFor(ended?.spans ?? profile?.spans() ?? [])
+          .traceEvents,
         report
       }
       const blob = new Blob([JSON.stringify(file, null, 2)], {

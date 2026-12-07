@@ -127,3 +127,66 @@ it('starts a second run with nothing from the first', () => {
   beginPerfRun()
   expect(perfReport()).toBeUndefined()
 })
+
+it('downloads the trace of the run it states, not what ran after it', async () => {
+  askForIt()
+  installPerf()
+  beginPerfRun()
+  const file = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  file.move(1000)
+  file.end()
+  finishPerfRun()
+  // A preview pass commits after the copy, on the same meter.
+  perfMeter().begin('commit', {}, { trace: 'a-thumb' }).end()
+
+  const handle = (
+    globalThis as unknown as Record<string, { download(): void }>
+  )['__sozosPerf']!
+  const made: Blob[] = []
+  const realUrl = URL.createObjectURL
+  URL.createObjectURL = (blob: Blob) => {
+    made.push(blob)
+    return 'blob:sozos-perf'
+  }
+  try {
+    handle.download()
+  } finally {
+    URL.createObjectURL = realUrl
+  }
+  const parsed = JSON.parse((await made[0]!.text()) as string) as {
+    traceEvents: { name: string; ph: string }[]
+  }
+  // The file is one document: the trace and the report inside it describe the same
+  // run, so neither can be ahead of the other.
+  expect(
+    parsed.traceEvents
+      .filter((event) => event.ph === 'X')
+      .map((event) => event.name)
+  ).toEqual(['file'])
+})
+
+it('states one file when its read needed two attempts', () => {
+  askForIt()
+  beginPerfRun()
+  // The first attempt read part of the file and failed, so the file opens twice
+  // under one trace.
+  const first = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  first.move(400)
+  first.end()
+  const again = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  again.move(1000)
+  again.end()
+  expect(perfReport()?.run).toMatchObject({ files: 1, bytes: 1000 })
+})
