@@ -488,7 +488,9 @@ it('measures in the worker without growing a timeline nothing reads', async () =
   }
   // A worker's spans travel as data, so each write answers for its own without a
   // store that grows with the run.
-  expect(posted.find((m) => m.sozosTrace === 'a-file')?.sozosSpans).toHaveLength(1)
+  expect(
+    posted.find((m) => m.sozosTrace === 'a-file')?.sozosSpans
+  ).toHaveLength(1)
   expect(
     performance
       .getEntriesByType('measure')
