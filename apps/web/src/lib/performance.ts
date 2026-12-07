@@ -18,10 +18,8 @@ function asked(): URLSearchParams {
   return new URLSearchParams(globalThis.location?.search ?? '')
 }
 
-function specText(): string {
-  return (
-    asked().get('log') ?? globalThis.localStorage?.getItem('sozos:log') ?? ''
-  )
+function storedSpec(): string {
+  return globalThis.localStorage?.getItem('sozos:log') ?? ''
 }
 
 /**
@@ -32,8 +30,8 @@ function specText(): string {
  * useful without its output, and a spec that asks for `sozos.perf` at debug has
  * already said the lines are wanted.
  */
-function specAsks(): boolean {
-  return parseSpec(specText()).entries.some((entry) => {
+function specAsks(spec: string): boolean {
+  return parseSpec(spec).entries.some((entry) => {
     const named = entry.category.join('.')
     const asks =
       entry.category.length === 0 ||
@@ -43,8 +41,35 @@ function specAsks(): boolean {
   })
 }
 
+/**
+ * What this tab wants, settled once per change.
+ *
+ * The meter is read on the copy's hot path, once per read attempt and per commit,
+ * while the answer only changes when the URL or the stored spec does. Both are
+ * compared as text, so reading local storage and parsing the spec happen when
+ * something changed rather than once per file.
+ */
+let settled:
+  { search: string; spec: string; collects: boolean; logs: boolean } | undefined
+
+function decision(): { collects: boolean; logs: boolean } {
+  const search = globalThis.location?.search ?? ''
+  const spec = storedSpec()
+  if (settled?.search === search && settled.spec === spec) return settled
+  const logs = specAsks(spec)
+  settled = {
+    search,
+    spec,
+    // A measurement is useful without its output, so `?perf=1` collects without
+    // logging; only a spec that asks for `sozos.perf` writes a line per span.
+    collects: asked().get('perf') === '1' || logs,
+    logs
+  }
+  return settled
+}
+
 export function collecting(): boolean {
-  return asked().get('perf') === '1' || specAsks()
+  return decision().collects
 }
 
 let profile: Profile | undefined
@@ -74,9 +99,7 @@ export function notePerfIndexer(endpoint: string | undefined): void {
  */
 export function activeMeter(): Meter | undefined {
   if (!collecting()) return undefined
-  // A measurement is useful without its output, so `?perf=1` collects without
-  // logging; only a spec that asks for `sozos.perf` writes a line per span.
-  profile ??= createProfile({ log: specAsks() })
+  profile ??= createProfile({ log: decision().logs })
   return profile
 }
 

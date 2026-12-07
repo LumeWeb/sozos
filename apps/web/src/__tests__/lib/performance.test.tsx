@@ -1,13 +1,23 @@
 /** The tab's own surface for measuring a run, driven the way a person with a console does. */
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { configureSync, resetSync } from '@logtape/logtape'
-import { afterEach, expect, it } from 'vitest'
+import { parseSpec } from '@sozos/diagnostics'
+import { afterEach, expect, it, vi } from 'vitest'
+
+// The parser is counted as well as run: what this file settles is how often the tab
+// asks it, which is the work a copy of many files would otherwise repeat.
+vi.mock('@sozos/diagnostics', async (importOriginal) => {
+  const real = await importOriginal<Record<string, unknown>>()
+  const { parseSpec: realParse } = real as { parseSpec: typeof parseSpec }
+  return { ...real, parseSpec: vi.fn(realParse) }
+})
 import {
   beginPerfRun,
   collecting,
   finishPerfRun,
   installPerf,
   notePerfIndexer,
+  activeMeter,
   perfMeter,
   perfReport,
   resetPerf
@@ -189,4 +199,30 @@ it('states one file when its read needed two attempts', () => {
   again.move(1000)
   again.end()
   expect(perfReport()?.run).toMatchObject({ files: 1, bytes: 1000 })
+})
+
+it('settles what the tab wants once, not once per read', () => {
+  // Without the flag the answer comes from the spec, which is parsed from storage.
+  window.history.replaceState({}, '', '/')
+  vi.mocked(parseSpec).mockClear()
+  for (let read = 0; read < 50; read += 1) activeMeter()
+  // The answer is settled from the tab's state, which does not change between
+  // reads, and parsing the spec is work a copy of many files would repeat.
+  expect(vi.mocked(parseSpec)).toHaveBeenCalledTimes(1)
+})
+
+it('follows the tab when what it asks for changes', () => {
+  expect(collecting()).toBe(false)
+  askForIt()
+  expect(collecting()).toBe(true)
+  window.history.replaceState({}, '', '/')
+  expect(collecting()).toBe(false)
+  // The spec is the lens that stays on, so a change to it is a change of answer.
+  window.localStorage.setItem('sozos:log', 'sozos.perf=debug')
+  try {
+    expect(collecting()).toBe(true)
+  } finally {
+    window.localStorage.removeItem('sozos:log')
+  }
+  expect(collecting()).toBe(false)
 })
