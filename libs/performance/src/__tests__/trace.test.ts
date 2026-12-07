@@ -22,7 +22,8 @@ it('states an interval as one event with both ends in microseconds', () => {
     name: 'commit',
     cat: 'sozos',
     ph: 'X',
-    ts: 1_000_500,
+    // The run's first moment is the origin of the file, so one span starts at zero.
+    ts: 0,
     dur: 1_750,
     pid: 1,
     tid: 1,
@@ -58,4 +59,29 @@ it('carries the payload of a span so a reader can see what moved', () => {
     span({ name: 'commit', bytes: 4_096, labels: { retries: 2 } })
   ])
   expect(traceEvents.at(-1)?.args).toMatchObject({ bytes: 4_096, retries: 2 })
+})
+
+it('states every event from the run’s first moment, on either track', () => {
+  const { traceEvents } = traceFor([
+    // Both are wall-clock spans, and one was measured behind the worker.
+    span({
+      name: 'file',
+      startedAt: 1_750_000_000_000,
+      endedAt: 1_750_000_000_050
+    }),
+    span({
+      name: 'commit',
+      thread: 'worker',
+      startedAt: 1_750_000_000_020,
+      endedAt: 1_750_000_000_040
+    })
+  ])
+  const page = traceEvents.find((event) => event.name === 'file')!
+  const worker = traceEvents.find((event) => event.name === 'commit')!
+  // The file begins at zero, so a viewer draws a fifty-millisecond run and the
+  // worker's commit sits where it ran inside it.
+  expect(page.ts).toBe(0)
+  expect(worker.ts).toBe(20_000)
+  expect(worker.dur).toBe(20_000)
+  expect(page.tid).not.toBe(worker.tid)
 })
