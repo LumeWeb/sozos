@@ -30,3 +30,11 @@ export {
   type SignInPrompt,
   type SignInRequest
 } from './sign-in'
+
+/**
+ * A provider read, measured where every adapter's bytes pass through.
+ *
+ * The spans live beside the inspection code because both answer what a provider's
+ * bytes are doing, and the copy's read is what the report needs to explain.
+ */
+export { hostOf, measureRead, noMeter, type ReadMeasurement } from './media'

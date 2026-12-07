@@ -15,6 +15,7 @@ import {
   readStoredCheckpoint
 } from '@sozos/persist'
 import { previewsEnabled } from '@/lib/preview-preference'
+import { beginPerfRun, finishPerfRun } from '@/lib/performance'
 import { readPreviewStates, runImmediateThumbnails } from '@/lib/thumbnail-jobs'
 import type { DestinationSlice } from './destination'
 import type { PreviewsSlice } from './previews'
@@ -367,9 +368,13 @@ export function useMigrationRun(options: {
       const chosePreviews = makePreviews || previewsEnabled()
       if (storage && !isResuming && chosePreviews)
         await storage.setItem(`preview-consent:${initial.id}`, { version: 1 })
+      beginPerfRun()
       const results = isPreviewResuming
         ? []
         : await coordinator.executeBytes(initial, source, target)
+      // The run is over, so the line that says where its time went belongs here,
+      // before the screen moves on to previews.
+      finishPerfRun()
       // A resumed import keeps whatever it decided when it started; a fresh one
       // follows the choice on the review screen.
       const wantsPreviews =

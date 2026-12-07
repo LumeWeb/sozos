@@ -1,0 +1,257 @@
+/** The tab's own surface for measuring a run, driven the way a person with a console does. */
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { parseSpec } from '@sozos/diagnostics'
+import { afterEach, expect, it, vi } from 'vitest'
+
+// The parser is counted as well as run: what this file settles is how often the tab
+// asks it, which is the work a copy of many files would otherwise repeat.
+vi.mock('@sozos/diagnostics', async (importOriginal) => {
+  const real = await importOriginal<Record<string, unknown>>()
+  const { parseSpec: realParse } = real as { parseSpec: typeof parseSpec }
+  return { ...real, parseSpec: vi.fn(realParse) }
+})
+import {
+  beginPerfRun,
+  collecting,
+  finishPerfRun,
+  installPerf,
+  notePerfIndexer,
+  activeMeter,
+  perfMeter,
+  perfReport,
+  rememberPerf,
+  resetPerf
+} from '@/lib/performance'
+
+const original = `${window.location.pathname}${window.location.search}`
+
+afterEach(() => {
+  window.history.replaceState({}, '', original)
+  window.sessionStorage.removeItem('sozos:perf')
+  window.localStorage.removeItem('sozos:perf')
+  resetPerf()
+  resetSync()
+})
+
+function askForIt() {
+  window.history.replaceState({}, '', '/?perf=1')
+}
+
+it('collects only when the tab asked to be measured', () => {
+  expect(collecting()).toBe(false)
+  askForIt()
+  expect(collecting()).toBe(true)
+})
+
+it('names the stage that held the run in one line at info', async () => {
+  askForIt()
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  const commit = perfMeter().begin('commit', {}, { trace: 'a-file' })
+  expect(commit).toBeTruthy()
+  commit.move(2048)
+  // A span of no duration would make every share a division by zero.
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  commit.end()
+
+  const report = perfReport()
+  expect(report?.stages.map((stage) => stage.name)).toContain('commit')
+  // The question a report exists to answer: which stage held the time.
+  expect(report?.verdict.limiter).toBe('commit')
+  finishPerfRun()
+
+  const lines = logs.records
+    .filter((record) => record.category.join('.') === 'sozos.perf')
+    .map((record) => record.message.join(''))
+  expect(lines.at(-1)).toMatch(/^commit held \d+% of the run/)
+})
+
+it('gives the console a handle that answers, downloads and resets', () => {
+  installPerf()
+  const handle = (
+    globalThis as unknown as Record<
+      string,
+      {
+        report(): unknown
+        download(): void
+        reset(): void
+      }
+    >
+  )['__sozosPerf']
+  expect(typeof handle?.report).toBe('function')
+  expect(typeof handle?.download).toBe('function')
+
+  askForIt()
+  perfMeter().begin('provider-drain', {}, { trace: 'a-file' }).end()
+  expect(handle?.report()).toBeTruthy()
+  handle?.reset()
+  expect(perfReport()).toBeUndefined()
+})
+
+it('answers with the finished run, not with what ran after it', () => {
+  askForIt()
+  notePerfIndexer('https://indexer.invalid')
+  beginPerfRun()
+  const file = perfMeter().begin(
+    'file',
+    { adapter: 'drive', host: 'drive.invalid' },
+    { trace: 'a-file' }
+  )
+  file.move(1000)
+  file.end()
+  finishPerfRun()
+  const finished = perfReport()
+
+  // A preview pass commits after the copy, on the same writer and the same meter.
+  const preview = perfMeter().begin('commit', {}, { trace: 'a-thumb' })
+  preview.move(99)
+  preview.end()
+
+  expect(perfReport()).toEqual(finished)
+  expect(perfReport()?.destination.indexer).toBe('indexer.invalid')
+})
+
+it('states the run total rather than the largest stage', () => {
+  askForIt()
+  beginPerfRun()
+  for (const [trace, bytes] of [
+    ['first', 1000],
+    ['second', 500]
+  ] as const) {
+    const file = perfMeter().begin('file', { adapter: 'drive' }, { trace })
+    file.move(bytes)
+    file.end()
+  }
+  expect(perfReport()?.run).toMatchObject({ files: 2, bytes: 1500 })
+})
+
+it('starts a second run with nothing from the first', () => {
+  askForIt()
+  beginPerfRun()
+  perfMeter().begin('commit', {}, { trace: 'a-file' }).end()
+  finishPerfRun()
+  beginPerfRun()
+  expect(perfReport()).toBeUndefined()
+})
+
+it('downloads the trace of the run it states, not what ran after it', async () => {
+  askForIt()
+  installPerf()
+  beginPerfRun()
+  const file = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  file.move(1000)
+  file.end()
+  finishPerfRun()
+  // A preview pass commits after the copy, on the same meter.
+  perfMeter().begin('commit', {}, { trace: 'a-thumb' }).end()
+
+  const handle = (
+    globalThis as unknown as Record<string, { download(): void }>
+  )['__sozosPerf']!
+  const made: Blob[] = []
+  const realUrl = URL.createObjectURL
+  URL.createObjectURL = (blob: Blob) => {
+    made.push(blob)
+    return 'blob:sozos-perf'
+  }
+  try {
+    handle.download()
+  } finally {
+    URL.createObjectURL = realUrl
+  }
+  const parsed = JSON.parse((await made[0]!.text()) as string) as {
+    traceEvents: { name: string; ph: string }[]
+  }
+  // The file is one document: the trace and the report inside it describe the same
+  // run, so neither can be ahead of the other.
+  expect(
+    parsed.traceEvents
+      .filter((event) => event.ph === 'X')
+      .map((event) => event.name)
+  ).toEqual(['file'])
+})
+
+it('states one file when its read needed two attempts', () => {
+  askForIt()
+  beginPerfRun()
+  // The first attempt read part of the file and failed, so the file opens twice
+  // under one trace.
+  const first = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  first.move(400)
+  first.end()
+  const again = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  again.move(1000)
+  again.end()
+  expect(perfReport()?.run).toMatchObject({ files: 1, bytes: 1000 })
+})
+
+it('settles what the tab wants once, not once per read', () => {
+  // Without the flag the answer comes from the spec, which is parsed from storage.
+  window.history.replaceState({}, '', '/')
+  vi.mocked(parseSpec).mockClear()
+  for (let read = 0; read < 50; read += 1) activeMeter()
+  // The answer is settled from the tab's state, which does not change between
+  // reads, and parsing the spec is work a copy of many files would repeat.
+  expect(vi.mocked(parseSpec)).toHaveBeenCalledTimes(1)
+})
+
+it('follows the tab when what it asks for changes', () => {
+  expect(collecting()).toBe(false)
+  askForIt()
+  expect(collecting()).toBe(true)
+  window.history.replaceState({}, '', '/')
+  expect(collecting()).toBe(false)
+  // The spec is the lens that stays on, so a change to it is a change of answer.
+  window.localStorage.setItem('sozos:log', 'sozos.perf=debug')
+  try {
+    expect(collecting()).toBe(true)
+  } finally {
+    window.localStorage.removeItem('sozos:log')
+  }
+  expect(collecting()).toBe(false)
+})
+
+it('keeps measuring after the address bar is put back', () => {
+  window.history.replaceState({}, '', '/?perf=1')
+  rememberPerf(window.location.search)
+  // A sign-in return scrubs the search, and the copy it leads to is the one the
+  // report exists to explain.
+  window.history.replaceState({}, '', '/')
+  expect(collecting()).toBe(true)
+  expect(activeMeter()).toBeTruthy()
+})
+
+it('keeps the answer for this tab, not for every visit after it', () => {
+  window.history.replaceState({}, '', '/?perf=1')
+  rememberPerf(window.location.search)
+  // A session that was measured once does not measure the next one, which nobody
+  // asked about.
+  expect(window.sessionStorage.getItem('sozos:perf')).toBe('1')
+  expect(window.localStorage.getItem('sozos:perf')).toBeNull()
+})
+
+it('stops measuring when the tab is opened asking not to', () => {
+  window.sessionStorage.setItem('sozos:perf', '1')
+  window.history.replaceState({}, '', '/?perf=0')
+  rememberPerf(window.location.search)
+  expect(collecting()).toBe(false)
+})

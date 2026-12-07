@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@logtape/logtape": "catalog:",
+    "@sozos/cloud": "workspace:*",
     "@sozos/contracts": "workspace:*",
     "@sozos/persist": "workspace:*",
     "unstorage": "catalog:"
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@logtape/testing": "catalog:",
     "@sozos/dropbox": "workspace:*",
+    "@sozos/performance": "workspace:*",
     "@sozos/sia-storage": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",

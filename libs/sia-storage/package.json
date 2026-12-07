@@ -21,6 +21,7 @@
   "devDependencies": {
     "@logtape/testing": "catalog:",
     "@lumeweb/sia-testing": "catalog:",
+    "@sozos/performance": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",

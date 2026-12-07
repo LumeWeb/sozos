@@ -6,6 +6,7 @@ import { nextcloudPlugin } from '@sozos/nextcloud'
 import { koofrPlugin } from '@sozos/koofr'
 import { SiaStorageWriter, siaStorageApplication } from '@sozos/sia-storage'
 import { deviceLanes } from './lib/lanes'
+import { activeMeter } from './lib/performance'
 import { createTargetRegistry } from './target-registry'
 
 export const cloudRegistry = new CloudRegistry()
@@ -41,7 +42,10 @@ export function registerAllPlugins() {
       create: () =>
         new SiaStorageWriter({
           rails: () => deviceLanes().rails,
-          uploadSlabs: () => deviceLanes().uploadSlabs
+          uploadSlabs: () => deviceLanes().uploadSlabs,
+          // The writer records on this side and hands the worker only what it can
+          // clone, so a measurement may be asked for after the writer exists.
+          meter: () => activeMeter()
         })
     })
   }

@@ -1,9 +1,13 @@
 import { fileTypeFromBuffer } from 'file-type'
 import type {
   FileResource,
+  Meter,
   PlannedFileMetadata,
   ProviderCapabilities,
-  ReadFileExpectation
+  ReadFileExpectation,
+  SpanHandle,
+  SpanLabels,
+  StageName
 } from '@sozos/contracts'
 
 const SAMPLE_BYTES = 8192
@@ -233,4 +237,125 @@ export async function inspectSelectedFile(
     typeBasis,
     timeBasis
   }
+}
+
+/** A meter that keeps nothing, for a coordinator nobody asked to measure. */
+export const noMeter: Meter = {
+  begin: () => nothing,
+  record() {}
+}
+
+const nothing: SpanHandle = {
+  move() {},
+  waitedOnProducer() {},
+  waitedOnConsumer() {},
+  end() {}
+}
+
+export interface ReadMeasurement {
+  /** The file's opaque trace, which is an id and never a name. */
+  trace: string
+  labels: SpanLabels
+}
+
+/** The host a provider binding points at, for a label a report can print. */
+export function hostOf(deployment: string | undefined): string | undefined {
+  if (!deployment) return undefined
+  try {
+    return new URL(deployment).host
+  } catch {
+    return undefined
+  }
+}
+
+function began(
+  meter: Meter,
+  name: StageName,
+  labels: SpanLabels,
+  trace: string
+): SpanHandle {
+  return meter.begin(name, labels, { trace })
+}
+
+/**
+ * A source read, measured at the one seam every adapter's bytes pass through.
+ *
+ * The request is timed before the body exists, which is how long the drive's
+ * server took to answer. The body is then timed from inside the stream: the wait
+ * before a chunk arrives is time the source kept us waiting, and the gap before
+ * the consumer asks for the next one is time we kept the source waiting. Those
+ * two are what tell a slow source apart from a slow consumer of it.
+ */
+export async function measureRead(
+  meter: Meter,
+  measurement: ReadMeasurement,
+  open: () => Promise<ReadableStream<Uint8Array>>
+): Promise<ReadableStream<Uint8Array>> {
+  const { labels, trace } = measurement
+  // The file's own span opens before the request is made, so the time a source
+  // took to answer sits inside the file that waited for it.
+  const file = meter.begin('file', labels, { trace })
+  const headers = began(meter, 'provider-headers', labels, trace)
+  const firstByte = began(meter, 'provider-first-byte', labels, trace)
+  const drain = began(meter, 'provider-drain', labels, trace)
+  let stream: ReadableStream<Uint8Array>
+  try {
+    stream = await open()
+  } catch (error) {
+    // The children end before the span that holds them, so a failed attempt still
+    // encloses the wait it spent.
+    headers.end()
+    firstByte.end()
+    drain.end()
+    file.end()
+    throw error
+  }
+  headers.end()
+  const reader = stream.getReader()
+  let deliveredAt = 0
+  let sawFirstByte = false
+  const finish = () => {
+    firstByte.end()
+    drain.end()
+    file.end()
+  }
+  // A queue of zero, because the wrapper must never read ahead: the consumer's
+  // first pull is what starts the source, and an eager wrapper would pull a chunk
+  // the caller never asked for.
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const askedAt = Date.now()
+        if (deliveredAt) drain.waitedOnConsumer(askedAt - deliveredAt)
+        let next: ReadableStreamReadResult<Uint8Array>
+        try {
+          next = await reader.read()
+        } catch (error) {
+          finish()
+          throw error
+        }
+        if (next.done) {
+          finish()
+          controller.close()
+          return
+        }
+        const arrivedAt = Date.now()
+        drain.waitedOnProducer(arrivedAt - askedAt)
+        drain.move(next.value.byteLength)
+        file.move(next.value.byteLength)
+        if (!sawFirstByte) {
+          sawFirstByte = true
+          firstByte.move(next.value.byteLength)
+          firstByte.end()
+        }
+        deliveredAt = arrivedAt
+        controller.enqueue(next.value)
+      },
+      async cancel(reason) {
+        finish()
+        await reader.cancel(reason)
+      }
+    },
+    { highWaterMark: 0 }
+  )
 }

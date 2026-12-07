@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@logtape/testing": "catalog:",
+    "@sozos/performance": "workspace:*",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

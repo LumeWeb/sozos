@@ -1,3 +1,4 @@
+import type { Meter, Span } from './performance'
 import type { EndpointBinding } from './endpoints'
 import type { DestinationReceipt } from './plan'
 import type { SendingProgress, WriteTimings } from './progress'
@@ -210,6 +211,13 @@ export type PackedMetadataDraft = FileMetadata & { id: string } & (
     | { kind: 'thumb'; thumbForId: string; thumbSize: 64 | 512 }
   )
 
+/**
+ * What the destination answered, and what it measured about itself.
+ *
+ * A destination behind a worker measures its own commit there, and a meter carries
+ * functions, so the spans come back as plain data on the result. A grouped write
+ * returns the same spans on each result, because one commit served them all.
+ */
 export type PackedWriteResult =
   | {
       success: true
@@ -295,6 +303,17 @@ export interface SiaPackedWriter {
       onSending?(progress: SendingProgress): void
       /** Names this upload, so its reports are told apart from another's. */
       progress?: string
+      /** Where this commit's timing goes, when a run is being measured. */
+      meter?: Meter
+      /** The run this commit belongs to, as an opaque id. */
+      trace?: string
+      /**
+       * Spans this write measured where it ran, handed over once per call.
+       *
+       * A worker cannot hand a meter back, so its spans travel as plain data and
+       * arrive here whether the write returned or failed.
+       */
+      onSpans?(spans: readonly Span[]): void
     }
   ): Promise<PackedWriteResult>
   /** One packed upload for several objects. Sources are read in request order. */
@@ -308,6 +327,12 @@ export interface SiaPackedWriter {
       onSending?(progress: SendingProgress): void
       /** Names this upload, so its reports are told apart from another's. */
       progress?: string
+      /** Where this commit's timing goes, when a run is being measured. */
+      meter?: Meter
+      /** The run this commit belongs to, as an opaque id. */
+      trace?: string
+      /** One commit served the group, so its spans arrive once for the call. */
+      onSpans?(spans: readonly Span[]): void
     }
   ): Promise<readonly PackedWriteResult[]>
 }

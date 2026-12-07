@@ -1,6 +1,7 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
-import { delay, type PackedMetadataDraft } from '@sozos/contracts'
+import { delay, type PackedMetadataDraft, type Span } from '@sozos/contracts'
+import { createProfile } from '@sozos/performance'
 import { SiaStorageWriter } from '@sozos/sia-storage'
 import { createWorkerApi } from './test-utils/controlled-factory'
 import { createSiaPackedWriter } from '../binding'
@@ -34,6 +35,7 @@ const boundary = vi.hoisted(() => ({
     register: vi.fn(),
     reconnect: vi.fn(),
     generateRecoveryPhrase: vi.fn(),
+    takeSpans: vi.fn(async (): Promise<readonly Span[]> => []),
     writePacked: vi.fn(),
     writeGroupPacked: vi.fn(),
     capabilities: vi.fn(),
@@ -907,6 +909,52 @@ describe('BrowserSiaTransport', () => {
     expect(worker.terminate).toHaveBeenCalledOnce()
   })
 
+  it('posts write options a worker can clone, and hands its measurement to the call', async () => {
+    const workerSpan: Span = {
+      name: 'commit',
+      trace: 'file-id',
+      thread: 'worker',
+      startedAt: 1,
+      endedAt: 9,
+      bytes: 4,
+      waitOnProducerMs: 0,
+      waitOnConsumerMs: 0,
+      labels: {}
+    }
+    boundary.api.writePacked.mockImplementation(async () => {
+      // The worker posts what it measured before its answer settles, on the
+      // channel the transport is already listening to for this call.
+      const posting = worker.addEventListener.mock.calls.at(-1)![1] as (event: {
+        data: unknown
+      }) => void
+      posting({ data: { sozosSpans: [workerSpan], sozosTrace: 'file-id' } })
+      return { success: true, objectId: 'acknowledged' }
+    })
+    const session = await register()
+    const onSpans = vi.fn()
+    await session.writePacked(new ReadableStream(), draft, {
+      dataShards: 1,
+      parityShards: 1,
+      trace: 'file-id',
+      // A meter carries functions. The type leaves it out of what travels, and the
+      // transport drops it even when a caller hands one over anyway.
+      meter: { begin: () => ({ end() {} }) },
+      onSpans
+    } as never)
+
+    // A meter carries functions, so posting one would fail structured clone and
+    // the write would come back unknown. The trace is the only thing that travels.
+    const posted = boundary.api.writePacked.mock.calls.at(-1)!
+    // The stream is transferred, the options are cloned.
+    expect(() => structuredClone(posted[3])).not.toThrow()
+    expect((posted[3] as Record<string, unknown>).trace).toBe('file-id')
+    expect('meter' in (posted[3] as Record<string, unknown>)).toBe(false)
+    expect('onSpans' in (posted[3] as Record<string, unknown>)).toBe(false)
+
+    // What the worker measured reaches the caller through the call it belongs to.
+    expect(onSpans).toHaveBeenCalledWith([workerSpan])
+  })
+
   it.each([false, true])(
     'keeps write acknowledgement when source cleanup fails; native cleanup also fails: %s',
     async (nativeFails) => {
@@ -1042,6 +1090,79 @@ describe('BrowserSiaTransport', () => {
     } finally {
       resetSync()
     }
+  })
+  it('measures the hand-off onto the run’s own recorder, on the page track', async () => {
+    const profile = createProfile({ log: false })
+    transport.dispose()
+    transport = new BrowserSiaTransport(
+      'https://indexd.example.invalid',
+      worker as unknown as Worker,
+      () => profile
+    )
+    boundary.api.writePacked.mockImplementation(
+      async (_id: string, data: ReadableStream<Uint8Array>) => {
+        // The receiver pulls the stream, which is what makes a hand-off happen.
+        const reader = data.getReader()
+        for (;;) {
+          // oxlint-disable-next-line no-await-in-loop -- a stream hands out bytes in order
+          const part = await reader.read()
+          if (part.done) break
+        }
+        return { success: true as const, objectId: 'acknowledged' }
+      }
+    )
+    const session = await register()
+    await session.writePacked(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array(4))
+          c.close()
+        }
+      }),
+      draft,
+      { dataShards: 1, parityShards: 1, trace: 'file-id' } as never
+    )
+    const handoffs = profile
+      .spans()
+      .filter((span) => span.name === 'slab-handoff')
+    // A hand-off happens on this side, so the run that asked for the measurement
+    // is the recorder that keeps it, and the track is the page's.
+    expect(handoffs.map((span) => [span.bytes, span.thread])).toEqual([
+      [4, 'main']
+    ])
+  })
+
+  it('hands over what a failed write measured before the failure reaches the caller', async () => {
+    const workerSpan: Span = {
+      name: 'commit',
+      trace: 'file-id',
+      thread: 'worker',
+      startedAt: 1,
+      endedAt: 9,
+      bytes: 4,
+      waitOnProducerMs: 0,
+      waitOnConsumerMs: 0,
+      labels: {}
+    }
+    boundary.api.writePacked.mockImplementation(async () => {
+      const posting = worker.addEventListener.mock.calls.at(-1)![1] as (event: {
+        data: unknown
+      }) => void
+      posting({ data: { sozosSpans: [workerSpan], sozosTrace: 'file-id' } })
+      throw new Error('the block was refused')
+    })
+    const session = await register()
+    const onSpans = vi.fn()
+    await expect(
+      session.writePacked(new ReadableStream(), draft, {
+        dataShards: 1,
+        parityShards: 1,
+        trace: 'file-id',
+        onSpans
+      } as never)
+    ).rejects.toThrow('the block was refused')
+    // One call, one channel: the measurement arrives before the failure does.
+    expect(onSpans).toHaveBeenCalledWith([workerSpan])
   })
 })
 // A contract check that this facade still satisfies the worker's own API shape.
