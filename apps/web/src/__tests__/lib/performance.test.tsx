@@ -20,6 +20,7 @@ import {
   activeMeter,
   perfMeter,
   perfReport,
+  rememberPerf,
   resetPerf
 } from '@/lib/performance'
 
@@ -27,6 +28,7 @@ const original = `${window.location.pathname}${window.location.search}`
 
 afterEach(() => {
   window.history.replaceState({}, '', original)
+  window.localStorage.removeItem('sozos:perf')
   resetPerf()
   resetSync()
 })
@@ -224,5 +226,22 @@ it('follows the tab when what it asks for changes', () => {
   } finally {
     window.localStorage.removeItem('sozos:log')
   }
+  expect(collecting()).toBe(false)
+})
+
+it('keeps measuring after the address bar is put back', () => {
+  window.history.replaceState({}, '', '/?perf=1')
+  rememberPerf(window.location.search)
+  // A sign-in return scrubs the search, and the copy it leads to is the one the
+  // report exists to explain.
+  window.history.replaceState({}, '', '/')
+  expect(collecting()).toBe(true)
+  expect(activeMeter()).toBeTruthy()
+})
+
+it('stops measuring when the tab is opened asking not to', () => {
+  window.localStorage.setItem('sozos:perf', '1')
+  window.history.replaceState({}, '', '/?perf=0')
+  rememberPerf(window.location.search)
   expect(collecting()).toBe(false)
 })

@@ -13,6 +13,9 @@ import { deviceLanes } from './lanes'
 
 const log = getLogger(['sozos', 'perf'])
 
+/** Where a tab that asked to be measured keeps the answer. */
+const PERF_KEY = 'sozos:perf'
+
 /** What the tab asked for, by URL or by the spec it remembered. */
 function asked(): URLSearchParams {
   return new URLSearchParams(globalThis.location?.search ?? '')
@@ -20,6 +23,10 @@ function asked(): URLSearchParams {
 
 function storedSpec(): string {
   return globalThis.localStorage?.getItem('sozos:log') ?? ''
+}
+
+function storedPerf(): string {
+  return globalThis.localStorage?.getItem(PERF_KEY) ?? ''
 }
 
 /**
@@ -50,19 +57,50 @@ function specAsks(spec: string): boolean {
  * something changed rather than once per file.
  */
 let settled:
-  { search: string; spec: string; collects: boolean; logs: boolean } | undefined
+  | {
+      search: string
+      spec: string
+      perf: string
+      collects: boolean
+      logs: boolean
+    }
+  | undefined
+
+/**
+ * Writes down what the tab asked about measuring.
+ *
+ * The search is the least durable place to keep the answer: the app scrubs it on a
+ * sign-in return and every provider connect is one, so a tab opened with `?perf=1`
+ * would stop measuring at the moment there is something to measure.
+ */
+export function rememberPerf(search: string): void {
+  const asks = new URLSearchParams(search).get('perf')
+  try {
+    if (asks === '1') globalThis.localStorage?.setItem(PERF_KEY, '1')
+    if (asks === '0') globalThis.localStorage?.removeItem(PERF_KEY)
+  } catch {
+    /* a browser with no storage measures this page only */
+  }
+}
 
 function decision(): { collects: boolean; logs: boolean } {
   const search = globalThis.location?.search ?? ''
   const spec = storedSpec()
-  if (settled?.search === search && settled.spec === spec) return settled
+  const perf = storedPerf()
+  if (
+    settled?.search === search &&
+    settled.spec === spec &&
+    settled.perf === perf
+  )
+    return settled
   const logs = specAsks(spec)
   settled = {
     search,
     spec,
+    perf,
     // A measurement is useful without its output, so `?perf=1` collects without
     // logging; only a spec that asks for `sozos.perf` writes a line per span.
-    collects: asked().get('perf') === '1' || logs,
+    collects: asked().get('perf') === '1' || perf === '1' || logs,
     logs
   }
   return settled

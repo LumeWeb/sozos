@@ -13,12 +13,15 @@ import { ThemeProvider } from '@/context/ThemeProvider'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { reportBrowserFailures } from '@/logging'
 import { completeReturningSignIn } from '@/lib/complete-sign-in'
-import { installPerf } from '@/lib/performance'
+import { installPerf, rememberPerf } from '@/lib/performance'
 import '@/index.css'
 
 // The console handle exists before anything renders, so a session that wanted a
 // measurement has somewhere to ask for one.
 installPerf()
+// The search is scrubbed on a sign-in return, so what it asked about measuring is
+// written down before anything can rewrite it.
+rememberPerf(window.location.search)
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html is missing the #root element')
