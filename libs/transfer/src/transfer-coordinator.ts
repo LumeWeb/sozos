@@ -296,8 +296,14 @@ export class TransferCoordinator {
   #snapshot?: TransferSnapshot
   /** Live bytes read per in-flight item; the sum is what progress reports. */
   #readBytes = new Map<string, number>()
-  /** Where this run's timing goes, and when the measured run began. */
-  #meter: Meter = noMeter
+  /**
+   * Where this run's timing goes, read when a read happens.
+   *
+   * A getter rather than a meter, because a decision to measure can be made after
+   * the engine exists and a value read at construction would pin it to the answer
+   * of that moment.
+   */
+  #meter: () => Meter | undefined = () => undefined
   #runStartedAt: number | undefined
   /** Bytes the plan had already committed when this run began, which are not its pace. */
   #committedAtStart = 0
@@ -333,8 +339,8 @@ export class TransferCoordinator {
     private storage: Storage,
     private lease: JobLease,
     options: {
-      /** Where this run's timing goes. Absent keeps every call site free. */
-      meter?: Meter | undefined
+      /** Where this run's timing goes, read when a read happens. */
+      meter?: () => Meter | undefined
       concurrency?: number
       /** Enables grouped writes for destinations that advertise them. */
       grouping?: { maxBytes: number; maxItems: number }
@@ -359,7 +365,7 @@ export class TransferCoordinator {
         maxBytes: Math.floor(grouping.maxBytes),
         maxItems: grouping.maxItems
       }
-    this.#meter = options.meter ?? noMeter
+    this.#meter = options.meter ?? (() => undefined)
     const requested = Math.floor(options.concurrency ?? 1)
     // The caller owns the lane count: it derives it from the device and the
     // destination's cost per upload. Only nonsense is corrected here.
@@ -1486,7 +1492,7 @@ export class TransferCoordinator {
             ...(item.retryCount > 0 ? { retries: 1 } : {})
           }
         }
-        return measureRead(this.#meter, measurement, () =>
+        return measureRead(this.#meter() ?? noMeter, measurement, () =>
           reader.readFile(file.id, undefined, undefined, readExpectation(file))
         )
       },

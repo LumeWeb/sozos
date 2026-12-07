@@ -1,4 +1,9 @@
-import { delay, type PackedMetadataDraft, type Span } from '@sozos/contracts'
+import {
+  delay,
+  type Meter,
+  type PackedMetadataDraft,
+  type Span
+} from '@sozos/contracts'
 
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder, type LogRecorder } from '@logtape/testing/recorder'
@@ -432,6 +437,63 @@ it('keeps the spans of a write that failed, for the caller to take', async () =>
   // trace it ran under rather than asked for afterwards.
   const carried = posted.find((message) => message.sozosTrace === 'a-file')
   expect(carried?.sozosSpans?.map((span) => span.name)).toContain('commit')
+  await api.retire()
+})
+
+it('measures in the worker without growing a timeline nothing reads', async () => {
+  const writePacked = vi.fn(
+    async (
+      _data: ReadableStream,
+      _metadata: PackedMetadataDraft,
+      options: { meter?: Meter }
+    ) => {
+      const commit = options.meter?.begin('commit', {})
+      commit?.move(4)
+      commit?.end()
+      return { success: true as const, objectId: 'acknowledged' }
+    }
+  )
+  const api = createWorkerApi({
+    initialize: async () => {},
+    generateRecoveryPhrase: () => 'fixture',
+    builder: () => ({
+      requestConnection: async () => {},
+      responseUrl: () => 'https://example.invalid/approval',
+      waitForApproval: async () => {},
+      register: async () => ({ writePacked }) as never,
+      reconnect: async () => ({ writePacked }) as never
+    })
+  })
+  const connection = await api.connect('https://example.invalid', {
+    id: new Uint8Array(32),
+    name: 'Test',
+    description: 'Fixture',
+    serviceUrl: 'https://example.invalid'
+  })
+  await api.waitForApproval(connection.connectionId)
+  const { id: session } = await api.register(connection.connectionId, 'phrase')
+  const posted: { sozosSpans?: readonly Span[]; sozosTrace?: string }[] = []
+  const post = globalThis.postMessage
+  ;(
+    globalThis as unknown as { postMessage: (message: unknown) => void }
+  ).postMessage = (message) => posted.push(message as never)
+  try {
+    await api.writePacked(session, new ReadableStream(), draft, {
+      dataShards: 1,
+      parityShards: 1,
+      trace: 'a-file'
+    } as never)
+  } finally {
+    ;(globalThis as unknown as { postMessage: typeof post }).postMessage = post
+  }
+  // A worker's spans travel as data, so each write answers for its own without a
+  // store that grows with the run.
+  expect(posted.find((m) => m.sozosTrace === 'a-file')?.sozosSpans).toHaveLength(1)
+  expect(
+    performance
+      .getEntriesByType('measure')
+      .filter((entry) => entry.name.startsWith('sozos:'))
+  ).toEqual([])
   await api.retire()
 })
 

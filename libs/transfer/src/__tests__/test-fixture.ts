@@ -31,7 +31,7 @@ export function controlledLease() {
     }
   }
 }
-export async function fixture(count = 1, meter?: Meter) {
+export async function fixture(count = 1, meter?: () => Meter | undefined) {
   const storage = createStorage({ driver: memoryDriver() })
   const lease = controlledLease()
   const engine = new TransferCoordinator(storage, lease, {

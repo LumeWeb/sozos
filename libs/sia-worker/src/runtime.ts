@@ -449,7 +449,9 @@ export function createWorkerApi<
       // The meter stays inside the worker: a trace means the caller is collecting,
       // and the spans travel back as plain data on the result.
       const measured =
-        options.trace === undefined ? undefined : createProfile({ log: false })
+        options.trace === undefined
+          ? undefined
+          : createProfile({ log: false, publish: false })
       const writing = (async () => {
         let reason: unknown = new Error('Sia write settled before source EOF')
         try {
@@ -491,7 +493,9 @@ export function createWorkerApi<
     },
     writeGroupPacked(id, writes, options) {
       const measured =
-        options.trace === undefined ? undefined : createProfile({ log: false })
+        options.trace === undefined
+          ? undefined
+          : createProfile({ log: false, publish: false })
       const writing = (async () => {
         let reason: unknown = new Error(
           'Sia grouped write settled before every source reached EOF'

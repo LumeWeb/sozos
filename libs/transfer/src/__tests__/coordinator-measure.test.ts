@@ -1,5 +1,5 @@
 // What a run reports about where its time went, against a source given a known rate.
-import { createProfile, rollupSpans } from '@sozos/performance'
+import { createProfile, rollupSpans, type Profile } from '@sozos/performance'
 import {
   delay,
   type FileResource,
@@ -17,7 +17,7 @@ const TAKES_MS = 60
 
 it('records the source read and states a measured rate from the bytes it saw', async () => {
   const profile = createProfile({ log: false })
-  const f = await fixture(1, profile)
+  const f = await fixture(1, () => profile)
   const sized = {
     ...f.plan.items[0]!.selection.file,
     size: BYTES as FileResource['size']
@@ -77,7 +77,7 @@ it('records the source read and states a measured rate from the bytes it saw', a
 
 it('counts the attempts a file needed before it could be read', async () => {
   const profile = createProfile({ log: false })
-  const f = await fixture(1, profile)
+  const f = await fixture(1, () => profile)
   const sized = {
     ...f.plan.items[0]!.selection.file,
     size: 1 as FileResource['size']
@@ -125,7 +125,7 @@ it('counts the attempts a file needed before it could be read', async () => {
 
 it('still states a rate once the last file has settled', async () => {
   const profile = createProfile({ log: false })
-  const f = await fixture(1, profile)
+  const f = await fixture(1, () => profile)
   const sized = {
     ...f.plan.items[0]!.selection.file,
     size: 4 as FileResource['size']
@@ -163,7 +163,7 @@ it('still states a rate once the last file has settled', async () => {
 
 it('states no rate for a reference run, whatever ran before it', async () => {
   const profile = createProfile({ log: false })
-  const f = await fixture(1, profile)
+  const f = await fixture(1, () => profile)
   const sized = {
     ...f.plan.items[0]!.selection.file,
     size: 4 as FileResource['size']
@@ -223,4 +223,38 @@ it('states no rate for a reference run, whatever ran before it', async () => {
   // it is not this run's rate.
   expect(rates.length).toBeGreaterThan(0)
   expect(rates.every((rate) => rate === 0)).toBe(true)
+})
+
+it('measures a read into the recorder the run asked for when the read happens', async () => {
+  // The run's answer changes after the engine exists, which is the point.
+  const asked: { meter: Profile | undefined } = { meter: undefined }
+  const f = await fixture(1, () => asked.meter)
+  const sized = {
+    ...f.plan.items[0]!.selection.file,
+    size: BYTES as FileResource['size']
+  }
+  vi.mocked(f.source.getMetadata).mockResolvedValue(sized)
+  const plan = await f.engine.prepareBytes(f.source, f.target, [sized])
+  vi.mocked(f.source.readFile).mockResolvedValue(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(BYTES))
+        controller.close()
+      }
+    })
+  )
+  // The destination drains the stream, since a span closes when its bytes stop.
+  vi.mocked(f.target.writeFile).mockImplementation(async (path, data) => {
+    const reader = data.getReader()
+    /* oxlint-disable-next-line no-await-in-loop -- a stream hands out bytes in order, so the drain is one read after another */
+    while (!(await reader.read()).done) continue
+    return { success: true, path, objectId: 'ack' }
+  })
+  // The engine outlives a decision to measure, so the recorder is read when a read
+  // happens rather than captured when the engine was built.
+  asked.meter = createProfile({ log: false })
+  await f.engine.executeBytes(plan, f.source, f.target)
+  expect(
+    asked.meter.spans().filter((span) => span.name === 'provider-drain')
+  ).toHaveLength(1)
 })
