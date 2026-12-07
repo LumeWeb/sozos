@@ -85,3 +85,20 @@ it('states every event from the run’s first moment, on either track', () => {
   expect(worker.dur).toBe(20_000)
   expect(page.tid).not.toBe(worker.tid)
 })
+
+it('builds a trace of a large run without exceeding what a call may carry', () => {
+  // Spreading a run's spans into one call is bounded by the engine's argument
+  // limit, which a large file tree passes.
+  const spans = Array.from({ length: 200_000 }, (_, index) =>
+    span({
+      name: 'commit',
+      startedAt: 1_000_000 + index,
+      endedAt: 1_000_001 + index
+    })
+  )
+  const { traceEvents } = traceFor(spans)
+  const stated = traceEvents.filter((event) => event.ph === 'X')
+  expect(stated).toHaveLength(200_000)
+  expect(stated[0]!.ts).toBe(0)
+  expect(stated.at(-1)!.ts).toBe(199_999_000)
+})

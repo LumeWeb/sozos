@@ -17,9 +17,13 @@ const PID = 1
  * its own, and a file that mixed the two would describe a run decades long.
  */
 export function traceFor(spans: readonly Span[]): TraceDocument {
-  const base = spans.length
-    ? Math.min(...spans.map((span) => span.startedAt))
-    : 0
+  // Reduced rather than spread, because a run of many files has more spans than
+  // one call may carry as arguments.
+  const base = spans.reduce(
+    (earliest, span) => Math.min(earliest, span.startedAt),
+    Number.POSITIVE_INFINITY
+  )
+  const origin = Number.isFinite(base) ? base : 0
   const events: TraceEvent[] = [
     {
       name: 'process_name',
@@ -54,7 +58,7 @@ export function traceFor(spans: readonly Span[]): TraceDocument {
       name: span.name,
       cat: 'sozos',
       ph: 'X',
-      ts: Math.round((span.startedAt - base) * 1000),
+      ts: Math.round((span.startedAt - origin) * 1000),
       dur: Math.round((span.endedAt - span.startedAt) * 1000),
       pid: PID,
       tid: TIDS[span.thread],

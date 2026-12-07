@@ -113,7 +113,7 @@ it('states that a stage moved bytes without a measurable rate', () => {
   expect(said).not.toMatch(/no span of this stage moved bytes/)
 })
 
-it('names a retried read as an attempt that was a retry, not a shard', () => {
+it('states a retried attempt without claiming the stage performed a read', () => {
   const read = report([
     span({
       name: 'provider-drain',
@@ -123,7 +123,12 @@ it('names a retried read as an attempt that was a retry, not a shard', () => {
     })
   ])
   const said = read.verdict.explains.join(' ')
-  expect(said).toMatch(/1 read attempt was a retry in this stage/)
-  // A read has no shards, and no span records one today.
-  expect(said).not.toMatch(/shard/)
+  expect(said).toMatch(/1 attempt was a retry in this stage/)
+  // A commit performs no reads, so only a stage that reads may say it did.
+  const commit = report([
+    span({ name: 'commit', endedAt: 100_000, labels: { retries: 2 } })
+  ])
+  const stated = commit.verdict.explains.join(' ')
+  expect(stated).toMatch(/2 attempts were retries in this stage/)
+  expect(stated).not.toMatch(/read/)
 })

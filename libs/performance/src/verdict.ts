@@ -80,9 +80,11 @@ export function verdictFor(
         ? `this stage reached its own best rate of ${formatRate(ceiling)}, so the ceiling is the stage`
         : `this stage sat below its own best of ${formatRate(ceiling)}, so something inside it waits`
     )
+  // The label counts the attempts a stage needed again, whatever the stage does,
+  // so the sentence names no kind of work the stage may not perform.
   if (held.retries > 0)
     explains.push(
-      `${held.retries} read ${held.retries === 1 ? 'attempt was a retry' : 'attempts were retries'} in this stage`
+      `${held.retries} ${held.retries === 1 ? 'attempt was a retry' : 'attempts were retries'} in this stage`
     )
   if (
     held.waitOnConsumerSeconds > held.waitOnProducerSeconds &&
