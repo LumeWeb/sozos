@@ -285,6 +285,9 @@ importers:
       '@sozos/onedrive':
         specifier: workspace:*
         version: link:../../libs/onedrive
+      '@sozos/performance':
+        specifier: workspace:*
+        version: link:../../libs/performance
       '@sozos/persist':
         specifier: workspace:*
         version: link:../../libs/persist

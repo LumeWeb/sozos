@@ -23,6 +23,7 @@
     "@sozos/koofr": "workspace:*",
     "@sozos/nextcloud": "workspace:*",
     "@sozos/onedrive": "workspace:*",
+    "@sozos/performance": "workspace:*",
     "@sozos/persist": "workspace:*",
     "@sozos/sia-storage": "workspace:*",
     "@sozos/sia-worker": "workspace:*",

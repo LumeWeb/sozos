@@ -119,13 +119,13 @@ export interface RunEnvironment {
 
 /** Where the bytes came from, as far as a person needs to read a rate. */
 export interface ProviderEnds {
-  adapter?: string
-  host?: string
+  adapter: string | undefined
+  host: string | undefined
 }
 
 /** Where the bytes went. */
 export interface DestinationEnds {
-  indexer?: string
+  indexer: string | undefined
 }
 
 /** What this device was allowed to run at once. */

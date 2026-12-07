@@ -1,0 +1,216 @@
+import { getLogger } from '@logtape/logtape'
+import type { Meter, PerformanceReport } from '@sozos/contracts'
+import { parseSpec } from '@sozos/diagnostics'
+import {
+  absentProfile,
+  buildReport,
+  createProfile,
+  traceFor,
+  type Profile
+} from '@sozos/performance'
+import { deviceLanes } from './lanes'
+
+const log = getLogger(['sozos', 'perf'])
+
+/** What the tab asked for, by URL or by the spec it remembered. */
+function asked(): URLSearchParams {
+  return new URLSearchParams(globalThis.location?.search ?? '')
+}
+
+function specText(): string {
+  return (
+    asked().get('log') ?? globalThis.localStorage?.getItem('sozos:log') ?? ''
+  )
+}
+
+/**
+ * Whether this tab measures itself.
+ *
+ * The URL is for one debugging session and the spec is for a lens that stays on:
+ * `?perf=1` collects even when nothing is being logged, because a measurement is
+ * useful without its output, and a spec that asks for `sozos.perf` at debug has
+ * already said the lines are wanted.
+ */
+function specAsks(): boolean {
+  return parseSpec(specText()).entries.some((entry) => {
+    const named = entry.category.join('.')
+    const asks =
+      entry.category.length === 0 ||
+      named === 'sozos.perf' ||
+      'sozos.perf'.startsWith(`${named}.`)
+    return asks && (entry.level === 'debug' || entry.level === 'trace')
+  })
+}
+
+export function collecting(): boolean {
+  return asked().get('perf') === '1' || specAsks()
+}
+
+let profile: Profile | undefined
+let startedAt: number | undefined
+let ended: PerformanceReport | undefined
+let indexer: string | undefined
+
+/** Where the destination is, so a report names the indexer rather than a host. */
+export function notePerfIndexer(endpoint: string | undefined): void {
+  if (!endpoint) {
+    indexer = undefined
+    return
+  }
+  try {
+    indexer = new URL(endpoint).host
+  } catch {
+    indexer = undefined
+  }
+}
+
+/**
+ * The meter a seam writes to, and nothing at all when the tab is not measuring.
+ *
+ * An absent meter keeps the copy path out of the measurement entirely: the writer
+ * sends no trace, so the worker builds no profile and records nothing.
+ */
+export function activeMeter(): Meter | undefined {
+  if (!collecting()) return undefined
+  // A measurement is useful without its output, so `?perf=1` collects without
+  // logging; only a spec that asks for `sozos.perf` writes a line per span.
+  profile ??= createProfile({ log: specAsks() })
+  return profile
+}
+
+/** The same meter as a value, for a caller that has no absent-meter branch. */
+export function perfMeter(): Meter {
+  return activeMeter() ?? absentProfile
+}
+
+export function beginPerfRun(): void {
+  const meter = activeMeter()
+  if (!meter) return
+  // One run is measured alone: spans from an earlier copy and from a preview pass
+  // would otherwise answer for a copy they were not part of.
+  profile?.reset()
+  startedAt = Date.now()
+  ended = undefined
+}
+
+function environment() {
+  const hardware = globalThis.navigator as
+    (Navigator & { deviceMemory?: number }) | undefined
+  const connection = (hardware as { connection?: { saveData?: boolean } })
+    ?.connection
+  return {
+    cores: hardware?.hardwareConcurrency ?? 1,
+    memory: hardware?.deviceMemory ?? ('unreported' as const),
+    saveData: connection?.saveData ?? false,
+    visible: globalThis.document?.visibilityState !== 'hidden'
+  }
+}
+
+function ends() {
+  const lanes = deviceLanes()
+  return { rails: lanes.rails, uploadSlabs: lanes.uploadSlabs }
+}
+
+/**
+ * The report a run leaves behind, built from what was measured.
+ *
+ * Bytes are the sum of the files' own spans, which is the payload the copy moved.
+ * A run with no file span falls back to the largest stage, because stages overlap
+ * and a sum there would count the same bytes several times.
+ */
+export function perfReport(): PerformanceReport | undefined {
+  // A finished run keeps the report it produced, so a download after previews or
+  // after a second copy answers for the copy that prompted it.
+  if (ended) return ended
+  if (!profile) return undefined
+  const spans = profile.spans()
+  if (!spans.length) return undefined
+  const seconds = startedAt ? (Date.now() - startedAt) / 1000 : 0
+  const files = spans.filter((span) => span.name === 'file')
+  // A file's own span carries its bytes; a run without them is stated by the
+  // largest stage, because stages overlap and a sum would count bytes twice.
+  const bytes = files.length
+    ? files.reduce((total, span) => total + span.bytes, 0)
+    : spans.reduce((most, span) => Math.max(most, span.bytes), 0)
+  const lanes = ends()
+  const hosts = spans.flatMap((span) =>
+    span.labels.host ? [span.labels.host] : []
+  )
+  return buildReport({
+    run: {
+      files: files.length,
+      bytes,
+      seconds
+    },
+    environment: environment(),
+    spans,
+    provider: {
+      adapter: spans.find((span) => span.labels.adapter)?.labels.adapter,
+      host: hosts[0]
+    },
+    destination: { indexer },
+    device: { rails: lanes.rails, uploadSlabs: lanes.uploadSlabs }
+  })
+}
+
+/** One line at the end of a run, naming the stage that held the time. */
+export function finishPerfRun(): void {
+  const report = perfReport()
+  if (!report) return
+  ended = report
+  const { limiter, share, alsoHeld } = report.verdict
+  log.info(
+    `${limiter} held ${Math.round(share * 100)}% of the run${
+      alsoHeld ? `, with ${alsoHeld} close behind` : ''
+    } across ${report.run.files} file(s) and ${report.run.bytes} bytes`
+  )
+}
+
+/** Collection for this tab starts over, so the next run is measured alone. */
+export function resetPerf(): void {
+  profile?.reset()
+  startedAt = undefined
+  ended = undefined
+}
+
+interface PerfHandle {
+  report(): PerformanceReport | undefined
+  download(): void
+  reset(): void
+}
+
+/**
+ * The console handle a debugging session uses.
+ *
+ * It is installed whether or not anything is being measured, so a session that
+ * forgot `?perf=1` can turn it on by reloading rather than by wondering why the
+ * handle is missing.
+ */
+export function installPerf(): void {
+  // The name is a property on the global object, reached as a key because the
+  // handle is not part of the DOM's vocabulary.
+  const target = globalThis as unknown as Record<string, PerfHandle>
+  target['__sozosPerf'] = {
+    report: perfReport,
+    download() {
+      const report = perfReport()
+      if (!report) return
+      // The file is a trace a profiler opens, with the report beside it: the
+      // format is the one Chrome and Perfetto read, so no reader is invented.
+      const file = {
+        traceEvents: traceFor(profile?.spans() ?? []).traceEvents,
+        report
+      }
+      const blob = new Blob([JSON.stringify(file, null, 2)], {
+        type: 'application/json'
+      })
+      const url = URL.createObjectURL(blob)
+      const anchor = globalThis.document.createElement('a')
+      anchor.href = url
+      anchor.download = 'sozos-perf.json'
+      anchor.click()
+      URL.revokeObjectURL(url)
+    },
+    reset: resetPerf
+  }
+}

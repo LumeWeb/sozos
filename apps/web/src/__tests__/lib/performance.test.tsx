@@ -1,0 +1,129 @@
+/** The tab's own surface for measuring a run, driven the way a person with a console does. */
+import { createLogRecorder } from '@logtape/testing/recorder'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { afterEach, expect, it } from 'vitest'
+import {
+  beginPerfRun,
+  collecting,
+  finishPerfRun,
+  installPerf,
+  notePerfIndexer,
+  perfMeter,
+  perfReport,
+  resetPerf
+} from '@/lib/performance'
+
+const original = `${window.location.pathname}${window.location.search}`
+
+afterEach(() => {
+  window.history.replaceState({}, '', original)
+  resetPerf()
+  resetSync()
+})
+
+function askForIt() {
+  window.history.replaceState({}, '', '/?perf=1')
+}
+
+it('collects only when the tab asked to be measured', () => {
+  expect(collecting()).toBe(false)
+  askForIt()
+  expect(collecting()).toBe(true)
+})
+
+it('names the stage that held the run in one line at info', async () => {
+  askForIt()
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  const commit = perfMeter().begin('commit', {}, { trace: 'a-file' })
+  expect(commit).toBeTruthy()
+  commit.move(2048)
+  // A span of no duration would make every share a division by zero.
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  commit.end()
+
+  const report = perfReport()
+  expect(report?.stages.map((stage) => stage.name)).toContain('commit')
+  // The question a report exists to answer: which stage held the time.
+  expect(report?.verdict.limiter).toBe('commit')
+  finishPerfRun()
+
+  const lines = logs.records
+    .filter((record) => record.category.join('.') === 'sozos.perf')
+    .map((record) => record.message.join(''))
+  expect(lines.at(-1)).toMatch(/^commit held \d+% of the run/)
+})
+
+it('gives the console a handle that answers, downloads and resets', () => {
+  installPerf()
+  const handle = (
+    globalThis as unknown as Record<
+      string,
+      {
+        report(): unknown
+        download(): void
+        reset(): void
+      }
+    >
+  )['__sozosPerf']
+  expect(typeof handle?.report).toBe('function')
+  expect(typeof handle?.download).toBe('function')
+
+  askForIt()
+  perfMeter().begin('provider-drain', {}, { trace: 'a-file' }).end()
+  expect(handle?.report()).toBeTruthy()
+  handle?.reset()
+  expect(perfReport()).toBeUndefined()
+})
+
+it('answers with the finished run, not with what ran after it', () => {
+  askForIt()
+  notePerfIndexer('https://indexer.invalid')
+  beginPerfRun()
+  const file = perfMeter().begin(
+    'file',
+    { adapter: 'drive', host: 'drive.invalid' },
+    { trace: 'a-file' }
+  )
+  file.move(1000)
+  file.end()
+  finishPerfRun()
+  const finished = perfReport()
+
+  // A preview pass commits after the copy, on the same writer and the same meter.
+  const preview = perfMeter().begin('commit', {}, { trace: 'a-thumb' })
+  preview.move(99)
+  preview.end()
+
+  expect(perfReport()).toEqual(finished)
+  expect(perfReport()?.destination.indexer).toBe('indexer.invalid')
+})
+
+it('states the run total rather than the largest stage', () => {
+  askForIt()
+  beginPerfRun()
+  for (const [trace, bytes] of [
+    ['first', 1000],
+    ['second', 500]
+  ] as const) {
+    const file = perfMeter().begin('file', { adapter: 'drive' }, { trace })
+    file.move(bytes)
+    file.end()
+  }
+  expect(perfReport()?.run).toMatchObject({ files: 2, bytes: 1500 })
+})
+
+it('starts a second run with nothing from the first', () => {
+  askForIt()
+  beginPerfRun()
+  perfMeter().begin('commit', {}, { trace: 'a-file' }).end()
+  finishPerfRun()
+  beginPerfRun()
+  expect(perfReport()).toBeUndefined()
+})

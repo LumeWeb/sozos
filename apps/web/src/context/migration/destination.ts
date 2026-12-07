@@ -11,6 +11,7 @@ import { assertConnectionEndpoint, connectionEndpoint } from '@/provider-policy'
 import { AccountMode } from '@/target-registry'
 import { BIN_LIMITS } from '@/lib/bins'
 import { deviceLanes } from '@/lib/lanes'
+import { activeMeter, notePerfIndexer } from '@/lib/performance'
 import type { RunSlice } from './run'
 import type { SelectionSlice } from './selection'
 import { useDestinationSession } from './sessions'
@@ -88,6 +89,7 @@ export function useMigrationDestination(options: {
       )
     if (!client.current) {
       const transport = new BrowserSiaTransport(endpoint)
+      notePerfIndexer(endpoint)
       const storage = createTransferStorage('browser')
       client.current = {
         endpoint,
@@ -106,7 +108,10 @@ export function useMigrationDestination(options: {
               grouping: BIN_LIMITS,
               // Rails are the commits this device can hold, from the budget the
               // destination writer reads too.
-              rails: deviceLanes().rails
+              rails: deviceLanes().rails,
+              // A run that has not asked to be measured gets the meter that
+              // records nothing, so the copy path reads the same either way.
+              meter: activeMeter()
             })
         )
       }
