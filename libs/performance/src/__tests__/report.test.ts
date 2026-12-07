@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Span } from '@sozos/contracts'
-import { buildReport } from '../report'
+import { buildReport, runFiles } from '../report'
 
 const environment = {
   cores: 8,
@@ -131,4 +131,15 @@ it('states a retried attempt without claiming the stage performed a read', () =>
   const stated = commit.verdict.explains.join(' ')
   expect(stated).toMatch(/2 attempts were retries in this stage/)
   expect(stated).not.toMatch(/read/)
+})
+
+it('counts a file once, whatever its read needed', () => {
+  // A read that failed and was tried again opens a span per attempt under the same
+  // trace, so counting spans would state more files and more bytes than moved.
+  const { files, bytes } = runFiles([
+    span({ name: 'file', trace: 'a-file', endedAt: 10_000, bytes: 400 }),
+    span({ name: 'file', trace: 'a-file', endedAt: 20_000, bytes: 1000 }),
+    span({ name: 'file', trace: 'b-file', endedAt: 30_000, bytes: 250 })
+  ])
+  expect({ files, bytes }).toEqual({ files: 2, bytes: 1250 })
 })
