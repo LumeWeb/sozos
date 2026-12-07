@@ -88,7 +88,11 @@ export function useMigrationDestination(options: {
         'Finish or cancel the current storage-provider connection before switching'
       )
     if (!client.current) {
-      const transport = new BrowserSiaTransport(endpoint)
+      // The hand-off between this side and the worker is part of a run, so the
+      // transport measures it into the run's recorder rather than its own.
+      const transport = new BrowserSiaTransport(endpoint, undefined, () =>
+        activeMeter()
+      )
       notePerfIndexer(endpoint)
       const storage = createTransferStorage('browser')
       client.current = {
