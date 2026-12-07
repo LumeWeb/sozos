@@ -1,6 +1,7 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { delay, type PackedMetadataDraft, type Span } from '@sozos/contracts'
+import { createProfile } from '@sozos/performance'
 import { SiaStorageWriter } from '@sozos/sia-storage'
 import { createWorkerApi } from './test-utils/controlled-factory'
 import { createSiaPackedWriter } from '../binding'
@@ -1090,6 +1091,47 @@ describe('BrowserSiaTransport', () => {
       resetSync()
     }
   })
+  it('measures the hand-off onto the run’s own recorder, on the page track', async () => {
+    const profile = createProfile({ log: false })
+    transport.dispose()
+    transport = new BrowserSiaTransport(
+      'https://indexd.example.invalid',
+      worker as unknown as Worker,
+      () => profile
+    )
+    boundary.api.writePacked.mockImplementation(
+      async (_id: string, data: ReadableStream<Uint8Array>) => {
+        // The receiver pulls the stream, which is what makes a hand-off happen.
+        const reader = data.getReader()
+        for (;;) {
+          // oxlint-disable-next-line no-await-in-loop -- a stream hands out bytes in order
+          const part = await reader.read()
+          if (part.done) break
+        }
+        return { success: true as const, objectId: 'acknowledged' }
+      }
+    )
+    const session = await register()
+    await session.writePacked(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array(4))
+          c.close()
+        }
+      }),
+      draft,
+      { dataShards: 1, parityShards: 1, trace: 'file-id' } as never
+    )
+    const handoffs = profile
+      .spans()
+      .filter((span) => span.name === 'slab-handoff')
+    // A hand-off happens on this side, so the run that asked for the measurement
+    // is the recorder that keeps it, and the track is the page's.
+    expect(handoffs.map((span) => [span.bytes, span.thread])).toEqual([
+      [4, 'main']
+    ])
+  })
+
   it('hands over what a failed write measured before the failure reaches the caller', async () => {
     const workerSpan: Span = {
       name: 'commit',

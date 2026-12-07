@@ -1,4 +1,4 @@
-import { absentProfile, createProfile } from '@sozos/performance'
+import { absentProfile } from '@sozos/performance'
 import { getLogger } from '@logtape/logtape'
 /** Main-thread session facades; the worker owns native SDK state and stream admission. */
 import * as Comlink from 'comlink'
@@ -13,6 +13,7 @@ import type {
   ObservedDestinationFile
 } from '@sozos/contracts'
 import { DEFAULT_INDEXER_URL } from '@sozos/contracts'
+import type { Meter } from '@sozos/contracts'
 import type {
   SiaPackedWriter,
   PackedWriteResult,
@@ -154,7 +155,15 @@ export class BrowserSiaTransport implements SiaTransport {
 
   constructor(
     private endpoint = DEFAULT_INDEXER_URL,
-    worker?: Worker
+    worker?: Worker,
+    /**
+     * The recorder of the run that asked for a measurement.
+     *
+     * A hand-off happens on this side of the boundary, so it is written to the run
+     * that asked rather than to a recorder of the transport's own, which no report
+     * would ever read.
+     */
+    private readonly meter?: () => Meter | undefined
   ) {
     this.worker =
       worker ??
@@ -387,9 +396,7 @@ export class BrowserSiaTransport implements SiaTransport {
         // means the caller is collecting, and only then does the worker measure its
         // own side and hand the spans back as plain data.
         const measured =
-          options.trace === undefined
-            ? undefined
-            : createProfile({ log: false })
+          options.trace === undefined ? undefined : this.meter?.()
         const source = ownSource(
           data,
           this.closed.signal,
@@ -435,9 +442,7 @@ export class BrowserSiaTransport implements SiaTransport {
       writeGroup: async (writes, options) => {
         this.assertOpen()
         const measured =
-          options.trace === undefined
-            ? undefined
-            : createProfile({ log: false })
+          options.trace === undefined ? undefined : this.meter?.()
         const owned: {
           metadata: (typeof writes)[number]['metadata']
           source: ReturnType<typeof ownSource>
