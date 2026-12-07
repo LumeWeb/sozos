@@ -16,3 +16,17 @@ storybook-static/
 
 # Vitest browser-mode artifacts (failure screenshots, traces)
 .vitest/
+
+.pi/
+.sisyphus/
+
+# Notes are local. Only the files the repository ships are markdown.
+*.md
+!AGENTS.md
+!README.md
+!libs/contracts/README.md
+!libs/diagnostics/README.md
+!libs/dropbox/README.md
+!libs/persist/README.md
+!libs/sia-storage/README.md
+!libs/sia-storage/src/__tests__/__fixtures__/sia-storage/PROVENANCE.md
