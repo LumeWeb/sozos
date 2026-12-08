@@ -166,27 +166,27 @@ function savedStatus(
 /**
  * The preview records each row is described against, read once per listing.
  *
- * A preview journal is read for the whole store rather than per row, and evidence
- * that will not read is remembered so every row can say so.
+ * The keys of the preview journal are read by the caller and handed in, so a store
+ * that cannot name its keys fails before a row exists rather than leaving every row
+ * reading an empty journal as though nothing had ever been previewed.
  */
-function previewEvidence(storage: Storage) {
+function previewEvidence(storage: Storage, previewKeys: readonly string[]) {
   let records: TransferCheckpoint[] | undefined
   let unreadable = false
   return {
     unreadable: () => unreadable,
     async linked(checkpoint: TransferCheckpoint) {
       if (!records) {
-        records = []
+        // Filled as one answer: a read that fails part-way leaves nothing cached,
+        // so the next row asks again instead of reading an empty journal as none.
+        const read: TransferCheckpoint[] = []
         const separate = previewStorage(storage)
-        const previewKeys = (await storage.getKeys()).filter((key) =>
-          key.startsWith('preview:transfer:')
-        )
         /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
         for (const key of previewKeys) {
           const childId = key.slice('preview:transfer:'.length)
           try {
             const child = await readStoredCheckpoint(separate, childId)
-            if (child) records.push(child)
+            if (child) read.push(child)
           } catch (error) {
             log.warning(
               'preview evidence for a saved import cannot be read: {id}: {message}',
@@ -196,6 +196,7 @@ function previewEvidence(storage: Storage) {
           }
         }
         /* oxlint-enable no-await-in-loop */
+        records = read
       }
       const roots = previewRoots(checkpoint)
       return records.filter((child) => roots.has(child.plan.source.root))
@@ -203,8 +204,18 @@ function previewEvidence(storage: Storage) {
   }
 }
 
-/** A record nothing could be said about, and the route that removes it. */
-function unreadableRow(id: string, reason: string): SavedImportRow {
+/**
+ * A record no row could be built for.
+ *
+ * Only a record that cannot be read is offered for removal. A record that reads and
+ * could not be described is still the proof of whatever it holds, and removing it
+ * would throw that away over a read that failed once.
+ */
+function unreadableRow(
+  id: string,
+  reason: string,
+  canDiscard: boolean
+): SavedImportRow {
   return {
     id,
     savedAt: null,
@@ -216,7 +227,7 @@ function unreadableRow(id: string, reason: string): SavedImportRow {
     canCancel: false,
     cancelBlock: null,
     canResume: false,
-    canDiscard: true,
+    canDiscard,
     unreadableReason: reason
   }
 }
@@ -246,7 +257,7 @@ async function describeSavedImport(
     })
     // Naming the reason makes an unreadable record actionable: it distinguishes a
     // record from an older format from one whose data the app wrongly refuses.
-    return unreadableRow(id, messageOf(error))
+    return unreadableRow(id, messageOf(error), true)
   }
   try {
     const done = await terminal(storage, checkpoint)
@@ -338,23 +349,26 @@ async function describeSavedImport(
     }
   } catch (error) {
     // The record read, so what it holds is knowable; the row that describes it is
-    // not. Removing the local record is still the way out, and it is the only one
-    // the list can offer.
+    // not. The list is read again on the next visit, so this is a state a reload
+    // leaves, and removing the record would destroy what it holds over a read that
+    // failed once.
     log.warning('saved import {id} cannot be described: {message}', {
       id,
       message: messageOf(error)
     })
-    return unreadableRow(id, messageOf(error))
+    return unreadableRow(id, messageOf(error), false)
   }
 }
 
 export async function listSavedImports(
   storage: Storage
 ): Promise<SavedImportRow[]> {
-  const keys = (await storage.getKeys()).filter((key) =>
-    key.startsWith('transfer:')
+  const allKeys = await storage.getKeys()
+  const keys = allKeys.filter((key) => key.startsWith('transfer:'))
+  const evidence = previewEvidence(
+    storage,
+    allKeys.filter((key) => key.startsWith('preview:transfer:'))
   )
-  const evidence = previewEvidence(storage)
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
   for (const key of keys)
@@ -400,10 +414,21 @@ export async function discardUnreadableImport(
   await browserJobLease.withExclusive(id, async (held) => {
     // The list and the press ask one question, so the answer the person saw is the
     // answer the press acts on.
-    const row = await describeSavedImport(storage, id, previewEvidence(storage))
+    const row = await describeSavedImport(
+      storage,
+      id,
+      previewEvidence(
+        storage,
+        (await storage.getKeys()).filter((key) =>
+          key.startsWith('preview:transfer:')
+        )
+      )
+    )
     if (!row.canDiscard)
       throw new Error(
-        'This record can be read. Cancel it or forget it instead of removing it unread'
+        row.unreadableReason
+          ? 'This record could not be described. Reload the saved imports and try again'
+          : 'This record can be read. Cancel it or forget it instead of removing it unread'
       )
     held.assertHeld()
     const prefix = itemPrefix(id)

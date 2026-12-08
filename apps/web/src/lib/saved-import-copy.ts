@@ -40,7 +40,11 @@ export function savedImportNote(row: SavedImportRow): string[] {
   switch (row.status) {
     case 'unreadable':
       return [
-        'Sozos can’t read this record, so it can’t check whether a file was left unfinished. It can be removed from this browser; nothing in Sia or your drive changes.',
+        // A record that reads and could not be described is not offered for
+        // removal: it still holds the only account of what it copied.
+        row.canDiscard
+          ? 'Sozos can’t read this record, so it can’t check whether a file was left unfinished. It can be removed from this browser; nothing in Sia or your drive changes.'
+          : 'Sozos could not describe this record this time. Reload the saved imports to read it again; nothing in Sia or your drive changes.',
         ...(row.unreadableReason ? [`Reason: ${row.unreadableReason}`] : [])
       ]
     case 'needs-checking':

@@ -1145,17 +1145,17 @@ it('keeps the pass going when the re-read after a failure cannot be answered', a
 
 /**
  * A record can read and still fail to be described: the row needs the review
- * marker, the preview consent and its preview evidence, and any of those can fail.
- * A row that says it is unreadable is a row whose removal route removes, whatever
- * the read itself answered.
+ * marker, the preview consent and its preview evidence. Removing the local record is
+ * how a person escapes a record nothing can be said about, and it also destroys the
+ * only proof of a write nobody confirmed, so it is offered for a record that cannot
+ * be read and not for one that could not be described this time.
  */
-it('removes a record it could not describe, as the list offered', async () => {
+it('keeps the removal route off a record it could not describe', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
   try {
     await writeFixture(storage, unstarted('failing'))
-    // The store answers the record and then fails a later read of the same record,
-    // which is the row build failing after the read succeeded.
+    // The store answers the record and then fails a later read of the same record.
     const failing = new Proxy(storage, {
       get(object, key, receiver) {
         if (key === 'getItem')
@@ -1172,13 +1172,35 @@ it('removes a record it could not describe, as the list offered', async () => {
       (each) => each.id === 'failing'
     )!
     expect(row.status).toBe('unreadable')
-    expect(row.canDiscard).toBe(true)
+    expect(row.canDiscard).toBe(false)
 
     const readable = await import('@/lib/saved-imports')
-    await readable.discardUnreadableImport(failing, 'failing')
-    expect(await storage.hasItem('transfer:failing')).toBe(false)
+    await expect(
+      readable.discardUnreadableImport(failing, 'failing')
+    ).rejects.toThrow(/Reload the saved imports/)
+    expect(await storage.hasItem('transfer:failing')).toBe(true)
   } finally {
     restore()
     await storage.dispose()
   }
+})
+
+/**
+ * The keys of the preview journal are read before any row is built, so a store that
+ * cannot name them refuses the list instead of describing rows against a journal it
+ * never read.
+ */
+it('refuses the list when the store cannot name what it holds', async () => {
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, checkpoint('first'))
+  const failing = new Proxy(storage, {
+    get(object, key, receiver) {
+      if (key === 'getKeys')
+        return async () => {
+          throw new Error('the store went away')
+        }
+      return Reflect.get(object, key, receiver)
+    }
+  })
+  await expect(listSavedImports(failing)).rejects.toThrow(/the store went away/)
 })

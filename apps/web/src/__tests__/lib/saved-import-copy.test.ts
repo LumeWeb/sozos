@@ -61,9 +61,21 @@ it('heads each status with what the record is', () => {
 it('says what an unreadable record cannot tell you, and why', () => {
   const reason = 'Unexpected token in record'
   expect(
-    savedImportNote(row({ status: 'unreadable', unreadableReason: reason }))
+    savedImportNote(
+      row({ status: 'unreadable', unreadableReason: reason, canDiscard: true })
+    )
   ).toEqual([
     'Sozos can’t read this record, so it can’t check whether a file was left unfinished. It can be removed from this browser; nothing in Sia or your drive changes.',
+    `Reason: ${reason}`
+  ])
+  // A record that reads and could not be described is not offered for removal, so
+  // the note does not promise one.
+  expect(
+    savedImportNote(
+      row({ status: 'unreadable', unreadableReason: reason, canDiscard: false })
+    )
+  ).toEqual([
+    'Sozos could not describe this record this time. Reload the saved imports to read it again; nothing in Sia or your drive changes.',
     `Reason: ${reason}`
   ])
   // No reason recorded leaves one paragraph.
