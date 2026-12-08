@@ -547,6 +547,36 @@ it('says an unfinished copy of stored objects still has work left', async () => 
   expect(row?.canDiscard).toBe(true)
 })
 
+it('does not call an unanswered copy finished, and still lists it', async () => {
+  const logs = recording()
+  const storage = await createTransferStorage('test')
+  const draft = referenceCheckpoint('job_a')
+  draft.status = ExecutionStatus.Paused
+  await writeFixture(storage, draft)
+  // The finished check reads a marker from the same store, and a store that fails
+  // one read must not turn a record that read into one this screen calls unreadable.
+  const failing: Storage = {
+    ...storage,
+    async getItem(key: string, ...rest: unknown[]) {
+      if (String(key).startsWith('review-finished:'))
+        throw new Error('store refused the read')
+      return storage.getItem(key, ...(rest as []))
+    }
+  }
+
+  const [row] = await listSavedImports(failing)
+
+  expect(row?.status).toBe('unsupported-unfinished')
+  expect(row?.canDiscard).toBe(true)
+  // The listing reports what the screen shows.
+  logs.assertLogged({
+    category: 'sozos.persist',
+    level: 'info',
+    message: /0 of them unreadable and 1 of another mechanism/,
+    properties: { records: 1, unreadable: 0, unsupported: 1 }
+  })
+})
+
 it('compacts a finished record it cannot resume, rather than keeping it forever', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

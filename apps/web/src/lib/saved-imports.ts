@@ -305,8 +305,18 @@ async function describeSavedImport(
     }
     if (read.kind === 'unresumable') {
       // Whether the copy finished decides what the row may promise: an unfinished
-      // one is the only list of the objects the destination has yet to take.
-      const finished = await terminal(storage, read.checkpoint)
+      // one is the only list of the objects the destination has yet to take. A check
+      // that cannot answer narrows the claim rather than widens what may be removed,
+      // so the record is described as unfinished and no read failure reaches the row.
+      let finished = false
+      try {
+        finished = await terminal(storage, read.checkpoint)
+      } catch (error) {
+        log.warning(
+          'saved import {id} could not say whether it finished: {message}',
+          { id, message: messageOf(error) }
+        )
+      }
       log.debug(
         'saved import {id} holds a {mechanism} copy, which cannot be resumed here',
         { id, mechanism: read.mechanism, finished }
@@ -447,7 +457,9 @@ export async function listSavedImports(
   }
   /* oxlint-enable no-await-in-loop */
   const unreadable = rows.filter((row) => row.status === 'unreadable').length
-  const unsupported = rows.filter((row) => row.status === 'unsupported').length
+  const unsupported = rows.filter((row) =>
+    row.status.startsWith('unsupported')
+  ).length
   log.info(
     'read {records} saved import(s), {unreadable} of them unreadable and {unsupported} of another mechanism',
     { records: rows.length, unreadable, unsupported }
