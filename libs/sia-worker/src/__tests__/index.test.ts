@@ -1116,8 +1116,12 @@ describe('BrowserSiaTransport', () => {
     await session.writePacked(
       new ReadableStream<Uint8Array>({
         start(c) {
-          c.enqueue(new Uint8Array(4))
-          c.close()
+          // Slow enough that the stream is worth stating: below a tenth of a
+          // second of waiting the report keeps nothing.
+          setTimeout(() => {
+            c.enqueue(new Uint8Array(4))
+            c.close()
+          }, 120)
         }
       }),
       draft,
@@ -1127,9 +1131,10 @@ describe('BrowserSiaTransport', () => {
       .spans()
       .filter((span) => span.name === 'slab-handoff')
     // A hand-off happens on this side, so the run that asked for the measurement
-    // is the recorder that keeps it, and the track is the page's.
+    // is the recorder that keeps it, and the track is the page's. The bytes are
+    // the file's elsewhere, so the span states the wait and nothing it would double.
     expect(handoffs.map((span) => [span.bytes, span.thread])).toEqual([
-      [4, 'main']
+      [0, 'main']
     ])
   })
 
