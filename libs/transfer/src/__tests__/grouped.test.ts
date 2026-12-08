@@ -217,6 +217,18 @@ it('splits at the reviewed byte limit instead of sending one oversized group', a
   expect(sizes).toEqual([2, 2, 1])
 })
 
+it('hands each grouped write the trace its read was measured under', async () => {
+  const f = await fixture(2)
+  await f.engine.executeBytes(f.plan, f.source, f.target)
+  const writes = f.target.writeGroup.mock
+    .calls[0]![0] as readonly GroupedWrite[]
+  // A trace names one file, so the writer's own spans join the ones the reader
+  // already kept rather than starting an identity of their own.
+  expect(writes.map((write) => write.trace)).toEqual(
+    f.selected.slice(0, writes.length).map((file) => file.id)
+  )
+})
+
 it('clears the commit in flight before the next group starts reading', async () => {
   const f = await fixture(4, { maxBytes: 20 })
   const seen: (number | undefined)[] = []
