@@ -122,6 +122,41 @@ function checkpoint(id: string): ByteCheckpoint {
   }
 }
 
+/** A finished record of the other mechanism: objects pointed at, no bytes sent. */
+function referenceCheckpoint(id: string): TransferCheckpoint {
+  const base = checkpoint(id)
+  return {
+    ...base,
+    plan: {
+      id,
+      mechanism: PlanMechanism.Reference,
+      source: base.plan.source,
+      destination: base.plan.destination,
+      createdAt: 1,
+      updatedAt: 1,
+      itemCount: 1,
+      totalSize: 10,
+      items: [
+        {
+          id: 'item',
+          state: ItemState.Completed,
+          outcome: { kind: 'committed' },
+          objectId: 'object',
+          retryCount: 0,
+          selection: {
+            kind: SelectionKind.Object,
+            object: { objectId: 'object', size: 10, metadata: [] },
+            policy: {
+              metadata: { kind: 'preserve' },
+              conflict: 'allow-native-upsert'
+            }
+          }
+        }
+      ]
+    }
+  } as TransferCheckpoint
+}
+
 function unstarted(id: string): ByteCheckpoint {
   const draft = checkpoint(id)
   draft.status = ExecutionStatus.Paused
@@ -477,6 +512,183 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     ).toBe(false)
     await expect(cancelSavedImport(storage, 'draft')).rejects.toThrow()
     expect(await storage.hasItem('transfer:draft')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('names the kind of record it cannot resume instead of calling it unsupported', async () => {
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, referenceCheckpoint('job_a'))
+
+  const [row] = await listSavedImports(storage)
+
+  // The record reads; it is the resume that does not apply. Calling it unreadable
+  // would contradict the record itself and leave removal as the only answer.
+  expect(row?.status).toBe('unsupported')
+  expect(row?.unreadableReason).toBeNull()
+  expect(row?.canDiscard).toBe(true)
+})
+
+it('says an unfinished copy of stored objects still has work left', async () => {
+  const storage = await createTransferStorage('test')
+  const draft = referenceCheckpoint('job_a')
+  draft.status = ExecutionStatus.Paused
+  draft.plan.items[0]!.state = ItemState.Pending
+  delete draft.plan.items[0]!.outcome
+  draft.plan.items[0]!.objectId = undefined as never
+  await writeFixture(storage, draft)
+
+  const [row] = await listSavedImports(storage)
+
+  // The objects may not be pinned yet, so the row cannot say nothing is at stake.
+  expect(row?.status).toBe('unsupported-unfinished')
+  expect(row?.canDiscard).toBe(true)
+})
+
+it('does not call an unanswered copy finished, and still lists it', async () => {
+  const logs = recording()
+  const storage = await createTransferStorage('test')
+  const draft = referenceCheckpoint('job_a')
+  draft.status = ExecutionStatus.Paused
+  await writeFixture(storage, draft)
+  // The finished check reads a marker from the same store, and a store that fails
+  // one read must not turn a record that read into one this screen calls unreadable.
+  const failing: Storage = {
+    ...storage,
+    async getItem(key: string, ...rest: unknown[]) {
+      if (String(key).startsWith('review-finished:'))
+        throw new Error('store refused the read')
+      return storage.getItem(key, ...(rest as []))
+    }
+  }
+
+  const [row] = await listSavedImports(failing)
+
+  expect(row?.status).toBe('unsupported-unfinished')
+  expect(row?.canDiscard).toBe(true)
+  // The listing reports what the screen shows.
+  logs.assertLogged({
+    category: 'sozos.persist',
+    level: 'info',
+    message: /0 of them unreadable and 1 of another mechanism/,
+    properties: { records: 1, unreadable: 0, unsupported: 1 }
+  })
+})
+
+it('compacts a finished record it cannot resume, rather than keeping it forever', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, referenceCheckpoint('job_a'))
+
+    // A finished record holds nothing left to check, so every pass that keeps it is
+    // a pass that leaves the list as it found it.
+    expect(await compactFinishedImports(storage)).toEqual([])
+    expect(await storage.getKeys()).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('does not publish a record another pass removed while this one read', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, checkpoint('job_a'))
+  // The removal lands between this pass listing the keys and judging the record,
+  // which is the one moment the two answers disagree.
+  let removed = false
+  const racing: Storage = {
+    ...storage,
+    async getKeys(...args) {
+      const keys = await storage.getKeys(...args)
+      if (!removed) {
+        removed = true
+        await storage.removeItem(headerKey('job_a'))
+      }
+      return keys
+    }
+  }
+
+  let remaining: string[]
+  try {
+    remaining = await compactFinishedImports(racing)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+
+  expect(removed).toBe(true)
+  expect(remaining).toEqual([])
+  // A record that left mid-pass is named once, so a report shows why the list and
+  // the store disagreed rather than leaving the next reader to guess.
+  logs.assertLogged({
+    category: 'sozos.persist',
+    level: 'debug',
+    message: /compaction found 'job_a' gone before it judged it/
+  })
+})
+
+it('removes what a record left behind when its header has already gone', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    // A removal that stopped after the header: what is left names a job with no
+    // record, so no row lists it and no other route can clear it.
+    await storage.setItem('transfer-plan:job_a', checkpoint('job_a').plan)
+    await storage.setItem('transfer-item:job_a:00000000', { state: 'pending' })
+    await storage.setItem('preview-consent:job_a', { version: 1 })
+
+    await expect(
+      removeSavedImport(storage, 'job_a', 'discard')
+    ).resolves.toBeUndefined()
+    expect(await storage.getKeys()).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('does not list a record that left the store before it was described', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    await writeFixture(storage, checkpoint('job_a'))
+    // The removal lands after the list reads the keys, so the row would describe a
+    // record that is not there and offer a removal that removes nothing.
+    let removed = false
+    const racing: Storage = {
+      ...storage,
+      async getKeys(...args) {
+        const keys = await storage.getKeys(...args)
+        if (!removed) {
+          removed = true
+          await storage.removeItem(headerKey('job_a'))
+        }
+        return keys
+      }
+    }
+
+    expect(await listSavedImports(racing)).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('removes nothing and refuses nothing when the record has already gone', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    // A press that arrives after the record left: there is nothing to remove, and
+    // an error would tell a person their action failed when it had no work left.
+    await expect(
+      removeSavedImport(storage, 'job_a', 'discard')
+    ).resolves.toBeUndefined()
+    expect(await storage.getKeys()).toEqual([])
   } finally {
     restore()
     await storage.dispose()
@@ -986,7 +1198,8 @@ it('says what compaction removed and what it kept, so a record cannot vanish uns
     logs.assertLogged({
       category: 'sozos.persist',
       level: 'debug',
-      message: /compaction keeps 'waiting': it is not a finished copy/
+      message: /compaction keeps 'waiting': it is not a finished copy/,
+      properties: { status: 'paused', mechanism: 'bytes' }
     })
   } finally {
     restore()

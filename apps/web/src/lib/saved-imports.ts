@@ -46,6 +46,10 @@ export type SavedImportRow = {
     | 'needs-checking'
     | 'unreadable'
     | 'unreadable-previews'
+    /** A record this screen can read and cannot resume, so it is described as that. */
+    | 'unsupported'
+    /** The same record with items the destination may not have taken yet. */
+    | 'unsupported-unfinished'
   source: string | null
   fileCount: number | null
   confirmed: number
@@ -69,23 +73,43 @@ export type SavedImportRow = {
  * plan the app cannot act on is unreadable here too: the other mechanism copies
  * objects by reference, which is a different record's business.
  */
+/** What a listed id turned out to be. */
+type SavedImportRead =
+  | {
+      kind: 'record'
+      checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
+    }
+  /** The id came from a key the caller could still see, and the record has gone. */
+  | { kind: 'gone' }
+  /** A record this screen can read and cannot resume, named by what it holds. */
+  | {
+      kind: 'unresumable'
+      mechanism: string
+      checkpoint: TransferCheckpoint
+    }
+
 async function readSavedImport(
   storage: Storage,
   id: string
-): Promise<TransferCheckpoint & { plan: ByteTransferPlan }> {
+): Promise<SavedImportRead> {
   const checkpoint = await readStoredCheckpoint(storage, id)
-  const plan = checkpoint?.plan
-  if (!plan || plan.mechanism !== 'bytes')
-    throw new Error('Unsupported saved import')
-  return { ...checkpoint, plan }
+  if (!checkpoint) return { kind: 'gone' }
+  const plan = checkpoint.plan
+  // The other mechanism points at objects the destination already holds. The
+  // record reads, so it is described as what it is rather than as data the app
+  // failed to parse, and the answer says which mechanism so a report can too.
+  if (plan.mechanism !== 'bytes')
+    return { kind: 'unresumable', mechanism: plan.mechanism, checkpoint }
+  return { kind: 'record', checkpoint: { ...checkpoint, plan } }
 }
 
 async function terminal(
   storage: Storage,
   checkpoint: TransferCheckpoint
 ): Promise<boolean> {
+  // Asked of any record: a copy this screen cannot resume is still finished or
+  // unfinished, and a finished one is a record every pass may compact.
   return (
-    checkpoint.plan.mechanism === 'bytes' &&
     (checkpoint.status === ExecutionStatus.Completed ||
       (await isFinishedReview(storage, checkpoint))) &&
     checkpoint.plan.items.every(
@@ -205,6 +229,31 @@ function previewEvidence(storage: Storage, previewKeys: readonly string[]) {
 }
 
 /**
+ * The row for a record this screen reads and cannot resume.
+ *
+ * It holds objects rather than files, so there is nothing to resume; removal is the
+ * only route and it cannot be refused, because the record proves nothing about a copy
+ * this screen would run. Whether it is finished decides what the row says the removal
+ * would cost: an unfinished one is the only list of the objects still to pin.
+ */
+function unresumableRow(id: string, finished: boolean): SavedImportRow {
+  return {
+    id,
+    savedAt: null,
+    status: finished ? 'unsupported' : 'unsupported-unfinished',
+    source: null,
+    fileCount: null,
+    confirmed: 0,
+    canForget: false,
+    canCancel: false,
+    cancelBlock: null,
+    canResume: false,
+    canDiscard: true,
+    unreadableReason: null
+  }
+}
+
+/**
  * A record no row could be built for.
  *
  * Only a record that cannot be read is offered for removal. A record that reads and
@@ -244,12 +293,37 @@ async function describeSavedImport(
   storage: Storage,
   id: string,
   evidence: ReturnType<typeof previewEvidence>
-): Promise<SavedImportRow> {
+): Promise<SavedImportRow | null> {
   const linkedPreviews = (checkpoint: TransferCheckpoint) =>
     evidence.linked(checkpoint)
   let checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
   try {
-    checkpoint = await readSavedImport(storage, id)
+    const read = await readSavedImport(storage, id)
+    if (read.kind === 'gone') {
+      log.debug('saved import {id} left before it could be described', { id })
+      return null
+    }
+    if (read.kind === 'unresumable') {
+      // Whether the copy finished decides what the row may promise: an unfinished
+      // one is the only list of the objects the destination has yet to take. A check
+      // that cannot answer narrows the claim rather than widens what may be removed,
+      // so the record is described as unfinished and no read failure reaches the row.
+      let finished = false
+      try {
+        finished = await terminal(storage, read.checkpoint)
+      } catch (error) {
+        log.warning(
+          'saved import {id} could not say whether it finished: {message}',
+          { id, message: messageOf(error) }
+        )
+      }
+      log.debug(
+        'saved import {id} holds a {mechanism} copy, which cannot be resumed here',
+        { id, mechanism: read.mechanism, finished }
+      )
+      return unresumableRow(id, finished)
+    }
+    checkpoint = read.checkpoint
   } catch (error) {
     log.warning('saved import {id} cannot be read: {message}', {
       id,
@@ -371,20 +445,25 @@ export async function listSavedImports(
   )
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
-  for (const key of keys)
-    rows.push(
-      await describeSavedImport(
-        storage,
-        key.slice('transfer:'.length),
-        evidence
-      )
+  for (const key of keys) {
+    const row = await describeSavedImport(
+      storage,
+      key.slice('transfer:'.length),
+      evidence
     )
+    // A record that left between the key list and its own read is not an import
+    // this browser holds, so it gets no row.
+    if (row) rows.push(row)
+  }
   /* oxlint-enable no-await-in-loop */
   const unreadable = rows.filter((row) => row.status === 'unreadable').length
-  log.info('read {records} saved import(s), {unreadable} of them unreadable', {
-    records: rows.length,
-    unreadable
-  })
+  const unsupported = rows.filter((row) =>
+    row.status.startsWith('unsupported')
+  ).length
+  log.info(
+    'read {records} saved import(s), {unreadable} of them unreadable and {unsupported} of another mechanism',
+    { records: rows.length, unreadable, unsupported }
+  )
   for (const row of rows)
     log.debug('saved import {id} is {status} with {files} file(s)', {
       id: row.id,
@@ -424,12 +503,21 @@ export async function discardUnreadableImport(
         )
       )
     )
-    if (!row.canDiscard)
-      throw new Error(
-        row.unreadableReason
-          ? 'This record could not be described. Reload the saved imports and try again'
-          : 'This record can be read. Cancel it or forget it instead of removing it unread'
-      )
+    if (row) {
+      if (!row.canDiscard)
+        throw new Error(
+          row.unreadableReason
+            ? 'This record could not be described. Reload the saved imports and try again'
+            : 'This record can be read. Cancel it or forget it instead of removing it unread'
+        )
+    } else
+      // There is no row to refuse, and the keys the record left are still this
+      // job's. A removal that stopped after the header leaves a file list, item
+      // records and a consent that no other route can reach, and a consent left
+      // behind still reads as one that was given.
+      log.debug('discarding what {id} left: its record has already gone', {
+        id
+      })
     held.assertHeld()
     const prefix = itemPrefix(id)
     /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
@@ -670,12 +758,19 @@ async function runPass(storage: Storage): Promise<string[]> {
       remaining.push(id)
       continue
     }
-    if (
-      !seen ||
-      seen.plan.mechanism !== 'bytes' ||
-      !(await terminal(storage, seen))
-    ) {
-      log.debug('compaction keeps {id}: it is not a finished copy', { id })
+    if (!seen) {
+      // Another tab's removal landed between the keys this pass listed and the
+      // record it judged. The record is gone, so publishing it would tell a person
+      // about an import that has already left the browser.
+      log.debug('compaction found {id} gone before it judged it', { id })
+      continue
+    }
+    if (!(await terminal(storage, seen))) {
+      log.debug('compaction keeps {id}: it is not a finished copy', {
+        id,
+        status: seen.status,
+        mechanism: seen.plan.mechanism
+      })
       remaining.push(id)
       continue
     }
