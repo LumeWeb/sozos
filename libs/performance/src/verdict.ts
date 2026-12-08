@@ -1,4 +1,4 @@
-import { STAGE } from '@sozos/contracts'
+import { STAGE, STAGE_NAMES } from '@sozos/contracts'
 import type {
   PerformanceVerdict,
   Span,
@@ -15,11 +15,41 @@ const SATURATED_AT = 0.8
 const TIED_WITHIN = 0.1
 
 /**
+ * The stage after `name` that was measured, in the order bytes pass through.
+ *
+ * A stage that spends most of its time waiting for its consumer is holding the
+ * run open without capping it, and the one it waits for is the next stage down
+ * the pipeline that ran.
+ */
+function downstreamOf(
+  name: StageName,
+  measured: readonly StageRollup[]
+): StageRollup | undefined {
+  const at = STAGE_NAMES.indexOf(name)
+  return measured
+    .filter((stage) => STAGE_NAMES.indexOf(stage.name) > at)
+    .sort((left, right) => right.seconds - left.seconds)[0]
+}
+
+/** A stage that spent most of the time it held waiting for its consumer. */
+function blockedDownstream(stage: StageRollup): boolean {
+  return (
+    stage.waitOnConsumerSeconds > 0 &&
+    stage.waitOnConsumerSeconds > stage.seconds / 2
+  )
+}
+
+/**
  * Which stage held the run, derived from the numbers the report carries.
  *
  * The `file` stage is the run itself, and every other stage sits inside it, so
  * it is never named as the limiter. When nothing else was measured, the run is
  * reported as holding itself rather than described as fast.
+ *
+ * A stage can hold the run open while waiting for its consumer: on two rails the
+ * reader is blocked for as long as the writer takes, so its own span covers most
+ * of the run without anything inside it being the reason. That stage is named as
+ * the one waiting, and the limiter is the stage it waited for.
  */
 export function verdictFor(
   rollups: readonly StageRollup[],
@@ -29,10 +59,11 @@ export function verdictFor(
   const measured = rollups.filter(
     (stage) => stage.name !== STAGE.file && stage.seconds > 0
   )
-  const held = [...measured].sort(
+  const ranked = [...measured].sort(
     (left, right) => right.seconds - left.seconds
-  )[0]
-  if (!held)
+  )
+  const longest = ranked[0]
+  if (!longest)
     return {
       limiter: STAGE.file,
       share: 1,
@@ -41,6 +72,11 @@ export function verdictFor(
         'no stage below the run was measured, so the report names the run'
       ]
     }
+
+  const blocked = blockedDownstream(longest)
+    ? downstreamOf(longest.name, measured)
+    : undefined
+  const held = blocked ?? longest
 
   const total = Math.max(runSeconds, held.seconds)
   const share = total > 0 ? Math.min(1, held.seconds / total) : 0
@@ -57,6 +93,17 @@ export function verdictFor(
       ? `${held.name} held ${Math.round(share * 100)}% of the run, at ${formatRate(held.bytesPerSecond)}`
       : `${held.name} held ${Math.round(share * 100)}% of the run`
   ]
+  // A stage that was open while blocked is worth a sentence whatever rank it
+  // takes: it says the pipeline had bytes it could not hand over.
+  const waiting = measured
+    .filter((stage) => stage.name !== held.name && blockedDownstream(stage))
+    .sort(
+      (left, right) => right.waitOnConsumerSeconds - left.waitOnConsumerSeconds
+    )[0]
+  if (waiting)
+    explains.push(
+      `${waiting.name} waited on it for ${formatSeconds(waiting.waitOnConsumerSeconds)} of the ${formatSeconds(waiting.seconds)} it was open`
+    )
   const source = measured
     .filter(
       (stage) =>

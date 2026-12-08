@@ -48,6 +48,69 @@ it('names the stage that held the run, and never the run itself', () => {
   expect(built.verdict.explains[0]).toMatch(/commit held 80% of the run/)
 })
 
+it('states a stage’s share of the run from the time it held, not its rails', () => {
+  // Two rails read for the whole run: the summed span time is twice the run, and a
+  // share derived from it would claim more of the run than exists.
+  const built = report([
+    span({ name: 'provider-drain', endedAt: 100_000, bytes: 4000 }),
+    span({ name: 'provider-drain', endedAt: 100_000, bytes: 4000 })
+  ])
+  expect(built.verdict.limiter).toBe('provider-drain')
+  expect(built.verdict.share).toBe(1)
+  expect(built.verdict.explains[0]).toMatch(/held 100% of the run/)
+
+  const half = report([
+    span({ name: 'file', endedAt: 100_000 }),
+    span({ name: 'provider-drain', endedAt: 50_000, bytes: 10_000 })
+  ])
+  expect(half.verdict.share).toBeCloseTo(0.5, 5)
+})
+
+it('names the stage a waiting stage was waiting for', () => {
+  // The read was open for almost the whole run and spent nearly all of it with
+  // bytes in hand, so it is what the run was waiting on, not what capped it.
+  const built = report([
+    span({
+      name: 'provider-drain',
+      endedAt: 95_000,
+      bytes: 4000,
+      waitOnConsumerMs: 80_000
+    }),
+    span({ name: 'commit', startedAt: 10_000, endedAt: 100_000, bytes: 10_000 })
+  ])
+  expect(built.verdict.limiter).toBe('commit')
+  const said = built.verdict.explains.join(' ')
+  expect(said).toMatch(/provider-drain waited on it/)
+  expect(said).not.toMatch(/provider-drain held \d+% of the run/)
+})
+
+it('says a blocked stage waited even when a longer one capped the run', () => {
+  const built = report([
+    span({
+      name: 'provider-drain',
+      endedAt: 60_000,
+      bytes: 4000,
+      waitOnConsumerMs: 50_000
+    }),
+    span({ name: 'commit', startedAt: 0, endedAt: 100_000, bytes: 10_000 })
+  ])
+  expect(built.verdict.limiter).toBe('commit')
+  const said = built.verdict.explains.join(' ')
+  expect(said).toMatch(/provider-drain waited on it for 50\.0s of the 1m 0s/)
+})
+
+it('keeps naming a waiting stage when nothing downstream was measured', () => {
+  const built = report([
+    span({
+      name: 'provider-drain',
+      endedAt: 100_000,
+      bytes: 4000,
+      waitOnConsumerMs: 90_000
+    })
+  ])
+  expect(built.verdict.limiter).toBe('provider-drain')
+})
+
 it('names a second stage when the two are within a tenth of each other', () => {
   const built = report([
     span({ name: 'provider-drain', endedAt: 50_000, bytes: 10_000 }),

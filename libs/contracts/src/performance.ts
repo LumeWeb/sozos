@@ -102,7 +102,16 @@ export interface StageRollup {
   name: StageName
   spans: number
   bytes: number
+  /**
+   * Wall time this stage held the run.
+   *
+   * Spans of one stage overlap when the run is on two rails, and the run is only
+   * as long as the interval they cover between them, so this is their union.
+   */
   seconds: number
+  /** The same spans summed: the time spent in this stage across every rail. */
+  railSeconds: number
+  /** Bytes this stage moved per second of wall time it held. */
   bytesPerSecond: number
   waitOnProducerSeconds: number
   waitOnConsumerSeconds: number
@@ -158,7 +167,8 @@ export interface PerformanceVerdict {
 }
 
 export interface PerformanceReport {
-  version: 1
+  /** Bumped when the shape changes: 2 added `railSeconds`. */
+  version: 2
   run: RunSummary
   environment: RunEnvironment
   stages: StageRollup[]

@@ -222,7 +222,7 @@ it('writes the file from a press, not only from the console', async () => {
     report: { version: number }
     traceEvents: unknown[]
   }
-  expect(parsed.report.version).toBe(1)
+  expect(parsed.report.version).toBe(2)
   expect(parsed.traceEvents.length).toBeGreaterThan(0)
 })
 
