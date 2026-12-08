@@ -163,156 +163,208 @@ function savedStatus(
   return someUnknown ? 'needs-checking' : 'unfinished'
 }
 
+/**
+ * The preview records each row is described against, read once per listing.
+ *
+ * A preview journal is read for the whole store rather than per row, and evidence
+ * that will not read is remembered so every row can say so.
+ */
+function previewEvidence(storage: Storage) {
+  let records: TransferCheckpoint[] | undefined
+  let unreadable = false
+  return {
+    unreadable: () => unreadable,
+    async linked(checkpoint: TransferCheckpoint) {
+      if (!records) {
+        records = []
+        const separate = previewStorage(storage)
+        const previewKeys = (await storage.getKeys()).filter((key) =>
+          key.startsWith('preview:transfer:')
+        )
+        /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
+        for (const key of previewKeys) {
+          const childId = key.slice('preview:transfer:'.length)
+          try {
+            const child = await readStoredCheckpoint(separate, childId)
+            if (child) records.push(child)
+          } catch (error) {
+            log.warning(
+              'preview evidence for a saved import cannot be read: {id}: {message}',
+              { id: childId, message: messageOf(error) }
+            )
+            unreadable = true
+          }
+        }
+        /* oxlint-enable no-await-in-loop */
+      }
+      const roots = previewRoots(checkpoint)
+      return records.filter((child) => roots.has(child.plan.source.root))
+    }
+  }
+}
+
+/** A record nothing could be said about, and the route that removes it. */
+function unreadableRow(id: string, reason: string): SavedImportRow {
+  return {
+    id,
+    savedAt: null,
+    status: 'unreadable',
+    source: null,
+    fileCount: null,
+    confirmed: 0,
+    canForget: false,
+    canCancel: false,
+    cancelBlock: null,
+    canResume: false,
+    canDiscard: true,
+    unreadableReason: reason
+  }
+}
+
+/**
+ * What the app makes of one stored record: the row, or the reason it has none.
+ *
+ * This never throws, and a row that says the record is unreadable is a row the
+ * removal route removes, so the list and the press answer the same question. The
+ * read and everything the row needs after it are separate failures: only the read
+ * decides whether the record is one this app can act on.
+ */
+async function describeSavedImport(
+  storage: Storage,
+  id: string,
+  evidence: ReturnType<typeof previewEvidence>
+): Promise<SavedImportRow> {
+  const linkedPreviews = (checkpoint: TransferCheckpoint) =>
+    evidence.linked(checkpoint)
+  let checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
+  try {
+    checkpoint = await readSavedImport(storage, id)
+  } catch (error) {
+    log.warning('saved import {id} cannot be read: {message}', {
+      id,
+      message: messageOf(error)
+    })
+    // Naming the reason makes an unreadable record actionable: it distinguishes a
+    // record from an older format from one whose data the app wrongly refuses.
+    return unreadableRow(id, messageOf(error))
+  }
+  try {
+    const done = await terminal(storage, checkpoint)
+    let status: SavedImportRow['status'] = savedStatus(
+      done,
+      checkpoint.plan.items.some((item) => itemOutcome(item) === 'unknown')
+    )
+    const previewConsent =
+      done && (await storage.hasItem(`preview-consent:${id}`))
+    const children = await linkedPreviews(checkpoint)
+    let canCancel = !done
+    let cancelBlock: SavedImportRow['cancelBlock'] = null
+    if (canCancel && !nothingUnresolved(checkpoint)) {
+      canCancel = false
+      cancelBlock = 'unresolved-file'
+    }
+    if (canCancel) {
+      const unsafe = await Promise.all(
+        children.map(
+          async (child) =>
+            (await terminal(storage, child)) || nothingUnresolved(child)
+        )
+      )
+      if (evidence.unreadable()) {
+        canCancel = false
+        cancelBlock = 'unreadable-preview'
+      } else if (unsafe.some((safe) => !safe)) {
+        canCancel = false
+        cancelBlock = 'preview-checking'
+      }
+    }
+    if (done) {
+      if (evidence.unreadable()) status = 'unreadable-previews'
+      else if (
+        (
+          await Promise.all(children.map((child) => terminal(storage, child)))
+        ).some((safe) => !safe)
+      ) {
+        status = children.some((child) =>
+          child.plan.items.some(
+            (item) =>
+              itemOutcome(item) === 'unknown' ||
+              item.state === ItemState.InProgress
+          )
+        )
+          ? 'needs-checking'
+          : 'unreadable-previews'
+      }
+    }
+    if (status === ExecutionStatus.Completed && previewConsent) {
+      try {
+        const previews = await readPreviewStates(storage, checkpoint.plan)
+        const values = Object.values(previews).flatMap((sizes) =>
+          Object.values(sizes)
+        )
+        if (values.includes(PreviewStatus.NeedsChecking))
+          status = 'needs-checking'
+        else if (values.includes(PreviewStatus.Waiting))
+          status = 'previews-pending'
+      } catch (error) {
+        log.warning(
+          'previews for saved import {id} cannot be read: {message}',
+          {
+            id,
+            message: messageOf(error)
+          }
+        )
+        status = 'unreadable-previews'
+      }
+    }
+    return {
+      id,
+      savedAt: checkpoint.savedAt,
+      status,
+      source: checkpoint.plan.source.adapter,
+      fileCount: checkpoint.plan.items.length,
+      confirmed: checkpoint.plan.items.filter(
+        (item) => itemOutcome(item) === 'committed'
+      ).length,
+      canForget: status === ExecutionStatus.Completed,
+      canCancel,
+      cancelBlock,
+      canResume: !done
+        ? status === 'unfinished' || status === 'needs-checking'
+        : previewConsent &&
+          (status === 'previews-pending' || status === 'needs-checking'),
+      canDiscard: false,
+      unreadableReason: null
+    }
+  } catch (error) {
+    // The record read, so what it holds is knowable; the row that describes it is
+    // not. Removing the local record is still the way out, and it is the only one
+    // the list can offer.
+    log.warning('saved import {id} cannot be described: {message}', {
+      id,
+      message: messageOf(error)
+    })
+    return unreadableRow(id, messageOf(error))
+  }
+}
+
 export async function listSavedImports(
   storage: Storage
 ): Promise<SavedImportRow[]> {
-  const allKeys = await storage.getKeys()
-  const keys = allKeys.filter((key) => key.startsWith('transfer:'))
-  const previewKeys = allKeys.filter((key) =>
-    key.startsWith('preview:transfer:')
+  const keys = (await storage.getKeys()).filter((key) =>
+    key.startsWith('transfer:')
   )
-  let previewRecords: TransferCheckpoint[] | undefined
-  let unreadablePreview = false
-  async function linkedPreviews(checkpoint: TransferCheckpoint) {
-    if (!previewRecords) {
-      previewRecords = []
-      const separate = previewStorage(storage)
-      /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
-      for (const key of previewKeys) {
-        const childId = key.slice('preview:transfer:'.length)
-        try {
-          const child = await readStoredCheckpoint(separate, childId)
-          if (child) previewRecords.push(child)
-        } catch (error) {
-          log.warning(
-            'preview evidence for a saved import cannot be read: {id}: {message}',
-            { id: childId, message: messageOf(error) }
-          )
-          unreadablePreview = true
-        }
-      }
-      /* oxlint-enable no-await-in-loop */
-    }
-    const roots = previewRoots(checkpoint)
-    return previewRecords.filter((child) => roots.has(child.plan.source.root))
-  }
+  const evidence = previewEvidence(storage)
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
-  for (const key of keys) {
-    const id = key.slice('transfer:'.length)
-    try {
-      const checkpoint = await readSavedImport(storage, id)
-      const done = await terminal(storage, checkpoint)
-      let status: SavedImportRow['status'] = savedStatus(
-        done,
-        checkpoint.plan.items.some((item) => itemOutcome(item) === 'unknown')
+  for (const key of keys)
+    rows.push(
+      await describeSavedImport(
+        storage,
+        key.slice('transfer:'.length),
+        evidence
       )
-      const previewConsent =
-        done && (await storage.hasItem(`preview-consent:${id}`))
-      const children = await linkedPreviews(checkpoint)
-      let canCancel = !done
-      let cancelBlock: SavedImportRow['cancelBlock'] = null
-      if (canCancel && !nothingUnresolved(checkpoint)) {
-        canCancel = false
-        cancelBlock = 'unresolved-file'
-      }
-      if (canCancel) {
-        const unsafe = await Promise.all(
-          children.map(
-            async (child) =>
-              (await terminal(storage, child)) || nothingUnresolved(child)
-          )
-        )
-        if (unreadablePreview) {
-          canCancel = false
-          cancelBlock = 'unreadable-preview'
-        } else if (unsafe.some((safe) => !safe)) {
-          canCancel = false
-          cancelBlock = 'preview-checking'
-        }
-      }
-      if (done) {
-        if (unreadablePreview) status = 'unreadable-previews'
-        else if (
-          (
-            await Promise.all(children.map((child) => terminal(storage, child)))
-          ).some((safe) => !safe)
-        ) {
-          status = children.some((child) =>
-            child.plan.items.some(
-              (item) =>
-                itemOutcome(item) === 'unknown' ||
-                item.state === ItemState.InProgress
-            )
-          )
-            ? 'needs-checking'
-            : 'unreadable-previews'
-        }
-      }
-      if (status === ExecutionStatus.Completed && previewConsent) {
-        try {
-          const previews = await readPreviewStates(storage, checkpoint.plan)
-          const values = Object.values(previews).flatMap((sizes) =>
-            Object.values(sizes)
-          )
-          if (values.includes(PreviewStatus.NeedsChecking))
-            status = 'needs-checking'
-          else if (values.includes(PreviewStatus.Waiting))
-            status = 'previews-pending'
-        } catch (error) {
-          log.warning(
-            'previews for saved import {id} cannot be read: {message}',
-            {
-              id,
-              message: messageOf(error)
-            }
-          )
-          status = 'unreadable-previews'
-        }
-      }
-      rows.push({
-        id,
-        savedAt: checkpoint.savedAt,
-        status,
-        source: checkpoint.plan.source.adapter,
-        fileCount: checkpoint.plan.items.length,
-        confirmed: checkpoint.plan.items.filter(
-          (item) => itemOutcome(item) === 'committed'
-        ).length,
-        canForget: status === ExecutionStatus.Completed,
-        canCancel,
-        cancelBlock,
-        canResume: !done
-          ? status === 'unfinished' || status === 'needs-checking'
-          : previewConsent &&
-            (status === 'previews-pending' || status === 'needs-checking'),
-        canDiscard: false,
-        unreadableReason: null
-      })
-    } catch (error) {
-      log.warning('saved import {id} cannot be read: {message}', {
-        id,
-        message: messageOf(error)
-      })
-      // Naming the reason makes an unreadable record
-      // actionable: it distinguishes a record from an older format from one
-      // whose data the app wrongly refuses.
-      rows.push({
-        id,
-        savedAt: null,
-        status: 'unreadable',
-        source: null,
-        fileCount: null,
-        confirmed: 0,
-        canForget: false,
-        canCancel: false,
-        cancelBlock: null,
-        canResume: false,
-        canDiscard: true,
-        unreadableReason: messageOf(error)
-      })
-    }
-  }
+    )
   /* oxlint-enable no-await-in-loop */
   const unreadable = rows.filter((row) => row.status === 'unreadable').length
   log.info('read {records} saved import(s), {unreadable} of them unreadable', {
@@ -346,13 +398,10 @@ export async function discardUnreadableImport(
 ): Promise<void> {
   if (!id) throw new Error('Choose a saved import to remove')
   await browserJobLease.withExclusive(id, async (held) => {
-    let reads = true
-    try {
-      await readSavedImport(storage, id)
-    } catch {
-      reads = false
-    }
-    if (reads)
+    // The list and the press ask one question, so the answer the person saw is the
+    // answer the press acts on.
+    const row = await describeSavedImport(storage, id, previewEvidence(storage))
+    if (!row.canDiscard)
       throw new Error(
         'This record can be read. Cancel it or forget it instead of removing it unread'
       )

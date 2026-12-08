@@ -1144,59 +1144,39 @@ it('keeps the pass going when the re-read after a failure cannot be answered', a
 })
 
 /**
- * A record holding a reference plan reads without error, and the list cannot resume,
- * cancel or forget it. The route that removes a record the list cannot read is the
- * only way it can leave, so it must not be the one route that refuses.
+ * A record can read and still fail to be described: the row needs the review
+ * marker, the preview consent and its preview evidence, and any of those can fail.
+ * A row that says it is unreadable is a row whose removal route removes, whatever
+ * the read itself answered.
  */
-it('removes a record it cannot act on, with the route that offers removal', async () => {
+it('removes a record it could not describe, as the list offered', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
   try {
-    // Objects pointed at rather than bytes sent: a plan from a build that copied
-    // by reference, which this one cannot resume, cancel or forget.
-    const record = checkpoint('pointed')
-    const plan = {
-      id: 'pointed',
-      mechanism: PlanMechanism.Reference,
-      source: record.plan.source,
-      destination: record.plan.destination,
-      createdAt: 1,
-      updatedAt: 1,
-      itemCount: 1,
-      totalSize: 10,
-      items: [
-        {
-          id: 'item',
-          state: ItemState.Pending,
-          retryCount: 0,
-          selection: {
-            kind: SelectionKind.Object,
-            object: { objectId: 'object', size: 10, metadata: [] },
-            policy: {
-              metadata: { kind: 'preserve' },
-              conflict: 'allow-native-upsert'
-            }
+    await writeFixture(storage, unstarted('failing'))
+    // The store answers the record and then fails a later read of the same record,
+    // which is the row build failing after the read succeeded.
+    const failing = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key === 'getItem')
+          return async (itemKey: string) => {
+            if (itemKey === 'review-finished:failing')
+              throw new Error('the store went away')
+            return object.getItem(itemKey)
           }
-        }
-      ]
-    }
-    await writeStoredCheckpoint(storage, {
-      plan: plan as never,
-      status: ExecutionStatus.Paused,
-      savedAt: 1,
-      writePlan: true,
-      dirty: [0]
+        return Reflect.get(object, key, receiver)
+      }
     })
 
-    const row = (await listSavedImports(storage)).find(
-      (each) => each.id === 'pointed'
+    const row = (await listSavedImports(failing)).find(
+      (each) => each.id === 'failing'
     )!
     expect(row.status).toBe('unreadable')
     expect(row.canDiscard).toBe(true)
 
     const readable = await import('@/lib/saved-imports')
-    await readable.discardUnreadableImport(storage, 'pointed')
-    expect(await storage.hasItem('transfer:pointed')).toBe(false)
+    await readable.discardUnreadableImport(failing, 'failing')
+    expect(await storage.hasItem('transfer:failing')).toBe(false)
   } finally {
     restore()
     await storage.dispose()
