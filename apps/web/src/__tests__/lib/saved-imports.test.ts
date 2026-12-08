@@ -532,17 +532,24 @@ it('names the kind of record it cannot resume instead of calling it unsupported'
 })
 
 it('compacts a finished record it cannot resume, rather than keeping it forever', async () => {
+  const restore = installTestLocks()
   const storage = await createTransferStorage('test')
-  await writeFixture(storage, referenceCheckpoint('job_a'))
+  try {
+    await writeFixture(storage, referenceCheckpoint('job_a'))
 
-  // A finished record holds nothing left to check, so every pass that keeps it is a
-  // pass that leaves the list as it found it.
-  expect(await compactFinishedImports(storage)).toEqual([])
-  expect(await storage.getKeys()).toEqual([])
+    // A finished record holds nothing left to check, so every pass that keeps it is
+    // a pass that leaves the list as it found it.
+    expect(await compactFinishedImports(storage)).toEqual([])
+    expect(await storage.getKeys()).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
 })
 
 it('does not publish a record another pass removed while this one read', async () => {
   const logs = recording()
+  const restore = installTestLocks()
   const storage = await createTransferStorage('test')
   await writeFixture(storage, checkpoint('job_a'))
   // The removal lands between this pass listing the keys and judging the record,
@@ -560,7 +567,13 @@ it('does not publish a record another pass removed while this one read', async (
     }
   }
 
-  const remaining = await compactFinishedImports(racing)
+  let remaining: string[]
+  try {
+    remaining = await compactFinishedImports(racing)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
 
   expect(removed).toBe(true)
   expect(remaining).toEqual([])
