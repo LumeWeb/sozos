@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import type {
   DestinationEnds,
   DeviceEnds,
@@ -35,7 +36,7 @@ export function runFiles(spans: readonly Span[]): {
   let untraced = 0
   let untracedBytes = 0
   for (const span of spans) {
-    if (span.name !== 'file') continue
+    if (span.name !== STAGE.file) continue
     if (!span.trace) {
       untraced += 1
       untracedBytes += span.bytes

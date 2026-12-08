@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import type { PerformanceReport, SpanLabels } from '@sozos/contracts'
 import type { Profile } from './profile'
 import { buildReport } from './report'
@@ -93,7 +94,9 @@ async function run(
     },
     { trace: 'calibration' }
   )
-  const read = meter?.begin('provider-drain', labels, { trace: 'calibration' })
+  const read = meter?.begin(STAGE.providerDrain, labels, {
+    trace: 'calibration'
+  })
   const reader = stream.getReader()
   for (;;) {
     // oxlint-disable-next-line no-await-in-loop -- a stream hands out bytes in order
@@ -107,12 +110,16 @@ async function run(
   // that side stays separable from a slow source: the two never share a clock.
   const stallSeconds = calibration.handoffStallSeconds
   if (stallSeconds) {
-    const handoff = meter?.begin('slab-handoff', {}, { trace: 'calibration' })
+    const handoff = meter?.begin(
+      STAGE.slabHandoff,
+      {},
+      { trace: 'calibration' }
+    )
     handoff?.move(calibration.bytes)
     await new Promise((resolve) => setTimeout(resolve, stallSeconds * 1000))
     handoff?.end()
   }
-  const commit = meter?.begin('commit', {}, { trace: 'calibration' })
+  const commit = meter?.begin(STAGE.commit, {}, { trace: 'calibration' })
   commit?.move(calibration.bytes)
   const commitSeconds = commitSecondsOf(calibration)
   await new Promise((resolve) => setTimeout(resolve, commitSeconds * 1000))

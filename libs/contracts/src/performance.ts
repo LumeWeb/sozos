@@ -7,17 +7,26 @@
  * time without a reader knowing the code.
  */
 
-export const STAGE_NAMES = [
-  'file',
-  'provider-headers',
-  'provider-first-byte',
-  'provider-drain',
-  'slab-assemble',
-  'slab-handoff',
-  'commit'
-] as const
+export const STAGE = {
+  file: 'file',
+  providerHeaders: 'provider-headers',
+  providerFirstByte: 'provider-first-byte',
+  providerDrain: 'provider-drain',
+  slabAssemble: 'slab-assemble',
+  slabHandoff: 'slab-handoff',
+  commit: 'commit'
+} as const
 
-export type StageName = (typeof STAGE_NAMES)[number]
+export type StageName = (typeof STAGE)[keyof typeof STAGE]
+
+/**
+ * The same names, in the order bytes pass through them.
+ *
+ * The order is read, not decorative: a stage that is waiting for its consumer is
+ * downstream of it, and the verdict walks this list to name the one that held the
+ * run. Insertion order is what carries it.
+ */
+export const STAGE_NAMES: readonly StageName[] = Object.values(STAGE)
 
 /** What a span was measured against, in words a report can print. */
 export interface SpanLabels {

@@ -1,4 +1,4 @@
-import type { Meter } from '@sozos/contracts'
+import { STAGE, type Meter } from '@sozos/contracts'
 /** A receiver's transferred-stream cancel ACK can precede the original producer's cancellation.
  * Keep the sender's reader until its read and cancellation promises settle.
  */
@@ -48,7 +48,7 @@ export function ownSource(
         // One span per hand-off: how long this side waited for the next buffer,
         // and the bytes it took. A stall here is the main thread's to explain.
         const handoff = meter?.begin(
-          'slab-handoff',
+          STAGE.slabHandoff,
           {},
           trace ? { trace } : undefined
         )

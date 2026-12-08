@@ -6,6 +6,7 @@ import { assertSiaMetadataDraft, encodeFileMetadata } from './metadata'
 import { SIA_OPTIMAL_DATA_BYTES } from './geometry'
 import {
   isAdmissionRejected,
+  STAGE,
   messageOf,
   type AccountUsage,
   type DestinationAccount,
@@ -290,7 +291,7 @@ export function createPackedWriter<Object extends WritableObject>(
       // Declared here, outside the try, because the finally that ends it is in this
       // block. A span opened inside a narrower block cannot be closed from here.
       const commit = options.meter?.begin(
-        'commit',
+        STAGE.commit,
         {},
         options.trace ? { trace: options.trace } : undefined
       )
@@ -304,7 +305,7 @@ export function createPackedWriter<Object extends WritableObject>(
         const upload = openUpload(options, snapshot.size)
         uploads.add(upload)
         const assemble = options.meter?.begin(
-          'slab-assemble',
+          STAGE.slabAssemble,
           {},
           options.trace ? { trace: options.trace } : undefined
         )
@@ -458,7 +459,7 @@ export function createPackedWriter<Object extends WritableObject>(
           source: ReturnType<typeof observeSource>
         }[] = []
         const commit = options.meter?.begin(
-          'commit',
+          STAGE.commit,
           {},
           options.trace ? { trace: options.trace } : undefined
         )
@@ -474,7 +475,7 @@ export function createPackedWriter<Object extends WritableObject>(
             // group: two files of one size would otherwise arrive under one
             // identity and one of them would be dropped as a copy.
             const assemble = options.meter?.begin(
-              'slab-assemble',
+              STAGE.slabAssemble,
               {},
               { trace: write.metadata.id }
             )

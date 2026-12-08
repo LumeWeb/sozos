@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import type {
   PerformanceVerdict,
   Span,
@@ -26,14 +27,14 @@ export function verdictFor(
   runSeconds: number
 ): PerformanceVerdict {
   const measured = rollups.filter(
-    (stage) => stage.name !== 'file' && stage.seconds > 0
+    (stage) => stage.name !== STAGE.file && stage.seconds > 0
   )
   const held = [...measured].sort(
     (left, right) => right.seconds - left.seconds
   )[0]
   if (!held)
     return {
-      limiter: 'file',
+      limiter: STAGE.file,
       share: 1,
       saturated: false,
       explains: [
@@ -59,7 +60,8 @@ export function verdictFor(
   const source = measured
     .filter(
       (stage) =>
-        stage.name === 'provider-drain' || stage.name === 'provider-first-byte'
+        stage.name === STAGE.providerDrain ||
+        stage.name === STAGE.providerFirstByte
     )
     .sort((left, right) => right.bytesPerSecond - left.bytesPerSecond)[0]
   if (source && source.name !== held.name)
