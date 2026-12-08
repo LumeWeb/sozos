@@ -1115,8 +1115,12 @@ describe('BrowserSiaTransport', () => {
     await session.writePacked(
       new ReadableStream<Uint8Array>({
         start(c) {
-          c.enqueue(new Uint8Array(4))
-          c.close()
+          // Slow enough to be a stall, which is the only hand-off the report
+          // keeps a span for.
+          setTimeout(() => {
+            c.enqueue(new Uint8Array(4))
+            c.close()
+          }, 20)
         }
       }),
       draft,
