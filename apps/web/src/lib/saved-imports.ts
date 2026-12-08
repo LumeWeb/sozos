@@ -441,20 +441,21 @@ export async function discardUnreadableImport(
         )
       )
     )
-    // The record left before the press could describe it, so there is nothing to
-    // remove and nothing to refuse.
-    if (!row) {
-      log.debug('nothing to discard for {id}: the record has already left', {
+    if (row) {
+      if (!row.canDiscard)
+        throw new Error(
+          row.unreadableReason
+            ? 'This record could not be described. Reload the saved imports and try again'
+            : 'This record can be read. Cancel it or forget it instead of removing it unread'
+        )
+    } else
+      // There is no row to refuse, and the keys the record left are still this
+      // job's. A removal that stopped after the header leaves a file list, item
+      // records and a consent that no other route can reach, and a consent left
+      // behind still reads as one that was given.
+      log.debug('discarding what {id} left: its record has already gone', {
         id
       })
-      return
-    }
-    if (!row.canDiscard)
-      throw new Error(
-        row.unreadableReason
-          ? 'This record could not be described. Reload the saved imports and try again'
-          : 'This record can be read. Cancel it or forget it instead of removing it unread'
-      )
     held.assertHeld()
     const prefix = itemPrefix(id)
     /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
