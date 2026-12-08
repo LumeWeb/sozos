@@ -36,33 +36,60 @@ import {
  */
 const log = getLogger(['sozos', 'persist'])
 
+/** Why a row offers no removal at all, so the screen can say what is blocking it. */
+export type NoRemoval =
+  /** A file may have been written and its outcome is unresolved. */
+  | 'unresolved-file'
+  /** A file or preview result is unclear, so nothing may be discarded over it. */
+  | 'check-results'
+  /** A preview is unfinished or may have arrived. */
+  | 'preview-checking'
+  /** Preview evidence for this record could not be read. */
+  | 'unreadable-preview'
+  /** The record read, and the row describing it could not be built. */
+  | 'undescribed'
+
+/**
+ * The one removal a row offers, or the reason it offers none.
+ *
+ * One answer rather than a flag per route: the list and the removal route read the
+ * same field, so a route cannot be offered by the row and refused by the press.
+ */
+export type SavedImportRemoval =
+  | { kind: 'cancel' }
+  | { kind: 'forget' }
+  | { kind: 'discard' }
+  | { kind: 'none'; why: NoRemoval }
+
+/** How far a copy got, which is what the row's heading reports. */
+export type SavedImportProgress =
+  | 'complete'
+  | 'stopped'
+  | 'unclear'
+  | 'previews-pending'
+  | 'previews-unresolved'
+
+/**
+ * What this browser holds, as facts rather than as a name for their combination.
+ *
+ * `holds`, `progress`, `removal` and `canResume` vary independently, and each is
+ * decided in one place while the row is built, so a row cannot carry a removal its
+ * own facts refuse. `progress` is null only for a record whose plan could not be
+ * read: there is no progress to report, and the row says that instead.
+ */
 export type SavedImportRow = {
   id: string
   savedAt: number | null
-  status:
-    | 'completed'
-    | 'unfinished'
-    | 'previews-pending'
-    | 'needs-checking'
-    | 'unreadable'
-    | 'unreadable-previews'
-    /** A record this screen can read and cannot resume, so it is described as that. */
-    | 'unsupported'
-    /** The same record with items the destination may not have taken yet. */
-    | 'unsupported-unfinished'
   source: string | null
   fileCount: number | null
   confirmed: number
-  canForget: boolean
-  canCancel: boolean
+  /** Files this screen resumes, objects the destination keeps, or nothing readable. */
+  holds: 'files' | 'objects' | null
+  progress: SavedImportProgress | null
+  removal: SavedImportRemoval
   canResume: boolean
-  /** True only for a record this browser cannot parse, which it can remove. */
-  canDiscard: boolean
-  /** Why the record could not be read, so the row can say it. */
-  unreadableReason: string | null
-  /** Why cancelling is refused, so the row can name the real blocker. */
-  cancelBlock:
-    'unresolved-file' | 'preview-checking' | 'unreadable-preview' | null
+  /** Why the record could not be read, so the row can print it. */
+  reason: string | null
 }
 
 /**
@@ -178,15 +205,6 @@ function previewRoots(checkpoint: TransferCheckpoint): Set<string> {
   ])
 }
 
-/** What a stored record's row says: finished, or why it is not. */
-function savedStatus(
-  done: boolean,
-  someUnknown: boolean
-): SavedImportRow['status'] {
-  if (done) return 'completed'
-  return someUnknown ? 'needs-checking' : 'unfinished'
-}
-
 /**
  * The preview records each row is described against, read once per listing.
  *
@@ -233,23 +251,22 @@ function previewEvidence(storage: Storage, previewKeys: readonly string[]) {
  *
  * It holds objects rather than files, so there is nothing to resume; removal is the
  * only route and it cannot be refused, because the record proves nothing about a copy
- * this screen would run. Whether it is finished decides what the row says the removal
- * would cost: an unfinished one is the only list of the objects still to pin.
+ * this screen would run. Whether the copy finished is the row's progress, which
+ * decides what the removal says it would cost: an unfinished one is the only list of
+ * the objects still to pin.
  */
-function unresumableRow(id: string, finished: boolean): SavedImportRow {
+function objectRow(id: string, finished: boolean): SavedImportRow {
   return {
     id,
     savedAt: null,
-    status: finished ? 'unsupported' : 'unsupported-unfinished',
     source: null,
     fileCount: null,
     confirmed: 0,
-    canForget: false,
-    canCancel: false,
-    cancelBlock: null,
+    holds: 'objects',
+    progress: finished ? 'complete' : 'stopped',
+    removal: { kind: 'discard' },
     canResume: false,
-    canDiscard: true,
-    unreadableReason: null
+    reason: null
   }
 }
 
@@ -263,67 +280,169 @@ function unresumableRow(id: string, finished: boolean): SavedImportRow {
 function unreadableRow(
   id: string,
   reason: string,
-  canDiscard: boolean
+  removal: SavedImportRemoval
 ): SavedImportRow {
   return {
     id,
     savedAt: null,
-    status: 'unreadable',
     source: null,
     fileCount: null,
     confirmed: 0,
-    canForget: false,
-    canCancel: false,
-    cancelBlock: null,
+    holds: null,
+    progress: null,
+    removal,
     canResume: false,
-    canDiscard,
-    unreadableReason: reason
+    reason
   }
 }
 
 /**
- * What the app makes of one stored record: the row, or the reason it has none.
+ * How far a copy of files got, before the previews are asked about.
  *
- * This never throws, and a row that says the record is unreadable is a row the
- * removal route removes, so the list and the press answer the same question. The
- * read and everything the row needs after it are separate failures: only the read
- * decides whether the record is one this app can act on.
+ * A file whose outcome is unknown leaves the copy unclear rather than stopped: the
+ * row must not offer a cancel over a result nobody can vouch for.
+ */
+function progressOf(
+  checkpoint: TransferCheckpoint,
+  done: boolean
+): SavedImportProgress {
+  if (done) return 'complete'
+  return checkpoint.plan.items.some((item) => itemOutcome(item) === 'unknown')
+    ? 'unclear'
+    : 'stopped'
+}
+
+/**
+ * The row for a record this screen can resume, built from what it turned out to hold.
+ *
+ * Progress, the one removal and whether the record can be resumed are decided here,
+ * next to the facts that decide them, so the row cannot say "finished" and offer a
+ * cancel at the same time.
+ */
+async function fileRow(
+  storage: Storage,
+  checkpoint: TransferCheckpoint & { plan: ByteTransferPlan },
+  evidence: ReturnType<typeof previewEvidence>
+): Promise<SavedImportRow> {
+  const id = checkpoint.jobId
+  const done = await terminal(storage, checkpoint)
+  let progress = progressOf(checkpoint, done)
+  const previewConsent =
+    done && (await storage.hasItem(`preview-consent:${id}`))
+  const children = await evidence.linked(checkpoint)
+  let canCancel = !done
+  let why: NoRemoval = 'unresolved-file'
+  if (canCancel && !nothingUnresolved(checkpoint)) canCancel = false
+  if (canCancel) {
+    const unsafe = await Promise.all(
+      children.map(
+        async (child) =>
+          (await terminal(storage, child)) || nothingUnresolved(child)
+      )
+    )
+    if (evidence.unreadable()) {
+      canCancel = false
+      why = 'unreadable-preview'
+    } else if (unsafe.some((safe) => !safe)) {
+      canCancel = false
+      why = 'preview-checking'
+    }
+  }
+  if (done) {
+    if (evidence.unreadable()) progress = 'previews-unresolved'
+    else if (
+      (
+        await Promise.all(children.map((child) => terminal(storage, child)))
+      ).some((safe) => !safe)
+    )
+      progress = children.some((child) =>
+        child.plan.items.some(
+          (item) =>
+            itemOutcome(item) === 'unknown' ||
+            item.state === ItemState.InProgress
+        )
+      )
+        ? 'unclear'
+        : 'previews-unresolved'
+  }
+  if (progress === 'complete' && previewConsent) {
+    try {
+      const previews = await readPreviewStates(storage, checkpoint.plan)
+      const values = Object.values(previews).flatMap((sizes) =>
+        Object.values(sizes)
+      )
+      if (values.includes(PreviewStatus.NeedsChecking)) progress = 'unclear'
+      else if (values.includes(PreviewStatus.Waiting))
+        progress = 'previews-pending'
+    } catch (error) {
+      log.warning('previews for saved import {id} cannot be read: {message}', {
+        id,
+        message: messageOf(error)
+      })
+      progress = 'previews-unresolved'
+    }
+  }
+  return {
+    id,
+    savedAt: checkpoint.savedAt,
+    source: checkpoint.plan.source.adapter,
+    fileCount: checkpoint.plan.items.length,
+    confirmed: checkpoint.plan.items.filter(
+      (item) => itemOutcome(item) === 'committed'
+    ).length,
+    holds: 'files',
+    progress,
+    removal: removalFor({ done, canCancel, why, progress }),
+    canResume: !done
+      ? progress === 'stopped' || progress === 'unclear'
+      : previewConsent &&
+        (progress === 'previews-pending' || progress === 'unclear'),
+    reason: null
+  }
+}
+
+/**
+ * The removal a finished or stopped copy allows.
+ *
+ * A copy that finished is forgotten; one that stopped is cancelled only when its
+ * journal proves no file was written; one whose results are unclear is held until
+ * they are checked. Every other answer names the blocker the row states.
+ */
+function removalFor(state: {
+  done: boolean
+  canCancel: boolean
+  why: NoRemoval
+  progress: SavedImportProgress
+}): SavedImportRemoval {
+  if (!state.done)
+    return state.canCancel
+      ? { kind: 'cancel' }
+      : { kind: 'none', why: state.why }
+  // A copy whose previews still wait cannot be forgotten: the previews are the only
+  // evidence of what it read, and they are not checked yet.
+  if (state.progress === 'complete') return { kind: 'forget' }
+  return {
+    kind: 'none',
+    why: state.progress === 'unclear' ? 'check-results' : 'preview-checking'
+  }
+}
+
+/**
+ * What the app makes of one stored record: the row, or nothing when it has left.
+ *
+ * This never throws. Reading the record, asking whether a record of another
+ * mechanism finished, and describing a record that read are three separate steps
+ * with three separate answers, so a failure in one cannot claim what another found:
+ * only a record that could not be read is described as one this app cannot read.
  */
 async function describeSavedImport(
   storage: Storage,
   id: string,
   evidence: ReturnType<typeof previewEvidence>
 ): Promise<SavedImportRow | null> {
-  const linkedPreviews = (checkpoint: TransferCheckpoint) =>
-    evidence.linked(checkpoint)
-  let checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
+  let read: SavedImportRead
   try {
-    const read = await readSavedImport(storage, id)
-    if (read.kind === 'gone') {
-      log.debug('saved import {id} left before it could be described', { id })
-      return null
-    }
-    if (read.kind === 'unresumable') {
-      // Whether the copy finished decides what the row may promise: an unfinished
-      // one is the only list of the objects the destination has yet to take. A check
-      // that cannot answer narrows the claim rather than widens what may be removed,
-      // so the record is described as unfinished and no read failure reaches the row.
-      let finished = false
-      try {
-        finished = await terminal(storage, read.checkpoint)
-      } catch (error) {
-        log.warning(
-          'saved import {id} could not say whether it finished: {message}',
-          { id, message: messageOf(error) }
-        )
-      }
-      log.debug(
-        'saved import {id} holds a {mechanism} copy, which cannot be resumed here',
-        { id, mechanism: read.mechanism, finished }
-      )
-      return unresumableRow(id, finished)
-    }
-    checkpoint = read.checkpoint
+    read = await readSavedImport(storage, id)
   } catch (error) {
     log.warning('saved import {id} cannot be read: {message}', {
       id,
@@ -331,96 +450,34 @@ async function describeSavedImport(
     })
     // Naming the reason makes an unreadable record actionable: it distinguishes a
     // record from an older format from one whose data the app wrongly refuses.
-    return unreadableRow(id, messageOf(error), true)
+    return unreadableRow(id, messageOf(error), { kind: 'discard' })
+  }
+  if (read.kind === 'gone') {
+    log.debug('saved import {id} left before it could be described', { id })
+    return null
+  }
+  if (read.kind === 'unresumable') {
+    // Whether the copy finished decides what the row may promise: an unfinished one
+    // is the only list of the objects the destination has yet to take. A check that
+    // cannot answer narrows the claim rather than widening what may be removed, so
+    // the record is described as unfinished and no read failure reaches the row.
+    let finished = false
+    try {
+      finished = await terminal(storage, read.checkpoint)
+    } catch (error) {
+      log.warning(
+        'saved import {id} could not say whether it finished: {message}',
+        { id, message: messageOf(error) }
+      )
+    }
+    log.debug(
+      'saved import {id} holds a {mechanism} copy, which cannot be resumed here',
+      { id, mechanism: read.mechanism, finished }
+    )
+    return objectRow(id, finished)
   }
   try {
-    const done = await terminal(storage, checkpoint)
-    let status: SavedImportRow['status'] = savedStatus(
-      done,
-      checkpoint.plan.items.some((item) => itemOutcome(item) === 'unknown')
-    )
-    const previewConsent =
-      done && (await storage.hasItem(`preview-consent:${id}`))
-    const children = await linkedPreviews(checkpoint)
-    let canCancel = !done
-    let cancelBlock: SavedImportRow['cancelBlock'] = null
-    if (canCancel && !nothingUnresolved(checkpoint)) {
-      canCancel = false
-      cancelBlock = 'unresolved-file'
-    }
-    if (canCancel) {
-      const unsafe = await Promise.all(
-        children.map(
-          async (child) =>
-            (await terminal(storage, child)) || nothingUnresolved(child)
-        )
-      )
-      if (evidence.unreadable()) {
-        canCancel = false
-        cancelBlock = 'unreadable-preview'
-      } else if (unsafe.some((safe) => !safe)) {
-        canCancel = false
-        cancelBlock = 'preview-checking'
-      }
-    }
-    if (done) {
-      if (evidence.unreadable()) status = 'unreadable-previews'
-      else if (
-        (
-          await Promise.all(children.map((child) => terminal(storage, child)))
-        ).some((safe) => !safe)
-      ) {
-        status = children.some((child) =>
-          child.plan.items.some(
-            (item) =>
-              itemOutcome(item) === 'unknown' ||
-              item.state === ItemState.InProgress
-          )
-        )
-          ? 'needs-checking'
-          : 'unreadable-previews'
-      }
-    }
-    if (status === ExecutionStatus.Completed && previewConsent) {
-      try {
-        const previews = await readPreviewStates(storage, checkpoint.plan)
-        const values = Object.values(previews).flatMap((sizes) =>
-          Object.values(sizes)
-        )
-        if (values.includes(PreviewStatus.NeedsChecking))
-          status = 'needs-checking'
-        else if (values.includes(PreviewStatus.Waiting))
-          status = 'previews-pending'
-      } catch (error) {
-        log.warning(
-          'previews for saved import {id} cannot be read: {message}',
-          {
-            id,
-            message: messageOf(error)
-          }
-        )
-        status = 'unreadable-previews'
-      }
-    }
-    return {
-      id,
-      savedAt: checkpoint.savedAt,
-      status,
-      source: checkpoint.plan.source.adapter,
-      fileCount: checkpoint.plan.items.length,
-      confirmed: checkpoint.plan.items.filter(
-        (item) => itemOutcome(item) === 'committed'
-      ).length,
-      canForget: status === ExecutionStatus.Completed,
-      canCancel,
-      cancelBlock,
-      canResume: !done
-        ? status === 'unfinished' || status === 'needs-checking'
-        : previewConsent &&
-          (status === 'previews-pending' || status === 'needs-checking'),
-      canDiscard: false,
-      unreadableReason: null
-    }
+    return await fileRow(storage, read.checkpoint, evidence)
   } catch (error) {
     // The record read, so what it holds is knowable; the row that describes it is
     // not. The list is read again on the next visit, so this is a state a reload
@@ -430,7 +487,10 @@ async function describeSavedImport(
       id,
       message: messageOf(error)
     })
-    return unreadableRow(id, messageOf(error), false)
+    return unreadableRow(id, messageOf(error), {
+      kind: 'none',
+      why: 'undescribed'
+    })
   }
 }
 
@@ -456,18 +516,18 @@ export async function listSavedImports(
     if (row) rows.push(row)
   }
   /* oxlint-enable no-await-in-loop */
-  const unreadable = rows.filter((row) => row.status === 'unreadable').length
-  const unsupported = rows.filter((row) =>
-    row.status.startsWith('unsupported')
-  ).length
+  // Counted from the facts, so a new progress value cannot fall out of the report.
+  const unreadable = rows.filter((row) => row.progress === null).length
+  const unsupported = rows.filter((row) => row.holds === 'objects').length
   log.info(
     'read {records} saved import(s), {unreadable} of them unreadable and {unsupported} of another mechanism',
     { records: rows.length, unreadable, unsupported }
   )
   for (const row of rows)
-    log.debug('saved import {id} is {status} with {files} file(s)', {
+    log.debug('saved import {id} holds {holds} and reached {progress}', {
       id: row.id,
-      status: row.status,
+      holds: row.holds ?? 'nothing readable',
+      progress: row.progress ?? 'no progress to report',
       files: row.fileCount ?? 0
     })
   return rows.sort(
@@ -504,9 +564,10 @@ export async function discardUnreadableImport(
       )
     )
     if (row) {
-      if (!row.canDiscard)
+      const removal = row.removal
+      if (removal.kind !== 'discard')
         throw new Error(
-          row.unreadableReason
+          removal.kind === 'none' && removal.why === 'undescribed'
             ? 'This record could not be described. Reload the saved imports and try again'
             : 'This record can be read. Cancel it or forget it instead of removing it unread'
         )
