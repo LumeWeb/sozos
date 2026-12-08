@@ -55,7 +55,9 @@ it('keeps no span for a hand-off that arrived without waiting', async () => {
 
 it('states what one stream waited, once, when it waited long enough', async () => {
   const profile = createProfile({ log: false })
-  const slowRemote = source([[1], [2], [3], [4], [5], [6]])
+  const slowRemote = source(
+    Array.from({ length: 40 }, (_, index) => [index + 1])
+  )
   const owned = ownSource(
     slowRemote,
     new AbortController().signal,
@@ -71,9 +73,9 @@ it('states what one stream waited, once, when it waited long enough', async () =
   const spans = profile
     .spans()
     .filter((span) => span.name === STAGE.slabHandoff)
-  // Six slabs of twenty milliseconds let a per-pull threshold keep six spans, and
-  // a remote file would keep one per slab however slow it was. The stream states
-  // the wait it spent once, and the bytes it carried are already the file's.
+  // Forty slabs of twenty milliseconds are forty spans under a per-pull threshold,
+  // and a remote file would keep one per slab however slow it was. The stream
+  // states the wait it spent once, and the bytes it carried are already the file's.
   expect(spans).toHaveLength(1)
   expect(spans[0]?.bytes).toBe(0)
   expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
@@ -118,7 +120,7 @@ it('sums waits that never reach the report threshold on their own', async () => 
 it('states a stream’s waiting on the file the hand-off belongs to', async () => {
   const profile = createProfile({ log: false })
   const owned = ownSource(
-    source([[1, 2], [3], [4], [5], [6]]),
+    source(Array.from({ length: 40 }, (_, index) => [index + 1])),
     new AbortController().signal,
     profile,
     'file-id'
@@ -134,7 +136,8 @@ it('states a stream’s waiting on the file the hand-off belongs to', async () =
     .filter((span) => span.name === STAGE.slabHandoff)
   expect(spans).toHaveLength(1)
   expect(spans[0]?.trace).toBe('file-id')
-  // Six pulls of twenty milliseconds reach the report threshold together, so the
-  // file says what its hand-off cost without a span per slab.
+  // Forty pulls of twenty milliseconds leave the threshold far behind even where a
+  // timer fires early, so the file says what its hand-off cost without a span per
+  // slab.
   expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
 })
