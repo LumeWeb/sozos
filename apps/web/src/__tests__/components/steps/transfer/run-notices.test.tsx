@@ -95,3 +95,43 @@ it('keeps the next import off a run that is only paused', async () => {
     .element(page.getByRole('button', { name: 'Start another import' }))
     .not.toBeInTheDocument()
 })
+
+/**
+ * The report is the run's own, so it is offered where the run ends and nowhere
+ * else, and only a tab that was measuring has one to hand over.
+ */
+it('offers the run’s report beside the next import', async () => {
+  const onDownloadReport = vi.fn()
+  await render(
+    <RunNotices
+      phase={RunPhase.Complete}
+      importCount={1}
+      migrationError={null}
+      unknown={0}
+      blockFailure={undefined}
+      onStartAnother={vi.fn()}
+      onDownloadReport={onDownloadReport}
+    />
+  )
+
+  await page
+    .getByRole('button', { name: 'Download performance report' })
+    .click()
+  expect(onDownloadReport).toHaveBeenCalledTimes(1)
+})
+
+it('offers no report from a tab that was not measuring', async () => {
+  await render(
+    <RunNotices
+      phase={RunPhase.Complete}
+      importCount={1}
+      migrationError={null}
+      unknown={0}
+      blockFailure={undefined}
+      onStartAnother={vi.fn()}
+    />
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .not.toBeInTheDocument()
+})

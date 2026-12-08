@@ -18,6 +18,7 @@ import {
 } from './run-figures'
 import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { groupsReplacements } from '@/lib/bins'
+import { downloadPerfReport } from '@/lib/performance'
 
 /**
  * The run screen: what the copy is doing, file by file, and the one control it
@@ -46,7 +47,7 @@ export function TransferProgress() {
     pauseImport,
     continueImport
   } = useMigration()
-  const { progress, migrationPlan } = useImportRun()
+  const { progress, migrationPlan, measured } = useImportRun()
   const navigate = useNavigate()
   const items = migrationPlan?.items ?? []
   const importItems = items.filter((item) => item.state !== ItemState.Skipped)
@@ -98,6 +99,9 @@ export function TransferProgress() {
         dismissIncompleteMigration()
         void navigate('/')
       }}
+      // A tab that was measuring has the run's own report to hand over; one that
+      // was not has nothing to offer and says nothing.
+      onDownloadReport={measured ? downloadPerfReport : undefined}
     />
   )
 

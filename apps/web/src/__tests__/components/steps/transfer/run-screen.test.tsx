@@ -11,6 +11,12 @@ import {
   type FileResource
 } from '@sozos/contracts'
 import { TransferProgress } from '@/components/steps/transfer/TransferProgress'
+import {
+  beginPerfRun,
+  finishPerfRun,
+  perfMeter,
+  resetPerf
+} from '@/lib/performance'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 
@@ -23,12 +29,17 @@ const state = vi.hoisted(() => ({
   plan: null as ByteTransferPlan | null,
   executing: false,
   pauseRequested: false,
+  measured: false,
   dismiss: vi.fn(),
   pauseImport: vi.fn(),
   continueImport: vi.fn()
 }))
 vi.mock('@/context', () => ({
-  useImportRun: () => ({ progress: state.progress, migrationPlan: state.plan }),
+  useImportRun: () => ({
+    progress: state.progress,
+    migrationPlan: state.plan,
+    measured: state.measured
+  }),
   useMigration: () => ({
     migrationPlan: state.plan,
     migrationError: null,
@@ -94,11 +105,22 @@ beforeEach(() => {
   }
   state.executing = false
   state.pauseRequested = false
+  state.measured = false
 })
 
 afterEach(() => {
   vi.clearAllMocks()
+  resetPerf()
 })
+
+/** The report the run left, as a tab with `?perf=1` leaves one. */
+function measured() {
+  window.history.replaceState({}, '', '/?perf=1')
+  beginPerfRun()
+  perfMeter().begin('file', { adapter: 'drive' }, { trace: 'a-file' }).end()
+  finishPerfRun()
+  state.measured = true
+}
 
 it('renders the run that a finished snapshot describes, not an empty card', async () => {
   const { container } = await render(
@@ -126,4 +148,64 @@ it('renders the run that a finished snapshot describes, not an empty card', asyn
     .element(page.getByText(/Keep this tab open/))
     .not.toBeInTheDocument()
   expect(container.querySelector('[data-slot="region-swap"]')).toBeTruthy()
+})
+
+/**
+ * The report answers for the run that just ended, so it is offered where that run
+ * ends — and a tab that was not measuring is not offered a file it cannot make.
+ */
+it('offers the finished run’s report to a tab that measured it', async () => {
+  measured()
+  await render(
+    <MemoryRouter>
+      <TransferProgress />
+    </MemoryRouter>
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .toBeVisible()
+})
+
+it('offers nothing to a tab that was not measuring', async () => {
+  await render(
+    <MemoryRouter>
+      <TransferProgress />
+    </MemoryRouter>
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .not.toBeInTheDocument()
+  await expect
+    .element(page.getByRole('button', { name: 'Start another import' }))
+    .toBeVisible()
+})
+
+/**
+ * A screen is mounted before the copy runs and stays mounted while it does, so the
+ * offer has to follow the run's own end rather than a value read once.
+ */
+it('offers the report when the run ends under a screen that was already open', async () => {
+  state.executing = true
+  state.measured = false
+  const { rerender } = await render(
+    <MemoryRouter>
+      <TransferProgress />
+    </MemoryRouter>
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .not.toBeInTheDocument()
+
+  // The copy ends: the run slice says it is no longer executing, and that it left a
+  // report.
+  measured()
+  state.executing = false
+  await rerender(
+    <MemoryRouter>
+      <TransferProgress />
+    </MemoryRouter>
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .toBeVisible()
 })
