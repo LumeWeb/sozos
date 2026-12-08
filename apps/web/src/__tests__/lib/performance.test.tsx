@@ -28,12 +28,35 @@ import {
 const original = `${window.location.pathname}${window.location.search}`
 
 afterEach(() => {
+  if (visibility) {
+    visibility = undefined
+    Reflect.deleteProperty(document, 'visibilityState')
+  }
   window.history.replaceState({}, '', original)
   window.sessionStorage.removeItem('sozos:perf')
   window.localStorage.removeItem('sozos:perf')
   resetPerf()
   resetSync()
 })
+
+let visibility: DocumentVisibilityState | undefined
+
+function setVisibility(state: DocumentVisibilityState) {
+  visibility = state
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => state
+  })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+function hide() {
+  setVisibility('hidden')
+}
+
+function show() {
+  setVisibility('visible')
+}
 
 function askForIt() {
   window.history.replaceState({}, '', '/?perf=1')
@@ -43,6 +66,30 @@ it('collects only when the tab asked to be measured', () => {
   expect(collecting()).toBe(false)
   askForIt()
   expect(collecting()).toBe(true)
+})
+
+it('states a run that spent any of its time in a hidden tab', () => {
+  askForIt()
+  beginPerfRun()
+  const commit = perfMeter().begin('commit', {}, { trace: 'a-file' })
+  commit.move(2048)
+  commit.end()
+  // The tab goes to the background and comes back before the copy ends, so the
+  // visibility at the moment the report is built says nothing about the run.
+  hide()
+  show()
+  finishPerfRun()
+  expect(perfReport()?.environment.visible).toBe(false)
+})
+
+it('leaves a run that stayed in front of the person unremarked', () => {
+  askForIt()
+  beginPerfRun()
+  const commit = perfMeter().begin('commit', {}, { trace: 'a-file' })
+  commit.move(2048)
+  commit.end()
+  finishPerfRun()
+  expect(perfReport()?.environment.visible).toBe(true)
 })
 
 it('names the stage that held the run in one line at info', async () => {

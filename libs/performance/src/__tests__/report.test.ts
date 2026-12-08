@@ -98,6 +98,22 @@ it('says when the run was measured in a background tab', () => {
   )
 })
 
+it('says a hidden tab held a run that measured nothing below it', () => {
+  const built = buildReport({
+    run: { files: 1, bytes: 10_000, seconds: 100 },
+    environment: { ...environment, visible: false },
+    // A throttled run can measure no stage below itself, and the reason it read
+    // slowly is still the one the report knows.
+    spans: [span({ name: 'file' })],
+    provider,
+    destination,
+    device
+  })
+  expect(built.verdict.explains.join(' ')).toMatch(
+    /measured in a background tab, which the browser slows/
+  )
+})
+
 it('states the rate of the run from its bytes and its seconds', () => {
   expect(report([span({ name: 'file' })]).run.bytesPerSecond).toBe(100)
 })

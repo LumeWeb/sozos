@@ -37,7 +37,12 @@ export function verdictFor(
       limiter: 'file',
       share: 1,
       saturated: false,
+      // Nothing below the run was measured, and a slowed run is still worth the
+      // one reason the report knows for it.
       explains: [
+        ...(measuredInBackgroundTab
+          ? ['this was measured in a background tab, which the browser slows']
+          : []),
         'no stage below the run was measured, so the report names the run'
       ]
     }
