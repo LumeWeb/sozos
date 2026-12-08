@@ -3,9 +3,10 @@ import type { Meter } from '@sozos/contracts'
 import { Buffer } from 'buffer'
 import { sha256 } from '@noble/hashes/sha256'
 import { assertSiaMetadataDraft, encodeFileMetadata } from './metadata'
-import { SIA_OPTIMAL_DATA_BYTES } from './geometry'
+import { SECTOR_BYTES, SIA_OPTIMAL_DATA_BYTES } from './geometry'
 import {
   isAdmissionRejected,
+  STAGE,
   messageOf,
   type AccountUsage,
   type DestinationAccount,
@@ -50,9 +51,13 @@ interface ShardUpload {
  * of order across the commit, so that is counted per slab rather than by dividing
  * the part count.
  */
-function sendingTracker(options: UploadSdkOptions, payloadBytes: number) {
+function sendingTracker(
+  options: UploadSdkOptions,
+  payloadBytes: number,
+  credit: (bytes: number) => void
+) {
   const sink = options.onSending
-  if (!sink) return undefined
+  if (!sink && !options.meter) return undefined
   const started = Date.now()
   const seen = new Set<string>()
   const perSlab = options.dataShards + options.parityShards
@@ -64,11 +69,14 @@ function sendingTracker(options: UploadSdkOptions, payloadBytes: number) {
     const key = `${shard.slabIndex}:${shard.shardIndex}`
     if (seen.has(key)) return
     seen.add(key)
+    // One part of a slab is one sector leaving the device, and the commit is
+    // credited as each arrives so a retried shard is not counted twice.
+    credit(SECTOR_BYTES)
     const arrived = slabParts.get(shard.slabIndex) ?? new Set<number>()
     arrived.add(shard.shardIndex)
     slabParts.set(shard.slabIndex, arrived)
     if (arrived.size === perSlab) blocksSent += 1
-    sink({
+    sink?.({
       parts: seen.size,
       totalParts,
       blocksSent: Math.min(blocksSent, slabs),
@@ -216,7 +224,11 @@ export function createPackedWriter<Object extends WritableObject>(
    */
   const withoutProgress = new WeakSet<PackedSdkPort<Object>>()
 
-  function openUpload(options: UploadSdkOptions, payloadBytes: number) {
+  function openUpload(
+    options: UploadSdkOptions,
+    payloadBytes: number,
+    credit: (bytes: number) => void = () => {}
+  ) {
     // The sink belongs to this app; the SDK sees only shard reports.
     const {
       onSending: _sink,
@@ -226,7 +238,7 @@ export function createPackedWriter<Object extends WritableObject>(
     } = options
     const shards = withoutProgress.has(sdk)
       ? undefined
-      : sendingTracker(options, payloadBytes)
+      : sendingTracker(options, payloadBytes, credit)
     if (!shards) return sdk.uploadPacked(sdkOptions)
     try {
       return sdk.uploadPacked({ ...sdkOptions, onShardUploaded: shards })
@@ -290,7 +302,7 @@ export function createPackedWriter<Object extends WritableObject>(
       // Declared here, outside the try, because the finally that ends it is in this
       // block. A span opened inside a narrower block cannot be closed from here.
       const commit = options.meter?.begin(
-        'commit',
+        STAGE.commit,
         {},
         options.trace ? { trace: options.trace } : undefined
       )
@@ -301,10 +313,12 @@ export function createPackedWriter<Object extends WritableObject>(
         if (rejection) throw new Error(rejection)
         const source = observeSource(data, snapshot.size)
         settleSource = source.settle
-        const upload = openUpload(options, snapshot.size)
+        const upload = openUpload(options, snapshot.size, (sent) =>
+          commit?.sent(sent)
+        )
         uploads.add(upload)
         const assemble = options.meter?.begin(
-          'slab-assemble',
+          STAGE.slabAssemble,
           {},
           options.trace ? { trace: options.trace } : undefined
         )
@@ -448,7 +462,9 @@ export function createPackedWriter<Object extends WritableObject>(
           (total, index) => total + writes[index]!.metadata.size,
           0
         )
-        const upload = openUpload(options, payload)
+        const upload = openUpload(options, payload, (sent) =>
+          commit?.sent(sent)
+        )
         uploads.add(upload)
         // Finalize consumes the handle, including when it rejects. Until it is called
         // the buffers are still this writer's to release.
@@ -458,7 +474,7 @@ export function createPackedWriter<Object extends WritableObject>(
           source: ReturnType<typeof observeSource>
         }[] = []
         const commit = options.meter?.begin(
-          'commit',
+          STAGE.commit,
           {},
           options.trace ? { trace: options.trace } : undefined
         )
@@ -474,7 +490,7 @@ export function createPackedWriter<Object extends WritableObject>(
             // group: two files of one size would otherwise arrive under one
             // identity and one of them would be dropped as a copy.
             const assemble = options.meter?.begin(
-              'slab-assemble',
+              STAGE.slabAssemble,
               {},
               { trace: write.metadata.id }
             )

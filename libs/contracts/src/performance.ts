@@ -7,17 +7,26 @@
  * time without a reader knowing the code.
  */
 
-export const STAGE_NAMES = [
-  'file',
-  'provider-headers',
-  'provider-first-byte',
-  'provider-drain',
-  'slab-assemble',
-  'slab-handoff',
-  'commit'
-] as const
+export const STAGE = {
+  file: 'file',
+  providerHeaders: 'provider-headers',
+  providerFirstByte: 'provider-first-byte',
+  providerDrain: 'provider-drain',
+  slabAssemble: 'slab-assemble',
+  slabHandoff: 'slab-handoff',
+  commit: 'commit'
+} as const
 
-export type StageName = (typeof STAGE_NAMES)[number]
+export type StageName = (typeof STAGE)[keyof typeof STAGE]
+
+/**
+ * The same names, in the order bytes pass through them.
+ *
+ * The order is read, not decorative: a stage that is waiting for its consumer is
+ * downstream of it, and the verdict walks this list to name the one that held the
+ * run. Insertion order is what carries it.
+ */
+export const STAGE_NAMES: readonly StageName[] = Object.values(STAGE)
 
 /** What a span was measured against, in words a report can print. */
 export interface SpanLabels {
@@ -45,6 +54,14 @@ export interface Span {
   endedAt: number
   bytes: number
   /**
+   * Bytes this span put on the wire, which for a commit is every shard it sent.
+   *
+   * A slab leaves the device as `DATA_SHARDS + PARITY_SHARDS` shards carrying one
+   * slab of payload, so a measured commit states more sent than carried. Zero
+   * when the stage sends nothing, or when nothing measured what it sent.
+   */
+  sentBytes: number
+  /**
    * Time this span spent waiting for the party that produced the bytes, which
    * is how a slow source is told apart from a slow consumer of it.
    */
@@ -58,6 +75,8 @@ export interface Span {
 export interface SpanHandle {
   /** Bytes this interval moved, counted as they arrive. */
   move(bytes: number): void
+  /** Bytes this interval put on the wire, counted as they are sent. */
+  sent(bytes: number): void
   /** Add time spent waiting for the producer. */
   waitedOnProducer(ms: number): void
   /** Add time spent waiting for the consumer. */
@@ -93,7 +112,18 @@ export interface StageRollup {
   name: StageName
   spans: number
   bytes: number
+  /** Bytes this stage put on the wire, which for a commit is every shard. */
+  sentBytes: number
+  /**
+   * Wall time this stage held the run.
+   *
+   * Spans of one stage overlap when the run is on two rails, and the run is only
+   * as long as the interval they cover between them, so this is their union.
+   */
   seconds: number
+  /** The same spans summed: the time spent in this stage across every rail. */
+  railSeconds: number
+  /** Bytes this stage moved per second of wall time it held. */
   bytesPerSecond: number
   waitOnProducerSeconds: number
   waitOnConsumerSeconds: number
@@ -149,7 +179,8 @@ export interface PerformanceVerdict {
 }
 
 export interface PerformanceReport {
-  version: 1
+  /** Bumped when the shape changes: 3 added `sentBytes`. */
+  version: 3
   run: RunSummary
   environment: RunEnvironment
   stages: StageRollup[]

@@ -1,4 +1,5 @@
 import { fileTypeFromBuffer } from 'file-type'
+import { STAGE } from '@sozos/contracts'
 import type {
   FileResource,
   Meter,
@@ -249,6 +250,7 @@ const nothing: SpanHandle = {
   move() {},
   waitedOnProducer() {},
   waitedOnConsumer() {},
+  sent() {},
   end() {}
 }
 
@@ -294,10 +296,10 @@ export async function measureRead(
   const { labels, trace } = measurement
   // The file's own span opens before the request is made, so the time a source
   // took to answer sits inside the file that waited for it.
-  const file = meter.begin('file', labels, { trace })
-  const headers = began(meter, 'provider-headers', labels, trace)
-  const firstByte = began(meter, 'provider-first-byte', labels, trace)
-  const drain = began(meter, 'provider-drain', labels, trace)
+  const file = meter.begin(STAGE.file, labels, { trace })
+  const headers = began(meter, STAGE.providerHeaders, labels, trace)
+  const firstByte = began(meter, STAGE.providerFirstByte, labels, trace)
+  const drain = began(meter, STAGE.providerDrain, labels, trace)
   let stream: ReadableStream<Uint8Array>
   try {
     stream = await open()

@@ -65,6 +65,7 @@ export function traceFor(spans: readonly Span[]): TraceDocument {
       args: {
         trace: span.trace,
         bytes: span.bytes,
+        sentBytes: span.sentBytes,
         waitOnProducerMs: span.waitOnProducerMs,
         waitOnConsumerMs: span.waitOnConsumerMs,
         ...span.labels
