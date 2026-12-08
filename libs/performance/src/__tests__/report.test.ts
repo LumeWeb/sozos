@@ -81,6 +81,23 @@ it('says a stage is saturated when it runs at its own best, and not when it wait
   )
 })
 
+it('says when the run was measured in a background tab', () => {
+  const visible = report([span({ name: 'commit', endedAt: 100_000 })])
+  expect(visible.verdict.explains.join(' ')).not.toMatch(/background tab/)
+
+  const hidden = buildReport({
+    run: { files: 1, bytes: 10_000, seconds: 100 },
+    environment: { ...environment, visible: false },
+    spans: [span({ name: 'commit', endedAt: 100_000 })],
+    provider,
+    destination,
+    device
+  })
+  expect(hidden.verdict.explains.join(' ')).toMatch(
+    /measured in a background tab, which the browser slows/
+  )
+})
+
 it('states the rate of the run from its bytes and its seconds', () => {
   expect(report([span({ name: 'file' })]).run.bytesPerSecond).toBe(100)
 })

@@ -5,11 +5,13 @@ export function formatBytes(bytes: number): string {
   // it up to a whole byte would overstate what moved.
   if (bytes < 1) return '<1 B'
   const units = ['B', 'kB', 'MB', 'GB', 'TB']
+  // Thousands, so a rate here is comparable with the figure a connection is sold
+  // in. The label and the divisor are one decision and are made together.
   const step = Math.min(
     units.length - 1,
-    Math.floor(Math.log(bytes) / Math.log(1024))
+    Math.floor(Math.log(bytes) / Math.log(1000))
   )
-  const value = bytes / 1024 ** step
+  const value = bytes / 1000 ** step
   return `${value >= 100 || step === 0 ? Math.round(value) : value.toFixed(1)} ${units[step]}`
 }
 

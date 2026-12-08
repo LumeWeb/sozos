@@ -23,7 +23,8 @@ const TIED_WITHIN = 0.1
 export function verdictFor(
   rollups: readonly StageRollup[],
   spans: readonly Span[],
-  runSeconds: number
+  runSeconds: number,
+  measuredInBackgroundTab = false
 ): PerformanceVerdict {
   const measured = rollups.filter(
     (stage) => stage.name !== 'file' && stage.seconds > 0
@@ -52,6 +53,9 @@ export function verdictFor(
   const saturated = ceiling > 0 && held.bytesPerSecond >= ceiling * SATURATED_AT
 
   const explains = [
+    ...(measuredInBackgroundTab
+      ? ['this was measured in a background tab, which the browser slows']
+      : []),
     held.bytesPerSecond > 0
       ? `${held.name} held ${Math.round(share * 100)}% of the run, at ${formatRate(held.bytesPerSecond)}`
       : `${held.name} held ${Math.round(share * 100)}% of the run`

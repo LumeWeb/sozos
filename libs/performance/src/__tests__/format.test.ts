@@ -6,8 +6,11 @@ it('names a unit for a rate below one byte, instead of leaving it undefined', ()
   expect(formatRate(0.5)).toBe('<1 B/s')
   expect(formatBytes(0)).toBe('0 B')
   expect(formatBytes(1)).toBe('1 B')
-  expect(formatBytes(1024)).toBe('1.0 kB')
-  expect(formatBytes(1024 ** 5)).toBe('1024 TB')
+  // The divisor and the label agree: a rate here can be held against a figure an
+  // ISP quotes, which counts thousands.
+  expect(formatBytes(1000)).toBe('1.0 kB')
+  expect(formatBytes(1_500_000)).toBe('1.5 MB')
+  expect(formatBytes(1024 ** 5)).toBe('1126 TB')
 })
 
 it('carries a rounded remainder into the minutes, so sixty seconds is never printed', () => {
