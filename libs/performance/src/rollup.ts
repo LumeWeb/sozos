@@ -52,11 +52,13 @@ export function rollupSpans(spans: readonly Span[]): StageRollup[] {
     const seconds = heldSeconds(mine)
     const railSeconds = mine.reduce((total, span) => total + secondsOf(span), 0)
     const bytes = mine.reduce((total, span) => total + span.bytes, 0)
+    const sentBytes = mine.reduce((total, span) => total + span.sentBytes, 0)
     return [
       {
         name,
         spans: mine.length,
         bytes,
+        sentBytes,
         seconds,
         railSeconds,
         bytesPerSecond: seconds > 0 ? bytes / seconds : 0,

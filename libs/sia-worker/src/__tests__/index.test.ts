@@ -917,6 +917,7 @@ describe('BrowserSiaTransport', () => {
       startedAt: 1,
       endedAt: 9,
       bytes: 4,
+      sentBytes: 0,
       waitOnProducerMs: 0,
       waitOnConsumerMs: 0,
       labels: {}
@@ -1140,6 +1141,7 @@ describe('BrowserSiaTransport', () => {
       startedAt: 1,
       endedAt: 9,
       bytes: 4,
+      sentBytes: 0,
       waitOnProducerMs: 0,
       waitOnConsumerMs: 0,
       labels: {}

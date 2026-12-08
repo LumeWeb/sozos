@@ -61,7 +61,7 @@ export function buildReport(parts: ReportParts): PerformanceReport {
       parts.run.seconds > 0 ? parts.run.bytes / parts.run.seconds : 0
   }
   return {
-    version: 2,
+    version: 3,
     run,
     environment: parts.environment,
     stages: rollups,

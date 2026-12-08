@@ -250,6 +250,7 @@ const nothing: SpanHandle = {
   move() {},
   waitedOnProducer() {},
   waitedOnConsumer() {},
+  sent() {},
   end() {}
 }
 

@@ -1,8 +1,13 @@
 /** What the destination says while it is sending a block, and what it costs. */
 import { expect, it, vi } from 'vitest'
-import type { ByteSize, PackedMetadataDraft } from '@sozos/contracts'
+import {
+  STAGE,
+  type ByteSize,
+  type PackedMetadataDraft
+} from '@sozos/contracts'
 import { createPackedWriter } from '../writer'
-import { SIA_OPTIMAL_DATA_BYTES, TOTAL_SHARDS } from '../geometry'
+import { SECTOR_BYTES, SIA_OPTIMAL_DATA_BYTES, TOTAL_SHARDS } from '../geometry'
+import { createProfile } from '@sozos/performance'
 
 const options = { dataShards: 10, parityShards: 20, maxBufferedSlabs: 1 }
 type Port = Parameters<typeof createPackedWriter>[0]
@@ -93,6 +98,28 @@ it('counts parts of the block as they land, once each', async () => {
   })
   const first = onSending.mock.calls[0]![0]
   expect(first.elapsedMs).toBeGreaterThanOrEqual(0)
+})
+
+it('states what the shards cost on the commit that sent them', async () => {
+  const sdk = packer([
+    { slabIndex: 0, shardIndex: 0 },
+    { slabIndex: 0, shardIndex: 1 },
+    // One part arrived twice, which the wire paid for once.
+    { slabIndex: 0, shardIndex: 1 }
+  ])
+  const profile = createProfile({ log: false })
+  const writer = createPackedWriter(sdk as unknown as Port)
+  const size = 4000
+  const result = await writer.writePacked(source(size), metadata(size), {
+    ...options,
+    meter: profile
+  })
+  expect(result.success).toBe(true)
+  const [commit] = profile.spans().filter((span) => span.name === STAGE.commit)
+  // A part of a slab is one sector on the wire, so two parts are two sectors and
+  // the payload is what the caller reviewed.
+  expect(commit?.sentBytes).toBe(2 * SECTOR_BYTES)
+  expect(commit?.bytes).toBe(size)
 })
 
 it('counts parts across every slab the commit spans', async () => {

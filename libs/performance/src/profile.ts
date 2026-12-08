@@ -51,6 +51,7 @@ interface Detail {
   trace: string
   thread: SpanThread
   bytes: number
+  sentBytes: number
   waitOnProducerMs: number
   waitOnConsumerMs: number
   labels: SpanLabels
@@ -98,12 +99,16 @@ export function createProfile(options: ProfileOptions = {}): Profile {
     const startedAt = performance.now()
     const trace = context?.trace ?? ''
     let bytes = 0
+    let sentBytes = 0
     let waitOnProducerMs = 0
     let waitOnConsumerMs = 0
     let closed = false
     return {
       move(moved) {
         if (moved > 0) bytes += moved
+      },
+      sent(sent) {
+        if (sent > 0) sentBytes += sent
       },
       waitedOnProducer(ms) {
         if (ms > 0) waitOnProducerMs += ms
@@ -119,6 +124,7 @@ export function createProfile(options: ProfileOptions = {}): Profile {
           trace,
           thread: realm,
           bytes,
+          sentBytes,
           waitOnProducerMs,
           waitOnConsumerMs,
           labels
@@ -131,6 +137,7 @@ export function createProfile(options: ProfileOptions = {}): Profile {
           startedAt: performance.timeOrigin + startedAt,
           endedAt: performance.timeOrigin + endedAt,
           bytes,
+          sentBytes,
           waitOnProducerMs,
           waitOnConsumerMs,
           labels
@@ -177,6 +184,7 @@ export function spans(): readonly Span[] {
         startedAt: origin + entry.startTime,
         endedAt: origin + entry.startTime + entry.duration,
         bytes: detail.bytes,
+        sentBytes: detail.sentBytes,
         waitOnProducerMs: detail.waitOnProducerMs,
         waitOnConsumerMs: detail.waitOnConsumerMs,
         labels: detail.labels
@@ -193,6 +201,7 @@ export function spans(): readonly Span[] {
  */
 const nothing: SpanHandle = {
   move() {},
+  sent() {},
   waitedOnProducer() {},
   waitedOnConsumer() {},
   end() {}

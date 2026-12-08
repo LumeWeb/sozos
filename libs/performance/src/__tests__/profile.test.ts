@@ -12,6 +12,7 @@ function epochSpan(over: Partial<Span> & Pick<Span, 'name'>): Span {
     startedAt: 1_000,
     endedAt: 2_000,
     bytes: 500,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {},

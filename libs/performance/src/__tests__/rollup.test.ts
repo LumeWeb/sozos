@@ -9,6 +9,7 @@ function span(over: Partial<Span> & Pick<Span, 'name'>): Span {
     startedAt: 0,
     endedAt: 1000,
     bytes: 1000,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {},
@@ -55,6 +56,21 @@ it('adds spans that do not touch, and joins the ones that overlap', () => {
   ])
   expect(row?.seconds).toBe(6)
   expect(row?.railSeconds).toBe(7)
+})
+
+it('states what a stage sent, which is not what it carried', () => {
+  const [row] = rollupSpans([
+    span({ name: 'commit', endedAt: 1000, bytes: 1000, sentBytes: 3000 }),
+    span({
+      name: 'commit',
+      startedAt: 1000,
+      endedAt: 2000,
+      bytes: 0,
+      sentBytes: 2000
+    })
+  ])
+  expect(row?.bytes).toBe(1000)
+  expect(row?.sentBytes).toBe(5000)
 })
 
 it('states the best rate the stage reached, across the rails it ran on', () => {

@@ -111,6 +111,7 @@ it('takes the spans a destination measured on its own side of the worker', async
     startedAt: 1,
     endedAt: 9,
     bytes: 4,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {}
@@ -157,6 +158,7 @@ it('records the spans a grouped commit measured, once for the whole group', asyn
     startedAt: 1,
     endedAt: 9,
     bytes: 4,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {}
@@ -211,6 +213,7 @@ it('records what a failed write measured before it failed', async () => {
     startedAt: 1,
     endedAt: 9,
     bytes: 4,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {}

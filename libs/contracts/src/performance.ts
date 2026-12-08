@@ -54,6 +54,14 @@ export interface Span {
   endedAt: number
   bytes: number
   /**
+   * Bytes this span put on the wire, which for a commit is every shard it sent.
+   *
+   * A slab leaves the device as `DATA_SHARDS + PARITY_SHARDS` shards carrying one
+   * slab of payload, so a measured commit states more sent than carried. Zero
+   * when the stage sends nothing, or when nothing measured what it sent.
+   */
+  sentBytes: number
+  /**
    * Time this span spent waiting for the party that produced the bytes, which
    * is how a slow source is told apart from a slow consumer of it.
    */
@@ -67,6 +75,8 @@ export interface Span {
 export interface SpanHandle {
   /** Bytes this interval moved, counted as they arrive. */
   move(bytes: number): void
+  /** Bytes this interval put on the wire, counted as they are sent. */
+  sent(bytes: number): void
   /** Add time spent waiting for the producer. */
   waitedOnProducer(ms: number): void
   /** Add time spent waiting for the consumer. */
@@ -102,6 +112,8 @@ export interface StageRollup {
   name: StageName
   spans: number
   bytes: number
+  /** Bytes this stage put on the wire, which for a commit is every shard. */
+  sentBytes: number
   /**
    * Wall time this stage held the run.
    *
@@ -167,8 +179,8 @@ export interface PerformanceVerdict {
 }
 
 export interface PerformanceReport {
-  /** Bumped when the shape changes: 2 added `railSeconds`. */
-  version: 2
+  /** Bumped when the shape changes: 3 added `sentBytes`. */
+  version: 3
   run: RunSummary
   environment: RunEnvironment
   stages: StageRollup[]

@@ -19,6 +19,7 @@ function span(over: Partial<Span> & Pick<Span, 'name'>): Span {
     startedAt: 0,
     endedAt: 1000,
     bytes: 1000,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {},
@@ -238,6 +239,25 @@ it('states that a stage moved bytes without a measurable rate', () => {
   const said = built.verdict.explains.join(' ')
   expect(said).toMatch(/moved bytes but no span yielded a measurable rate/)
   expect(said).not.toMatch(/no span of this stage moved bytes/)
+})
+
+it('states what the destination received beside what the files hold', () => {
+  const built = report([
+    span({ name: 'commit', endedAt: 100_000, bytes: 3000, sentBytes: 9000 })
+  ])
+  expect(built.stages.find((stage) => stage.name === 'commit')?.sentBytes).toBe(
+    9000
+  )
+  expect(built.verdict.explains.join(' ')).toMatch(
+    /the destination received 3\.0× the bytes the files hold/
+  )
+})
+
+it('says nothing about what was sent when nothing measured it', () => {
+  const built = report([
+    span({ name: 'commit', endedAt: 100_000, bytes: 3000 })
+  ])
+  expect(built.verdict.explains.join(' ')).not.toMatch(/received/)
 })
 
 it('states a retried attempt without claiming the stage performed a read', () => {

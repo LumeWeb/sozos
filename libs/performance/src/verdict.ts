@@ -125,6 +125,16 @@ export function verdictFor(
     explains.push(
       `the source delivered ${formatRate(source.bytesPerSecond)} over the same run`
     )
+  // A slab leaves the device as many shards, so a destination that measured what
+  // it sent states more than the files hold. The multiplier is the difference
+  // between a slow uplink and the cost of the layout.
+  const sender = measured
+    .filter((stage) => stage.sentBytes > 0 && stage.bytes > 0)
+    .sort((left, right) => right.sentBytes - left.sentBytes)[0]
+  if (sender && sender.sentBytes > sender.bytes)
+    explains.push(
+      `the destination received ${(sender.sentBytes / sender.bytes).toFixed(1)}× the bytes the files hold`
+    )
   // A stage can hold the run without moving a byte, and a best of zero is not a
   // ceiling it sat below, so that case is stated rather than compared.
   if (ceiling === 0)

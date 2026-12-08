@@ -9,6 +9,7 @@ function span(over: Partial<Span> & Pick<Span, 'name'>): Span {
     startedAt: 1_000.5,
     endedAt: 1_002.25,
     bytes: 300,
+    sentBytes: 0,
     waitOnProducerMs: 0,
     waitOnConsumerMs: 0,
     labels: {},
@@ -30,6 +31,7 @@ it('states an interval as one event with both ends in microseconds', () => {
     args: {
       trace: 'a-file',
       bytes: 300,
+      sentBytes: 0,
       waitOnProducerMs: 0,
       waitOnConsumerMs: 0
     }
