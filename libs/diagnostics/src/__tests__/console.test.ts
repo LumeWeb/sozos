@@ -70,3 +70,14 @@ describe('a secret named before the record was logged', () => {
     expect(printed).not.toContain(appKey)
   })
 })
+
+/**
+ * A record belongs to one line. A logger whose ancestor also names the same sinks
+ * would print every warning twice, which reads as two faults.
+ */
+it('prints one record once when a subtree asked for it', () => {
+  const seen = writes()
+  configureDiagnostics({ spec: 'sozos.persist=debug' })
+  getLogger(['sozos', 'persist']).warning('saved import cannot be read')
+  expect(seen).toHaveLength(1)
+})

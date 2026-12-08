@@ -7,10 +7,9 @@ export const DEFAULT_LEVEL: LogLevel = 'warning'
 /**
  * The logger configs a spec implies, all attached to the same sinks.
  *
- * Every entry names the sinks itself, so the level that decides for a category is
- * the nearest one the spec wrote, rather than whichever ancestor happens to be
- * quieter. The root entry is only there to give a spec that names a subtree
- * somewhere to inherit its sinks from.
+ * Every entry names the sinks itself and overrides what it would inherit, so a
+ * record reaches one line: the level that decides for a category is the nearest one
+ * the spec wrote, rather than whichever ancestor happens to be quieter.
  */
 export function loggersFor(
   spec: string,
@@ -21,13 +20,15 @@ export function loggersFor(
   const loggers: LoggerConfig<string, string>[] = entries.map((entry) => ({
     category: [...entry.category],
     lowestLevel: entry.level,
-    sinks: [...sinks]
+    sinks: [...sinks],
+    parentSinks: 'override'
   }))
   if (!asksForEverything)
     loggers.unshift({
       category: [],
       lowestLevel: DEFAULT_LEVEL,
-      sinks: [...sinks]
+      sinks: [...sinks],
+      parentSinks: 'override'
     })
   // LogTape reports its own troubles — a sink that threw, a filter that did — on
   // `logtape.meta`. Those are only the app's business once they are errors, and a
@@ -36,7 +37,8 @@ export function loggersFor(
     loggers.push({
       category: ['logtape'],
       lowestLevel: 'error',
-      sinks: [...sinks]
+      sinks: [...sinks],
+      parentSinks: 'override'
     })
   return loggers
 }
