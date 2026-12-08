@@ -28,14 +28,24 @@ function downstreamOf(
   const at = STAGE_NAMES.indexOf(name)
   return measured
     .filter((stage) => STAGE_NAMES.indexOf(stage.name) > at)
-    .sort((left, right) => right.seconds - left.seconds)[0]
+    .sort(
+      (left, right) =>
+        STAGE_NAMES.indexOf(left.name) - STAGE_NAMES.indexOf(right.name)
+    )[0]
 }
 
-/** A stage that spent most of the time it held waiting for its consumer. */
+/**
+ * A stage that spent most of its rail time waiting for its consumer.
+ *
+ * The wait is summed over every span, so it is compared with the time those spans
+ * spent on their rails rather than with the interval they cover: on two rails the
+ * merged time is half the rail time, and comparing the two would call a stage
+ * blocked that had barely waited.
+ */
 function blockedDownstream(stage: StageRollup): boolean {
   return (
     stage.waitOnConsumerSeconds > 0 &&
-    stage.waitOnConsumerSeconds > stage.seconds / 2
+    stage.waitOnConsumerSeconds > stage.railSeconds / 2
   )
 }
 
@@ -102,7 +112,7 @@ export function verdictFor(
     )[0]
   if (waiting)
     explains.push(
-      `${waiting.name} waited on it for ${formatSeconds(waiting.waitOnConsumerSeconds)} of the ${formatSeconds(waiting.seconds)} it was open`
+      `${waiting.name} waited on it for ${formatSeconds(waiting.waitOnConsumerSeconds)} across ${formatSeconds(waiting.railSeconds)} on its rails`
     )
   const source = measured
     .filter(
