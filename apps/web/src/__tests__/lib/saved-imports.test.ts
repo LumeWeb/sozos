@@ -586,6 +586,26 @@ it('does not publish a record another pass removed while this one read', async (
   })
 })
 
+it('removes what a record left behind when its header has already gone', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    // A removal that stopped after the header: what is left names a job with no
+    // record, so no row lists it and no other route can clear it.
+    await storage.setItem('transfer-plan:job_a', checkpoint('job_a').plan)
+    await storage.setItem('transfer-item:job_a:00000000', { state: 'pending' })
+    await storage.setItem('preview-consent:job_a', { version: 1 })
+
+    await expect(
+      removeSavedImport(storage, 'job_a', 'discard')
+    ).resolves.toBeUndefined()
+    expect(await storage.getKeys()).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('does not list a record that left the store before it was described', async () => {
   const storage = await createTransferStorage('test')
   const restore = installTestLocks()
