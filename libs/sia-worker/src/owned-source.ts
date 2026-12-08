@@ -1,27 +1,20 @@
 import { STAGE, type Meter } from '@sozos/contracts'
 
 /**
- * How long a hand-off may take before it is worth a span.
+ * How much waiting a stream must do before the hand-off is worth a span.
  *
- * Every pull is a hand-off, and a copy of any size makes tens of thousands of
- * them, so a span per pull makes the report grow with the bytes copied rather
- * than with what went wrong. A pull that arrives promptly is the pipe working;
- * one that waited this long is the main thread stalling the stream, which is what
- * the trace is for. The threshold is one frame at 100 Hz, so a wait it drops is
- * one a person would not have seen.
- */
-export const HANDOFF_STALL_MS = 10
-
-/**
- * How much hand-off waiting a stream may drop before it is worth one summary.
+ * A pull is a hand-off, and a copy of any size makes tens of thousands of them, so
+ * a span per pull grows the report with the chunks copied rather than with what the
+ * run did. Gating a single pull cannot tell the two apart either: the wait is the
+ * page's stream delivering a slab, which on a remote source is the provider's
+ * latency, so every slab of a slow file would clear any per-pull threshold and
+ * bring the growth back.
  *
- * A hand-off under the stall threshold is not an event, but a main thread that is
- * a few milliseconds late on every pull holds a large copy for minutes, and a
- * report that kept nothing would call that run fine. The dropped waits are summed
- * and, once they add up to this much, stated as one span on the stream so the
- * artifact stays bounded by files rather than by chunks.
+ * The waits are summed over the stream instead, and a stream that spent this long
+ * waiting states it as one span. The number answers what the hand-off cost; why it
+ * cost that is the page's read span, which measures the same wait from its side.
  */
-export const HANDOFF_SUMMARY_MS = 100
+export const HANDOFF_REPORT_MS = 100
 /** A receiver's transferred-stream cancel ACK can precede the original producer's cancellation.
  * Keep the sender's reader until its read and cancellation promises settle.
  */
@@ -33,20 +26,20 @@ export function ownSource(
 ) {
   const reader = data.getReader()
   let pending: Promise<ReadableStreamReadResult<Uint8Array>> | undefined
-  /** Waiting this stream did not keep a span for, which a summary may state. */
-  let droppedWaitsMs = 0
-  let summarised = false
-  const summarise = (): void => {
-    if (summarised || droppedWaitsMs < HANDOFF_SUMMARY_MS) return
-    summarised = true
+  /** Waiting this stream did, which one span states once it is worth stating. */
+  let waitedMs = 0
+  let reported = false
+  const report = (): void => {
+    if (reported || waitedMs < HANDOFF_REPORT_MS) return
+    reported = true
     const summary = meter?.begin(
       STAGE.slabHandoff,
       {},
       trace ? { trace } : undefined
     )
-    // The bytes are already the file's elsewhere, so a summary states the wait it
+    // The bytes are already the file's elsewhere, so this states the wait it
     // stands for and nothing it would double.
-    summary?.waitedOnProducer(droppedWaitsMs)
+    summary?.waitedOnProducer(waitedMs)
     summary?.end()
   }
   let settlement: Promise<void> | undefined
@@ -71,8 +64,8 @@ export function ownSource(
         await pending?.catch(() => {})
         release()
         // A cancelled stream still waited for what it read, and a run with a
-        // latency it dropped is worth stating once even when the copy stopped.
-        summarise()
+        // latency worth stating is worth stating even when the copy stopped.
+        report()
       }
     })
     return settlement
@@ -87,16 +80,9 @@ export function ownSource(
       },
       async pull(value) {
         if (stopped) return
-        // One span per hand-off: how long this side waited for the next buffer,
-        // and the bytes it took. A stall here is the main thread's to explain.
-        // One clock with the span's own interval: a wall clock can step or be
-        // coarsened, which would decide the gate on a different ruler.
+        // The one clock the spans are measured on: a wall clock can step or be
+        // coarsened, and this wait is added to what the stream reports.
         const askedAt = performance.now()
-        const handoff = meter?.begin(
-          STAGE.slabHandoff,
-          {},
-          trace ? { trace } : undefined
-        )
         let carried = false
         pending = reader.read()
         try {
@@ -104,10 +90,9 @@ export function ownSource(
           if (stopped) return
           if (part.done) {
             release()
-            summarise()
+            report()
             value.close()
           } else {
-            handoff?.move(part.value.byteLength)
             value.enqueue(part.value)
             carried = true
           }
@@ -115,19 +100,8 @@ export function ownSource(
           value.error(error)
           await settle(error).catch(() => {})
         } finally {
-          // A pull that found the end carried nothing, and a zero-byte hand-off
-          // in the report would move the percentiles without saying anything. The
-          // rest of the pulls are dropped unless they stalled: see
-          // HANDOFF_STALL_MS.
-          const waited = performance.now() - askedAt
-          if (carried) {
-            if (waited >= HANDOFF_STALL_MS) {
-              // The wait is for the producer to hand a buffer over, so it is a
-              // producer wait.
-              handoff?.waitedOnProducer(waited)
-              handoff?.end()
-            } else droppedWaitsMs += waited
-          }
+          // A pull that found the end carried nothing, so it waited for no bytes.
+          if (carried) waitedMs += performance.now() - askedAt
         }
       },
       cancel: settle

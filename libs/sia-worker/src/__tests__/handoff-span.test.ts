@@ -53,22 +53,11 @@ it('keeps no span for a hand-off that arrived without waiting', async () => {
   expect(spans).toEqual([])
 })
 
-it('keeps the one hand-off that stalled, and states the wait it cost', async () => {
+it('states what one stream waited, once, when it waited long enough', async () => {
   const profile = createProfile({ log: false })
-  let pulled = 0
-  const stalling = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      pulled += 1
-      if (pulled === 2) await delay(40)
-      if (pulled > 2) {
-        controller.close()
-        return
-      }
-      controller.enqueue(new Uint8Array([1]))
-    }
-  })
+  const slowRemote = source([[1], [2], [3], [4], [5], [6]])
   const owned = ownSource(
-    stalling,
+    slowRemote,
     new AbortController().signal,
     profile,
     'file-id'
@@ -82,18 +71,15 @@ it('keeps the one hand-off that stalled, and states the wait it cost', async () 
   const spans = profile
     .spans()
     .filter((span) => span.name === STAGE.slabHandoff)
+  // Six slabs of twenty milliseconds let a per-pull threshold keep six spans, and
+  // a remote file would keep one per slab however slow it was. The stream states
+  // the wait it spent once, and the bytes it carried are already the file's.
   expect(spans).toHaveLength(1)
-  expect(spans[0]?.bytes).toBe(1)
-  // The wait was for the producer to hand a buffer over, so it is a producer
-  // wait, and it cannot be longer than the interval the span measured.
-  expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(30)
-  expect(spans[0]!.waitOnProducerMs).toBeLessThanOrEqual(
-    spans[0]!.endedAt - spans[0]!.startedAt
-  )
-  expect(spans[0]?.waitOnConsumerMs).toBe(0)
+  expect(spans[0]?.bytes).toBe(0)
+  expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
 })
 
-it('keeps one summary for waits that never reach the stall threshold', async () => {
+it('sums waits that never reach the report threshold on their own', async () => {
   const profile = createProfile({ log: false })
   let pulled = 0
   const slowButShort = new ReadableStream<Uint8Array>({
@@ -120,20 +106,19 @@ it('keeps one summary for waits that never reach the stall threshold', async () 
     const part = await reader.read()
     if (part.done) break
   }
-  const spans = profile
+  const stated = profile
     .spans()
-    .filter((span) => span.name === STAGE.slabHandoff)
+    .filter((span) => span.name === STAGE.slabHandoff && span.bytes === 0)
   // Sixty pulls of a few milliseconds each held the stream for far longer than
-  // one frame, and a report that kept nothing would say the main thread was fine.
-  expect(spans).toHaveLength(1)
-  expect(spans[0]?.bytes).toBe(0)
-  expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
+  // one frame, and a report that kept nothing would say the hand-off was free.
+  expect(stated).toHaveLength(1)
+  expect(stated[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
 })
 
-it('records each hand-off with the bytes it took and the wait for them', async () => {
+it('states a stream’s waiting on the file the hand-off belongs to', async () => {
   const profile = createProfile({ log: false })
   const owned = ownSource(
-    source([[1, 2], [3]]),
+    source([[1, 2], [3], [4], [5], [6]]),
     new AbortController().signal,
     profile,
     'file-id'
@@ -144,10 +129,12 @@ it('records each hand-off with the bytes it took and the wait for them', async (
     const part = await reader.read()
     if (part.done) break
   }
-  const spans = profile.spans().filter((span) => span.name === 'slab-handoff')
-  expect(spans.map((span) => span.bytes)).toEqual([2, 1])
-  expect(spans.every((span) => span.trace === 'file-id')).toBe(true)
-  // The fake waits twenty milliseconds per chunk, so each span waited a real
-  // fraction of that. The bound is loose because a timer may fire early by a tick.
-  expect(spans.every((span) => span.endedAt - span.startedAt >= 15)).toBe(true)
+  const spans = profile
+    .spans()
+    .filter((span) => span.name === STAGE.slabHandoff)
+  expect(spans).toHaveLength(1)
+  expect(spans[0]?.trace).toBe('file-id')
+  // Six pulls of twenty milliseconds reach the report threshold together, so the
+  // file says what its hand-off cost without a span per slab.
+  expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
 })
