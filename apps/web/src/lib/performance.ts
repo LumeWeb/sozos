@@ -238,6 +238,39 @@ export function finishPerfRun(): void {
   )
 }
 
+/**
+ * Whether this tab has a finished, measured run to hand over.
+ *
+ * A run is offered once it has ended, so the file states the run that prompted the
+ * press and not a preview pass that follows it.
+ */
+export function hasPerfReport(): boolean {
+  return ended !== undefined
+}
+
+/**
+ * Writes the run as one file: the trace a profiler opens, with the report beside it.
+ *
+ * The format is the one Chrome and Perfetto read, so no reader is invented, and the
+ * file stays on the machine that asked for it.
+ */
+export function downloadPerfReport(): void {
+  if (!ended) return
+  const file = {
+    traceEvents: traceFor(ended.spans).traceEvents,
+    report: ended.report
+  }
+  const blob = new Blob([JSON.stringify(file, null, 2)], {
+    type: 'application/json'
+  })
+  const url = URL.createObjectURL(blob)
+  const anchor = globalThis.document.createElement('a')
+  anchor.href = url
+  anchor.download = 'sozos-perf.json'
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
 /** Collection for this tab starts over, so the next run is measured alone. */
 export function resetPerf(): void {
   profile?.reset()
@@ -264,26 +297,7 @@ export function installPerf(): void {
   const target = globalThis as unknown as Record<string, PerfHandle>
   target['__sozosPerf'] = {
     report: perfReport,
-    download() {
-      const report = perfReport()
-      if (!report) return
-      // The file is a trace a profiler opens, with the report beside it: the
-      // format is the one Chrome and Perfetto read, so no reader is invented.
-      const file = {
-        traceEvents: traceFor(ended?.spans ?? profile?.spans() ?? [])
-          .traceEvents,
-        report
-      }
-      const blob = new Blob([JSON.stringify(file, null, 2)], {
-        type: 'application/json'
-      })
-      const url = URL.createObjectURL(blob)
-      const anchor = globalThis.document.createElement('a')
-      anchor.href = url
-      anchor.download = 'sozos-perf.json'
-      anchor.click()
-      URL.revokeObjectURL(url)
-    },
+    download: downloadPerfReport,
     reset: resetPerf
   }
 }

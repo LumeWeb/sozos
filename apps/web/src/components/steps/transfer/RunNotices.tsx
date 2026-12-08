@@ -18,7 +18,8 @@ export function RunNotices({
   migrationError,
   unknown,
   blockFailure,
-  onStartAnother
+  onStartAnother,
+  onDownloadReport
 }: {
   phase: RunPhase
   importCount: number
@@ -26,6 +27,8 @@ export function RunNotices({
   unknown: number
   blockFailure: { count: number; itemIds: string[] } | undefined
   onStartAnother: () => void
+  /** Present when this tab measured the run, so there is a report to hand over. */
+  onDownloadReport?: (() => void) | undefined
 }) {
   const nothing = phase === RunPhase.Nothing
   // Every end of a run offers the next one, not only the good one: a person whose
@@ -91,6 +94,13 @@ export function RunNotices({
           <Button variant="soft" size="app" onClick={onStartAnother}>
             Start another import
           </Button>
+          {/* The report answers for the run that just ended, so it is offered
+              where that run ends rather than in a screen of its own. */}
+          {onDownloadReport && (
+            <Button variant="plain" size="app" onClick={onDownloadReport}>
+              Download performance report
+            </Button>
+          )}
         </div>
       )}
     </>

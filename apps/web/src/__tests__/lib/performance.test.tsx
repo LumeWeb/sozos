@@ -14,7 +14,9 @@ vi.mock('@sozos/diagnostics', async (importOriginal) => {
 import {
   beginPerfRun,
   collecting,
+  downloadPerfReport,
   finishPerfRun,
+  hasPerfReport,
   installPerf,
   notePerfIndexer,
   activeMeter,
@@ -116,6 +118,44 @@ it('answers with the finished run, not with what ran after it', () => {
 
   expect(perfReport()).toEqual(finished)
   expect(perfReport()?.destination.indexer).toBe('indexer.invalid')
+})
+
+it('hands over a run it measured, and nothing before or after one', () => {
+  askForIt()
+  expect(hasPerfReport()).toBe(false)
+  beginPerfRun()
+  perfMeter().begin('commit', {}, { trace: 'a-file' }).end()
+  expect(hasPerfReport()).toBe(false)
+  finishPerfRun()
+  expect(hasPerfReport()).toBe(true)
+  // A second run starts over, so the report of the first is not on offer.
+  beginPerfRun()
+  expect(hasPerfReport()).toBe(false)
+})
+
+it('writes the file from a press, not only from the console', async () => {
+  askForIt()
+  beginPerfRun()
+  perfMeter().begin('file', { adapter: 'drive' }, { trace: 'a-file' }).end()
+  finishPerfRun()
+
+  const made: Blob[] = []
+  const realUrl = URL.createObjectURL
+  URL.createObjectURL = (blob: Blob) => {
+    made.push(blob)
+    return 'blob:sozos-perf'
+  }
+  try {
+    downloadPerfReport()
+  } finally {
+    URL.createObjectURL = realUrl
+  }
+  const parsed = JSON.parse((await made[0]!.text()) as string) as {
+    report: { version: number }
+    traceEvents: unknown[]
+  }
+  expect(parsed.report.version).toBe(1)
+  expect(parsed.traceEvents.length).toBeGreaterThan(0)
 })
 
 it('states the run total rather than the largest stage', () => {

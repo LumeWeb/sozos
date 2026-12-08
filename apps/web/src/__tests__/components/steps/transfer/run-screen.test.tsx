@@ -11,6 +11,12 @@ import {
   type FileResource
 } from '@sozos/contracts'
 import { TransferProgress } from '@/components/steps/transfer/TransferProgress'
+import {
+  beginPerfRun,
+  finishPerfRun,
+  perfMeter,
+  resetPerf
+} from '@/lib/performance'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 
@@ -98,7 +104,16 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks()
+  resetPerf()
 })
+
+/** A measured run behind the screen, as a tab with `?perf=1` leaves one. */
+function measured() {
+  window.history.replaceState({}, '', '/?perf=1')
+  beginPerfRun()
+  perfMeter().begin('file', { adapter: 'drive' }, { trace: 'a-file' }).end()
+  finishPerfRun()
+}
 
 it('renders the run that a finished snapshot describes, not an empty card', async () => {
   const { container } = await render(
@@ -126,4 +141,34 @@ it('renders the run that a finished snapshot describes, not an empty card', asyn
     .element(page.getByText(/Keep this tab open/))
     .not.toBeInTheDocument()
   expect(container.querySelector('[data-slot="region-swap"]')).toBeTruthy()
+})
+
+/**
+ * The report answers for the run that just ended, so it is offered where that run
+ * ends — and a tab that was not measuring is not offered a file it cannot make.
+ */
+it('offers the finished run’s report to a tab that measured it', async () => {
+  measured()
+  await render(
+    <MemoryRouter>
+      <TransferProgress />
+    </MemoryRouter>
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .toBeVisible()
+})
+
+it('offers nothing to a tab that was not measuring', async () => {
+  await render(
+    <MemoryRouter>
+      <TransferProgress />
+    </MemoryRouter>
+  )
+  await expect
+    .element(page.getByRole('button', { name: 'Download performance report' }))
+    .not.toBeInTheDocument()
+  await expect
+    .element(page.getByRole('button', { name: 'Start another import' }))
+    .toBeVisible()
 })

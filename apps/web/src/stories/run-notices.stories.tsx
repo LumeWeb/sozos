@@ -29,6 +29,12 @@ type Story = StoryObj<typeof meta>
 // Every file landed; there is nothing to say and nothing to press.
 export const EverythingLanded: Story = {}
 
+// The tab was measuring, so the run it just finished can be handed over as a file
+// beside the next import.
+export const AFinishedRunThatWasMeasured: Story = {
+  args: { onDownloadReport: () => {} }
+}
+
 // A commit failed for the group it carried, so the count is files.
 export const ABlockThatFailed: Story = {
   args: {
