@@ -154,12 +154,14 @@ export function perfMeter(): Meter {
 export function beginPerfRun(): void {
   // One run is measured alone: spans from an earlier copy and from a preview pass
   // would otherwise answer for a copy they were not part of, and a report left by
-  // the last run must not answer for this one when this one is not measured at all.
+  // the last run must not answer for this one.
+  //
+  // The clock starts here whether or not anything is measuring, because a spec that
+  // asks for this category while the copy runs can turn collection on late, and a
+  // report of that run still states the run's length rather than zero.
   profile?.reset()
-  startedAt = undefined
-  ended = undefined
-  if (!activeMeter()) return
   startedAt = Date.now()
+  ended = undefined
 }
 
 function environment() {

@@ -119,6 +119,24 @@ it('answers with the finished run, not with what ran after it', () => {
   expect(perfReport()?.destination.indexer).toBe('indexer.invalid')
 })
 
+it('states the run’s own length when measurement begins mid-copy', async () => {
+  // Nothing was measuring when the copy began.
+  beginPerfRun()
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  // A spec that asks for this category turns collection on while the copy runs, so
+  // the first span arrives long after the run started.
+  window.localStorage.setItem('sozos:log', 'sozos.perf=debug')
+  try {
+    perfMeter().begin('commit', {}, { trace: 'a-file' }).end()
+    expect(finishPerfRun()).toBe(true)
+    // A zero-length run beside a trace that draws a run is a report that lies about
+    // the run it is handed over with.
+    expect(perfReport()?.run.seconds).toBeGreaterThan(0)
+  } finally {
+    window.localStorage.removeItem('sozos:log')
+  }
+})
+
 it('answers for the run that just ended, not the one before it', () => {
   askForIt()
   beginPerfRun()
