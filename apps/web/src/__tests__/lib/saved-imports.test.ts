@@ -586,6 +586,49 @@ it('does not publish a record another pass removed while this one read', async (
   })
 })
 
+it('does not list a record that left the store before it was described', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    await writeFixture(storage, checkpoint('job_a'))
+    // The removal lands after the list reads the keys, so the row would describe a
+    // record that is not there and offer a removal that removes nothing.
+    let removed = false
+    const racing: Storage = {
+      ...storage,
+      async getKeys(...args) {
+        const keys = await storage.getKeys(...args)
+        if (!removed) {
+          removed = true
+          await storage.removeItem(headerKey('job_a'))
+        }
+        return keys
+      }
+    }
+
+    expect(await listSavedImports(racing)).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('removes nothing and refuses nothing when the record has already gone', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    // A press that arrives after the record left: there is nothing to remove, and
+    // an error would tell a person their action failed when it had no work left.
+    await expect(
+      removeSavedImport(storage, 'job_a', 'discard')
+    ).resolves.toBeUndefined()
+    expect(await storage.getKeys()).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('lists every saved import, including unreadable entries, without deleting or activating one', async () => {
   const storage = await createTransferStorage('test')
   await writeFixture(storage, checkpoint('first'))

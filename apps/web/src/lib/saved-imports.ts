@@ -72,13 +72,12 @@ export type SavedImportRow = {
 async function readSavedImport(
   storage: Storage,
   id: string
-): Promise<TransferCheckpoint & { plan: ByteTransferPlan }> {
+): Promise<(TransferCheckpoint & { plan: ByteTransferPlan }) | null> {
   const checkpoint = await readStoredCheckpoint(storage, id)
-  if (!checkpoint)
-    // The id was listed from a key this pass could still see, and the record it
-    // named has gone since. Saying which of the two happened is the difference
-    // between a report a person can act on and one that reads as a refusal.
-    throw new Error('This saved record is no longer in this browser')
+  // The id came from a key the caller could still see, and the record it named has
+  // gone since. Nothing here can be described, so the caller drops the id rather
+  // than publishing a row about a record that is not there.
+  if (!checkpoint) return null
   const plan = checkpoint.plan
   if (plan.mechanism !== 'bytes')
     // The other mechanism points at objects the destination already holds. This
@@ -255,12 +254,17 @@ async function describeSavedImport(
   storage: Storage,
   id: string,
   evidence: ReturnType<typeof previewEvidence>
-): Promise<SavedImportRow> {
+): Promise<SavedImportRow | null> {
   const linkedPreviews = (checkpoint: TransferCheckpoint) =>
     evidence.linked(checkpoint)
   let checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
   try {
-    checkpoint = await readSavedImport(storage, id)
+    const read = await readSavedImport(storage, id)
+    if (!read) {
+      log.debug('saved import {id} left before it could be described', { id })
+      return null
+    }
+    checkpoint = read
   } catch (error) {
     log.warning('saved import {id} cannot be read: {message}', {
       id,
@@ -382,14 +386,16 @@ export async function listSavedImports(
   )
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
-  for (const key of keys)
-    rows.push(
-      await describeSavedImport(
-        storage,
-        key.slice('transfer:'.length),
-        evidence
-      )
+  for (const key of keys) {
+    const row = await describeSavedImport(
+      storage,
+      key.slice('transfer:'.length),
+      evidence
     )
+    // A record that left between the key list and its own read is not an import
+    // this browser holds, so it gets no row.
+    if (row) rows.push(row)
+  }
   /* oxlint-enable no-await-in-loop */
   const unreadable = rows.filter((row) => row.status === 'unreadable').length
   log.info('read {records} saved import(s), {unreadable} of them unreadable', {
@@ -435,6 +441,14 @@ export async function discardUnreadableImport(
         )
       )
     )
+    // The record left before the press could describe it, so there is nothing to
+    // remove and nothing to refuse.
+    if (!row) {
+      log.debug('nothing to discard for {id}: the record has already left', {
+        id
+      })
+      return
+    }
     if (!row.canDiscard)
       throw new Error(
         row.unreadableReason
