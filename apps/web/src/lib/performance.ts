@@ -191,9 +191,13 @@ export function perfReport(): PerformanceReport | undefined {
   // A finished run keeps the report it produced, so a download after previews or
   // after a second copy answers for the copy that prompted it.
   if (ended) return ended.report
-  if (!profile) return undefined
-  const spans = profile.spans()
+  const spans = profile?.spans() ?? []
   if (!spans.length) return undefined
+  return reportOf(spans)
+}
+
+/** The report those spans state, so one snapshot answers for one document. */
+function reportOf(spans: readonly Span[]): PerformanceReport {
   const seconds = startedAt ? (Date.now() - startedAt) / 1000 : 0
   const moved = runFiles(spans)
   // A run without a file span is stated by the largest stage, because stages
@@ -222,13 +226,18 @@ export function perfReport(): PerformanceReport | undefined {
   })
 }
 
-/** One line at the end of a run, naming the stage that held the time. */
-export function finishPerfRun(): void {
+/**
+ * One line at the end of a run, naming the stage that held the time.
+ *
+ * Answers whether the run left a report, so the screen that offers it reads a value
+ * React can see rather than the module's own state.
+ */
+export function finishPerfRun(): boolean {
   // The spans are frozen with the report, because the file this run writes holds
   // both: a trace taken later would draw a run the report does not state.
   const measured = profile?.spans() ?? []
   const report = perfReport()
-  if (!report) return
+  if (!report) return false
   ended = { report, spans: [...measured] }
   const { limiter, share, alsoHeld } = report.verdict
   log.info(
@@ -236,16 +245,7 @@ export function finishPerfRun(): void {
       alsoHeld ? `, with ${alsoHeld} close behind` : ''
     } across ${report.run.files} file(s) and ${report.run.bytes} bytes`
   )
-}
-
-/**
- * Whether this tab has a finished, measured run to hand over.
- *
- * A run is offered once it has ended, so the file states the run that prompted the
- * press and not a preview pass that follows it.
- */
-export function hasPerfReport(): boolean {
-  return ended !== undefined
+  return true
 }
 
 /**
@@ -255,10 +255,14 @@ export function hasPerfReport(): boolean {
  * file stays on the machine that asked for it.
  */
 export function downloadPerfReport(): void {
-  if (!ended) return
+  // One snapshot answers for one document: the trace and the report inside it must
+  // state the same spans, or a profiler draws a run the report does not describe.
+  const spans = ended?.spans ?? profile?.spans() ?? []
+  const report = ended?.report ?? (spans.length ? reportOf(spans) : undefined)
+  if (!report) return
   const file = {
-    traceEvents: traceFor(ended.spans).traceEvents,
-    report: ended.report
+    traceEvents: traceFor(spans).traceEvents,
+    report
   }
   const blob = new Blob([JSON.stringify(file, null, 2)], {
     type: 'application/json'
@@ -267,8 +271,14 @@ export function downloadPerfReport(): void {
   const anchor = globalThis.document.createElement('a')
   anchor.href = url
   anchor.download = 'sozos-perf.json'
+  // A press is followed by a read: the anchor is in the document so the browser
+  // treats it as one, and the address is dropped in a later task, after the file
+  // has been taken from it.
+  anchor.style.display = 'none'
+  globalThis.document.body.append(anchor)
   anchor.click()
-  URL.revokeObjectURL(url)
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 /** Collection for this tab starts over, so the next run is measured alone. */

@@ -34,10 +34,21 @@ export type TransferItemResults = Awaited<
 export interface RunReport {
   progress: TransferProgress | null
   plan: ByteTransferPlan | null
+  /**
+   * Whether the run left a report of its own.
+   *
+   * Set where the run ends, so a screen reads what React holds rather than asking
+   * the measurement module during a render.
+   */
+  measured: boolean
 }
 
 /** No copy has reported, or the report of the last one is spent. */
-export const NO_REPORT: RunReport = { progress: null, plan: null }
+export const NO_REPORT: RunReport = {
+  progress: null,
+  plan: null,
+  measured: false
+}
 
 /** How long a cancel waits for the commit it started to settle. */
 export const CANCEL_WAIT_TICKS = 600
@@ -245,7 +256,11 @@ export function useMigrationRun(options: {
         setSelectedFiles(
           checkpoint.plan.items.map((item) => item.selection.file)
         )
-        publishReport({ progress: checkpoint.progress, plan: null })
+        publishReport({
+          progress: checkpoint.progress,
+          plan: null,
+          measured: false
+        })
         setTransferJobId(null)
         setMigrationError(null)
         setIsPreviewResuming(previewsOnly)
@@ -357,7 +372,8 @@ export function useMigrationRun(options: {
           plan:
             snapshot.plan.mechanism === PlanMechanism.Bytes
               ? snapshot.plan
-              : latestReport.current.plan
+              : latestReport.current.plan,
+          measured: latestReport.current.measured
         })
         if (snapshot.warning) setMigrationError(snapshot.warning)
       })
@@ -369,12 +385,22 @@ export function useMigrationRun(options: {
       if (storage && !isResuming && chosePreviews)
         await storage.setItem(`preview-consent:${initial.id}`, { version: 1 })
       beginPerfRun()
+      publishReport({ ...latestReport.current, measured: false })
+      // The answer is published where the run ends, whichever way it ends: a copy
+      // that threw is the one somebody most wants a report of, and its spans are
+      // still there to write one from.
       const results = isPreviewResuming
         ? []
-        : await coordinator.executeBytes(initial, source, target)
-      // The run is over, so the line that says where its time went belongs here,
-      // before the screen moves on to previews.
-      finishPerfRun()
+        : await coordinator
+            .executeBytes(initial, source, target)
+            .finally(() => {
+              // The run is over, so the line that says where its time went belongs
+              // here, before the screen moves on to previews.
+              publishReport({
+                ...latestReport.current,
+                measured: finishPerfRun()
+              })
+            })
       // A resumed import keeps whatever it decided when it started; a fresh one
       // follows the choice on the review screen.
       const wantsPreviews =

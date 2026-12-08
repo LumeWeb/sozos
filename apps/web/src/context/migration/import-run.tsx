@@ -7,6 +7,8 @@ import type { RunReport } from './run'
 /** What a screen watching a copy reads: its progress, and the plan it holds. */
 export interface ImportRunValue {
   progress: TransferProgress | null
+  /** Whether the run behind this report left a report of its own to hand over. */
+  measured: boolean
   /**
    * The plan as the copy reports it. Before the first report this is the plan
    * that was reviewed, so the screen has something to show while it waits.
@@ -51,6 +53,7 @@ export function ImportRunProvider({
     <ImportRunContext.Provider
       value={{
         progress: current ? report.progress : null,
+        measured: current && report.measured,
         migrationPlan: current ? (report.plan ?? reviewedPlan) : reviewedPlan
       }}
     >

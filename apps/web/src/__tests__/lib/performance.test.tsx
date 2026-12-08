@@ -16,7 +16,6 @@ import {
   collecting,
   downloadPerfReport,
   finishPerfRun,
-  hasPerfReport,
   installPerf,
   notePerfIndexer,
   activeMeter,
@@ -120,17 +119,54 @@ it('answers with the finished run, not with what ran after it', () => {
   expect(perfReport()?.destination.indexer).toBe('indexer.invalid')
 })
 
-it('hands over a run it measured, and nothing before or after one', () => {
+it('answers whether a run left a report, from the run’s own end', () => {
   askForIt()
-  expect(hasPerfReport()).toBe(false)
   beginPerfRun()
   perfMeter().begin('commit', {}, { trace: 'a-file' }).end()
-  expect(hasPerfReport()).toBe(false)
-  finishPerfRun()
-  expect(hasPerfReport()).toBe(true)
-  // A second run starts over, so the report of the first is not on offer.
+  // The answer is the freeze: a run that threw still ends here, so a copy that
+  // stopped early is answered the same way as one that finished.
+  expect(finishPerfRun()).toBe(true)
+  // A second run starts over, and has nothing to hand over yet.
   beginPerfRun()
-  expect(hasPerfReport()).toBe(false)
+  expect(finishPerfRun()).toBe(false)
+})
+
+/** The object URLs the browser was told to drop, in the order it was told. */
+const dropped: string[] = []
+
+it('hands the file over before dropping the address it was read from', async () => {
+  askForIt()
+  beginPerfRun()
+  perfMeter().begin('file', { adapter: 'drive' }, { trace: 'a-file' }).end()
+  finishPerfRun()
+
+  const made: Blob[] = []
+  const realUrl = URL.createObjectURL
+  const realRevoke = URL.revokeObjectURL
+  const duringClick: { attached: boolean; dropped: number }[] = []
+  const realClick = HTMLAnchorElement.prototype.click
+  URL.createObjectURL = (blob: Blob) => {
+    made.push(blob)
+    return 'blob:sozos-perf'
+  }
+  dropped.length = 0
+  URL.revokeObjectURL = (url: string) => {
+    dropped.push(url)
+  }
+  HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    // A browser reads the blob after the handler returns, so the address has to
+    // outlive the press and the anchor has to be in the document it is pressed in.
+    duringClick.push({ attached: this.isConnected, dropped: dropped.length })
+  }
+  try {
+    downloadPerfReport()
+    await vi.waitFor(() => expect(dropped).toContain('blob:sozos-perf'))
+  } finally {
+    URL.createObjectURL = realUrl
+    URL.revokeObjectURL = realRevoke
+    HTMLAnchorElement.prototype.click = realClick
+  }
+  expect(duringClick).toEqual([{ attached: true, dropped: 0 }])
 })
 
 it('writes the file from a press, not only from the console', async () => {
@@ -156,6 +192,40 @@ it('writes the file from a press, not only from the console', async () => {
   }
   expect(parsed.report.version).toBe(1)
   expect(parsed.traceEvents.length).toBeGreaterThan(0)
+})
+
+it('writes one file from a run that ended early, stating that run alone', async () => {
+  askForIt()
+  beginPerfRun()
+  const file = perfMeter().begin(
+    'file',
+    { adapter: 'drive' },
+    { trace: 'a-file' }
+  )
+  file.move(1000)
+  file.end()
+
+  const made: Blob[] = []
+  const realUrl = URL.createObjectURL
+  URL.createObjectURL = (blob: Blob) => {
+    made.push(blob)
+    return 'blob:sozos-perf'
+  }
+  try {
+    downloadPerfReport()
+  } finally {
+    URL.createObjectURL = realUrl
+  }
+  const parsed = JSON.parse((await made[0]!.text()) as string) as {
+    report: { run: { files: number; bytes: number } }
+    traceEvents: { name: string; ph: string }[]
+  }
+  expect(parsed.report.run).toMatchObject({ files: 1, bytes: 1000 })
+  expect(
+    parsed.traceEvents
+      .filter((event) => event.ph === 'X')
+      .map((event) => event.name)
+  ).toEqual(['file'])
 })
 
 it('states the run total rather than the largest stage', () => {

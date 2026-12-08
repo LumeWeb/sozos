@@ -67,11 +67,12 @@ function registry() {
 }
 
 function Probe({ renders }: { renders?: { count: number } }) {
-  const { progress, migrationPlan } = useImportRun()
+  const { progress, migrationPlan, measured } = useImportRun()
   if (renders) renders.count++
   return (
     <p>
       {migrationPlan?.id ?? 'no plan'}|{progress?.completedCount ?? 'no report'}
+      {measured ? '|report to hand over' : ''}
     </p>
   )
 }
@@ -86,7 +87,11 @@ describe('the copy reporting to a screen that watches it', async () => {
     )
     await expect.element(page.getByText('job-1|no report')).toBeVisible()
     act(() => {
-      runs.publish({ progress: REPORT, plan: { ...PLAN, id: 'job-1' } })
+      runs.publish({
+        progress: REPORT,
+        plan: { ...PLAN, id: 'job-1' },
+        measured: false
+      })
     })
     await expect.element(page.getByText('job-1|2')).toBeVisible()
   })
@@ -101,14 +106,14 @@ describe('the copy reporting to a screen that watches it', async () => {
     )
     const settled = renders.count
     act(() => {
-      runs.publish({ progress: REPORT, plan: PLAN })
+      runs.publish({ progress: REPORT, plan: PLAN, measured: false })
     })
     expect(renders.count).toBeGreaterThan(settled)
     const reported = renders.count
     act(() => {
       // A report is a fresh value each time the copy hands one over, even when the
       // numbers have not moved.
-      runs.publish({ progress: { ...REPORT }, plan: PLAN })
+      runs.publish({ progress: { ...REPORT }, plan: PLAN, measured: false })
     })
     // A second report of the same numbers is still a report: it arrives from the
     // copy, and this provider does not decide whether the copy had news.
@@ -123,7 +128,7 @@ describe('the copy reporting to a screen that watches it', async () => {
       </ImportRunProvider>
     )
     act(() => {
-      runs.publish({ progress: REPORT, plan: PLAN })
+      runs.publish({ progress: REPORT, plan: PLAN, measured: false })
     })
     await expect.element(page.getByText('job-1|2')).toBeVisible()
     // The person changes the selection, so a second plan is prepared while the
@@ -151,7 +156,7 @@ describe('the copy reporting to a screen that watches it', async () => {
       </ImportRunProvider>
     )
     act(() => {
-      runs.publish({ progress: REPORT, plan: PLAN })
+      runs.publish({ progress: REPORT, plan: PLAN, measured: false })
     })
     await first.unmount()
     await render(
@@ -161,4 +166,29 @@ describe('the copy reporting to a screen that watches it', async () => {
     )
     await expect.element(page.getByText('job-1|2')).toBeVisible()
   })
+})
+
+/**
+ * The screen is offered the report from what the run published, so the offer is a
+ * value React re-renders for rather than a question asked of the measurement module
+ * during a render.
+ */
+it('carries whether the run left a report to hand over', async () => {
+  const runs = registry()
+  await render(
+    <ImportRunProvider subscribe={runs.subscribe} reviewedPlan={PLAN}>
+      <Probe />
+    </ImportRunProvider>
+  )
+  await expect.element(page.getByText('job-1|no report')).toBeVisible()
+  act(() => {
+    runs.publish({ progress: REPORT, plan: PLAN, measured: false })
+  })
+  await expect.element(page.getByText('job-1|2')).toBeVisible()
+  act(() => {
+    runs.publish({ progress: REPORT, plan: PLAN, measured: true })
+  })
+  await expect
+    .element(page.getByText('job-1|2|report to hand over'))
+    .toBeVisible()
 })
