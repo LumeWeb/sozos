@@ -1142,3 +1142,63 @@ it('keeps the pass going when the re-read after a failure cannot be answered', a
     await storage.dispose()
   }
 })
+
+/**
+ * A record holding a reference plan reads without error, and the list cannot resume,
+ * cancel or forget it. The route that removes a record the list cannot read is the
+ * only way it can leave, so it must not be the one route that refuses.
+ */
+it('removes a record it cannot act on, with the route that offers removal', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    // Objects pointed at rather than bytes sent: a plan from a build that copied
+    // by reference, which this one cannot resume, cancel or forget.
+    const record = checkpoint('pointed')
+    const plan = {
+      id: 'pointed',
+      mechanism: PlanMechanism.Reference,
+      source: record.plan.source,
+      destination: record.plan.destination,
+      createdAt: 1,
+      updatedAt: 1,
+      itemCount: 1,
+      totalSize: 10,
+      items: [
+        {
+          id: 'item',
+          state: ItemState.Pending,
+          retryCount: 0,
+          selection: {
+            kind: SelectionKind.Object,
+            object: { objectId: 'object', size: 10, metadata: [] },
+            policy: {
+              metadata: { kind: 'preserve' },
+              conflict: 'allow-native-upsert'
+            }
+          }
+        }
+      ]
+    }
+    await writeStoredCheckpoint(storage, {
+      plan: plan as never,
+      status: ExecutionStatus.Paused,
+      savedAt: 1,
+      writePlan: true,
+      dirty: [0]
+    })
+
+    const row = (await listSavedImports(storage)).find(
+      (each) => each.id === 'pointed'
+    )!
+    expect(row.status).toBe('unreadable')
+    expect(row.canDiscard).toBe(true)
+
+    const readable = await import('@/lib/saved-imports')
+    await readable.discardUnreadableImport(storage, 'pointed')
+    expect(await storage.hasItem('transfer:pointed')).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})

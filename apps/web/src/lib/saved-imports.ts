@@ -4,6 +4,7 @@ import {
   ExecutionStatus,
   ItemState,
   messageOf,
+  type ByteTransferPlan,
   type TransferCheckpoint,
   NOT_COMMITTED
 } from '@sozos/contracts'
@@ -58,6 +59,25 @@ export type SavedImportRow = {
   /** Why cancelling is refused, so the row can name the real blocker. */
   cancelBlock:
     'unresolved-file' | 'preview-checking' | 'unreadable-preview' | null
+}
+
+/**
+ * What the app makes of one stored record, answered once.
+ *
+ * The list and the removal route both ask this, so a record the list calls
+ * unreadable is a record the removal route removes. A record that reads but holds a
+ * plan the app cannot act on is unreadable here too: the other mechanism copies
+ * objects by reference, which is a different record's business.
+ */
+async function readSavedImport(
+  storage: Storage,
+  id: string
+): Promise<TransferCheckpoint & { plan: ByteTransferPlan }> {
+  const checkpoint = await readStoredCheckpoint(storage, id)
+  const plan = checkpoint?.plan
+  if (!plan || plan.mechanism !== 'bytes')
+    throw new Error('Unsupported saved import')
+  return { ...checkpoint, plan }
 }
 
 async function terminal(
@@ -181,9 +201,7 @@ export async function listSavedImports(
   for (const key of keys) {
     const id = key.slice('transfer:'.length)
     try {
-      const checkpoint = await readStoredCheckpoint(storage, id)
-      if (!checkpoint || checkpoint.plan.mechanism !== 'bytes')
-        throw new Error('Unsupported saved import')
+      const checkpoint = await readSavedImport(storage, id)
       const done = await terminal(storage, checkpoint)
       let status: SavedImportRow['status'] = savedStatus(
         done,
@@ -278,7 +296,7 @@ export async function listSavedImports(
       })
       // Naming the reason makes an unreadable record
       // actionable: it distinguishes a record from an older format from one
-      // whose data this build wrongly refuses.
+      // whose data the app wrongly refuses.
       rows.push({
         id,
         savedAt: null,
@@ -313,13 +331,14 @@ export async function listSavedImports(
 }
 
 /**
- * Remove a record this browser cannot parse.
+ * Remove a record the app cannot act on.
  *
- * Something unreadable cannot prove it holds no unresolved write, so it cannot
- * be cancelled or forgotten through the normal routes, and a row that
+ * A record the list calls unreadable cannot prove it holds no unresolved write, so
+ * it cannot be cancelled or forgotten through the normal routes, and a row that
  * refuses everything stays forever. This removes only the local record; it touches
- * neither Sia nor the source account. It refuses as soon as the record
- * reads again, so it cannot be used to skip the proof the other routes need.
+ * neither Sia nor the source account. It refuses as soon as the record becomes one
+ * the app can act on, so it cannot be used to skip the proof the other routes
+ * need.
  */
 export async function discardUnreadableImport(
   storage: Storage,
@@ -329,7 +348,7 @@ export async function discardUnreadableImport(
   await browserJobLease.withExclusive(id, async (held) => {
     let reads = true
     try {
-      await readStoredCheckpoint(storage, id)
+      await readSavedImport(storage, id)
     } catch {
       reads = false
     }
