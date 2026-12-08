@@ -209,11 +209,10 @@ it('cancels a partly finished import once its unfinished files provably never wr
   try {
     await writeFixture(storage, partlyFinished('partial'))
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'unfinished',
+      progress: 'stopped',
       confirmed: 1,
       fileCount: 3,
-      canCancel: true,
-      canForget: false
+      removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'partial')
     expect(await storage.hasItem('transfer:partial')).toBe(false)
@@ -231,8 +230,8 @@ it('cancels a stale running record whose files never started', async () => {
     partial.status = ExecutionStatus.Running
     await writeFixture(storage, partial)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'unfinished',
-      canCancel: true
+      progress: 'stopped',
+      removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'stale')
     expect(await storage.hasItem('transfer:stale')).toBe(false)
@@ -260,9 +259,9 @@ it('cancels a partly finished import whose remaining files never committed', asy
     partial.progress = { ...partial.progress, pendingCount: 1, failedCount: 1 }
     await writeFixture(storage, partial)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'unfinished',
+      progress: 'stopped',
       confirmed: 1,
-      canCancel: true
+      removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'partial')
     expect(await storage.hasItem('transfer:partial')).toBe(false)
@@ -284,8 +283,10 @@ it('refuses a partly finished import while a file may still be writing', async (
     partial.progress = { ...partial.progress, pendingCount: 2 }
     await writeFixture(storage, partial)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'needs-checking',
-      canCancel: false
+      progress: 'unclear',
+      // An in-progress file is the blocker, not the unknown count: nothing here may
+      // be discarded while a write could still land.
+      removal: { kind: 'none', why: 'unresolved-file' }
     })
     await expect(cancelSavedImport(storage, 'partial')).rejects.toThrow()
     expect(await storage.hasItem('transfer:partial')).toBe(true)
@@ -305,8 +306,7 @@ it('names the real blocker when a partly finished import cannot be cancelled', a
     partial.progress = { ...partial.progress, pendingCount: 2 }
     await writeFixture(storage, partial)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canCancel: false,
-      cancelBlock: 'unresolved-file'
+      removal: { kind: 'none', why: 'unresolved-file' }
     })
 
     await writeFixture(storage, partlyFinished('partial'))
@@ -325,8 +325,7 @@ it('names the real blocker when a partly finished import cannot be cancelled', a
     uncertainChild.plan.items[0]!.outcome = { kind: 'unknown' }
     await writeFixture(previewStorage(storage), uncertainChild)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canCancel: false,
-      cancelBlock: 'preview-checking'
+      removal: { kind: 'none', why: 'preview-checking' }
     })
 
     await storage.removeItem('preview:transfer:child')
@@ -335,8 +334,7 @@ it('names the real blocker when a partly finished import cannot be cancelled', a
     child.plan.source.root = 'preview:partial:item-2:64'
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canCancel: false,
-      cancelBlock: 'unreadable-preview'
+      removal: { kind: 'none', why: 'unreadable-preview' }
     })
   } finally {
     restore()
@@ -353,7 +351,7 @@ it('cancels a partly finished import with settled or unstarted previews, and ref
     child.plan.source.root = 'preview:partial:item-2:64'
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canCancel: true
+      removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'partial')
     expect(await storage.hasItem('transfer:partial')).toBe(false)
@@ -364,7 +362,7 @@ it('cancels a partly finished import with settled or unstarted previews, and ref
     unstartedChild.plan.source.root = 'preview:partial:item-2:64'
     await writeFixture(previewStorage(storage), unstartedChild)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canCancel: true
+      removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'partial')
     expect(await storage.hasItem('transfer:partial')).toBe(false)
@@ -386,7 +384,7 @@ it('cancels a partly finished import with settled or unstarted previews, and ref
     uncertainChild.plan.items[0]!.outcome = { kind: 'unknown' }
     await writeFixture(previewStorage(storage), uncertainChild)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canCancel: false
+      removal: { kind: 'none', why: 'preview-checking' }
     })
     await expect(cancelSavedImport(storage, 'partial')).rejects.toThrow(
       /preview/i
@@ -405,9 +403,8 @@ it('offers no cancellation for a finished import, only forgetting', async () => 
   try {
     await writeFixture(storage, checkpoint('done'))
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: ExecutionStatus.Completed,
-      canCancel: false,
-      canForget: true
+      progress: 'complete',
+      removal: { kind: 'forget' }
     })
     await expect(cancelSavedImport(storage, 'done')).rejects.toThrow(
       /already finished/i
@@ -428,7 +425,7 @@ it('cancels an unstarted saved import, not one with a recorded attempt or an act
     await writeFixture(storage, checkpoint('other'))
     expect(
       (await listSavedImports(storage)).find((row) => row.id === 'draft')
-    ).toMatchObject({ status: 'unfinished', canCancel: true, canForget: false })
+    ).toMatchObject({ progress: 'stopped', removal: { kind: 'cancel' } })
     let release!: () => void
     let acquired!: () => void
     const ready = new Promise<void>((resolve) => {
@@ -482,8 +479,8 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     await writeFixture(previewStorage(storage), child)
     expect(
       (await listSavedImports(storage)).find((row) => row.id === 'draft')
-        ?.canCancel
-    ).toBe(false)
+        ?.removal.kind
+    ).toBe('none')
     await expect(cancelSavedImport(storage, 'draft')).rejects.toThrow()
     await storage.removeItem('preview:transfer:child')
     draft.plan.items[0]!.state = ItemState.Failed
@@ -495,7 +492,7 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     await writeFixture(storage, draft)
     expect(
       (await listSavedImports(storage)).find((row) => row.id === 'draft')
-    ).toMatchObject({ canCancel: false, canForget: false })
+    ).toMatchObject({ removal: { kind: 'none', why: 'unresolved-file' } })
     await expect(cancelSavedImport(storage, 'draft')).rejects.toThrow()
     expect(await storage.hasItem('transfer:draft')).toBe(true)
 
@@ -508,8 +505,8 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     await writeFixture(storage, draft)
     expect(
       (await listSavedImports(storage)).find((row) => row.id === 'draft')
-        ?.canCancel
-    ).toBe(false)
+        ?.removal.kind
+    ).toBe('none')
     await expect(cancelSavedImport(storage, 'draft')).rejects.toThrow()
     expect(await storage.hasItem('transfer:draft')).toBe(true)
   } finally {
@@ -526,9 +523,10 @@ it('names the kind of record it cannot resume instead of calling it unsupported'
 
   // The record reads; it is the resume that does not apply. Calling it unreadable
   // would contradict the record itself and leave removal as the only answer.
-  expect(row?.status).toBe('unsupported')
-  expect(row?.unreadableReason).toBeNull()
-  expect(row?.canDiscard).toBe(true)
+  expect(row?.holds).toBe('objects')
+  expect(row?.progress).toBe('complete')
+  expect(row?.reason).toBeNull()
+  expect(row?.removal).toEqual({ kind: 'discard' })
 })
 
 it('says an unfinished copy of stored objects still has work left', async () => {
@@ -543,8 +541,9 @@ it('says an unfinished copy of stored objects still has work left', async () => 
   const [row] = await listSavedImports(storage)
 
   // The objects may not be pinned yet, so the row cannot say nothing is at stake.
-  expect(row?.status).toBe('unsupported-unfinished')
-  expect(row?.canDiscard).toBe(true)
+  expect(row?.holds).toBe('objects')
+  expect(row?.progress).toBe('stopped')
+  expect(row?.removal).toEqual({ kind: 'discard' })
 })
 
 it('does not call an unanswered copy finished, and still lists it', async () => {
@@ -566,8 +565,9 @@ it('does not call an unanswered copy finished, and still lists it', async () => 
 
   const [row] = await listSavedImports(failing)
 
-  expect(row?.status).toBe('unsupported-unfinished')
-  expect(row?.canDiscard).toBe(true)
+  expect(row?.holds).toBe('objects')
+  expect(row?.progress).toBe('stopped')
+  expect(row?.removal).toEqual({ kind: 'discard' })
   // The listing reports what the screen shows.
   logs.assertLogged({
     category: 'sozos.persist',
@@ -701,10 +701,10 @@ it('lists every saved import, including unreadable entries, without deleting or 
   await storage.setItem('transfer:broken', { corrupt: true })
   await writeFixture(storage, { ...checkpoint('second'), savedAt: 456 })
   const rows = await listSavedImports(storage)
-  expect(rows.map((row) => [row.id, row.status])).toEqual([
-    ['second', 'completed'],
-    ['first', 'completed'],
-    ['broken', 'unreadable']
+  expect(rows.map((row) => [row.id, row.progress])).toEqual([
+    ['second', 'complete'],
+    ['first', 'complete'],
+    ['broken', null]
   ])
   expect(
     (await storage.getKeys()).filter((key) => key.startsWith('transfer:'))
@@ -748,13 +748,17 @@ it('forgets a finished all-skipped review only when its explicit finish marker i
       reason: 'collision-skipped'
     }
     await writeFixture(storage, skipped)
-    expect((await listSavedImports(storage))[0]?.canForget).toBe(false)
+    expect((await listSavedImports(storage))[0]?.removal).toEqual({
+      kind: 'cancel'
+    })
     await expect(forgetSavedImport(storage, 'skipped')).rejects.toThrow()
     await storage.setItem('review-finished:skipped', {
       version: 1,
       jobId: 'skipped'
     })
-    expect((await listSavedImports(storage))[0]?.canForget).toBe(true)
+    expect((await listSavedImports(storage))[0]?.removal).toEqual({
+      kind: 'forget'
+    })
     await forgetSavedImport(storage, 'skipped')
     expect(await storage.hasItem('transfer:skipped')).toBe(false)
   } finally {
@@ -799,8 +803,8 @@ it('forgets linked confirmed previews but refuses when a preview still needs che
     }
     /* oxlint-enable no-await-in-loop */
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: ExecutionStatus.Completed,
-      canForget: true,
+      progress: 'complete',
+      removal: { kind: 'forget' },
       canResume: false
     })
     await forgetSavedImport(storage, 'photos')
@@ -821,8 +825,10 @@ it('forgets linked confirmed previews but refuses when a preview still needs che
       }
     })
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'previews-pending',
-      canForget: false,
+      progress: 'previews-pending',
+      // The previews are the only evidence of what it read, and they are not
+      // checked yet, so the record stays until they are.
+      removal: { kind: 'none', why: 'preview-checking' },
       canResume: true
     })
     await expect(forgetSavedImport(storage, 'photos')).rejects.toThrow(
@@ -853,8 +859,8 @@ it('preserves a completed original when its linked preview outcome is uncertain'
     child.plan.items[0]!.outcome = { kind: 'unknown' }
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'needs-checking',
-      canForget: false
+      progress: 'unclear',
+      removal: { kind: 'none', why: 'check-results' }
     })
     await expect(forgetSavedImport(storage, 'done')).rejects.toThrow(
       /preview is unfinished/i
@@ -894,8 +900,8 @@ it('keeps a terminal parent when unreadable preview evidence cannot be attribute
     await writeFixture(storage, checkpoint('done'))
     await storage.setItem('preview:transfer:unreadable', { corrupt: true })
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      status: 'unreadable-previews',
-      canForget: false
+      progress: 'previews-unresolved',
+      removal: { kind: 'none', why: 'preview-checking' }
     })
     await expect(forgetSavedImport(storage, 'done')).rejects.toThrow()
     expect(await storage.hasItem('transfer:done')).toBe(true)
@@ -982,10 +988,13 @@ it('explains why a record cannot be read and lets it be removed, but only while 
 
     const rows = await listSavedImports(storage)
     const broken = rows.find((row) => row.id === 'broken')!
-    expect(broken.status).toBe('unreadable')
-    expect(broken.canDiscard).toBe(true)
-    expect(broken.unreadableReason).toMatch(/Invalid saved import/)
-    expect(rows.find((row) => row.id === 'readable')!.canDiscard).toBe(false)
+    expect(broken.progress).toBeNull()
+    expect(broken.holds).toBeNull()
+    expect(broken.removal).toEqual({ kind: 'discard' })
+    expect(broken.reason).toMatch(/Invalid saved import/)
+    expect(rows.find((row) => row.id === 'readable')!.removal.kind).toBe(
+      'cancel'
+    )
 
     const readable = await import('@/lib/saved-imports')
     await expect(
@@ -1018,7 +1027,7 @@ it('removes the preview journal this build writes beside a finished import', asy
     child.plan.source.root = 'preview:photos'
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      canForget: true
+      removal: { kind: 'forget' }
     })
     await forgetSavedImport(storage, 'photos')
     expect(await storage.hasItem('transfer:photos')).toBe(false)
@@ -1384,8 +1393,8 @@ it('keeps the removal route off a record it could not describe', async () => {
     const row = (await listSavedImports(failing)).find(
       (each) => each.id === 'failing'
     )!
-    expect(row.status).toBe('unreadable')
-    expect(row.canDiscard).toBe(false)
+    expect(row.progress).toBeNull()
+    expect(row.removal).toEqual({ kind: 'none', why: 'undescribed' })
 
     const readable = await import('@/lib/saved-imports')
     await expect(
