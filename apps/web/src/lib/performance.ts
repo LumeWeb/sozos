@@ -152,13 +152,14 @@ export function perfMeter(): Meter {
 }
 
 export function beginPerfRun(): void {
-  const meter = activeMeter()
-  if (!meter) return
   // One run is measured alone: spans from an earlier copy and from a preview pass
-  // would otherwise answer for a copy they were not part of.
+  // would otherwise answer for a copy they were not part of, and a report left by
+  // the last run must not answer for this one when this one is not measured at all.
   profile?.reset()
-  startedAt = Date.now()
+  startedAt = undefined
   ended = undefined
+  if (!activeMeter()) return
+  startedAt = Date.now()
 }
 
 function environment() {
@@ -236,8 +237,10 @@ export function finishPerfRun(): boolean {
   // The spans are frozen with the report, because the file this run writes holds
   // both: a trace taken later would draw a run the report does not state.
   const measured = profile?.spans() ?? []
-  const report = perfReport()
-  if (!report) return false
+  if (!measured.length) return false
+  // Built from these spans rather than from what the module already holds, so the
+  // report and the trace it is frozen beside describe one run.
+  const report = reportOf(measured)
   ended = { report, spans: [...measured] }
   const { limiter, share, alsoHeld } = report.verdict
   log.info(

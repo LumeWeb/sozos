@@ -119,6 +119,20 @@ it('answers with the finished run, not with what ran after it', () => {
   expect(perfReport()?.destination.indexer).toBe('indexer.invalid')
 })
 
+it('answers for the run that just ended, not the one before it', () => {
+  askForIt()
+  beginPerfRun()
+  perfMeter().begin('commit', {}, { trace: 'a-file' }).end()
+  expect(finishPerfRun()).toBe(true)
+
+  // Collection is turned off and another copy runs: this tab has no report of it,
+  // and the one from the earlier copy must not answer for it.
+  window.history.replaceState({}, '', '/')
+  rememberPerf('?perf=0')
+  beginPerfRun()
+  expect(finishPerfRun()).toBe(false)
+})
+
 it('answers whether a run left a report, from the run’s own end', () => {
   askForIt()
   beginPerfRun()
