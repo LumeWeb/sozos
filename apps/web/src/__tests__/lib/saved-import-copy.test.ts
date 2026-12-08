@@ -37,6 +37,9 @@ it('heads each status with what the record is', () => {
   expect(savedImportHeading(row({ status: 'unreadable' }))).toBe(
     'A record Sozos can’t read'
   )
+  expect(savedImportHeading(row({ status: 'unsupported' }))).toBe(
+    'A record Sozos can’t resume'
+  )
   expect(savedImportHeading(row({ status: 'unreadable-previews' }))).toBe(
     'Preview results need checking'
   )
@@ -80,6 +83,34 @@ it('says what an unreadable record cannot tell you, and why', () => {
   ])
   // No reason recorded leaves one paragraph.
   expect(savedImportNote(row({ status: 'unreadable' }))).toHaveLength(1)
+})
+
+it('describes a record it can read but cannot resume, without calling it unreadable', () => {
+  expect(
+    savedImportNote(row({ status: 'unsupported', canDiscard: true }))
+  ).toEqual([
+    'This record points at objects the destination already holds rather than copying files, so there is nothing here to resume. It can be removed from this browser; nothing in Sia or your drive changes.'
+  ])
+  // The record was read, so the sentence that says it could not be read is gone.
+  expect(savedImportNote(row({ status: 'unsupported' }))[0]).not.toMatch(
+    /can’t read this record/
+  )
+})
+
+it('offers a removal that says what it removes, whatever the record holds', () => {
+  expect(
+    rowButtons(row({ status: 'unsupported', canDiscard: true })).at(-1)
+  ).toMatchObject({ action: RemovalAction.Discard, label: 'Remove record' })
+  expect(
+    removalCopy(RemovalAction.Discard, row({ status: 'unsupported' }))
+  ).toEqual({
+    title: 'Remove this record?',
+    body: [
+      'This record lists objects the destination already holds, so it holds no unfinished file to check.',
+      'Nothing in Sia or your cloud drive is deleted or changed.'
+    ],
+    confirm: 'Remove record'
+  })
 })
 
 it('explains an unfinished import by what is actually blocking it', () => {

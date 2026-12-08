@@ -46,6 +46,8 @@ export type SavedImportRow = {
     | 'needs-checking'
     | 'unreadable'
     | 'unreadable-previews'
+    /** A record this screen can read and cannot resume, so it is described as that. */
+    | 'unsupported'
   source: string | null
   fileCount: number | null
   confirmed: number
@@ -69,24 +71,30 @@ export type SavedImportRow = {
  * plan the app cannot act on is unreadable here too: the other mechanism copies
  * objects by reference, which is a different record's business.
  */
+/** What a listed id turned out to be. */
+type SavedImportRead =
+  | {
+      kind: 'record'
+      checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
+    }
+  /** The id came from a key the caller could still see, and the record has gone. */
+  | { kind: 'gone' }
+  /** A record this screen can read and cannot resume, named by what it holds. */
+  | { kind: 'unresumable'; mechanism: string }
+
 async function readSavedImport(
   storage: Storage,
   id: string
-): Promise<(TransferCheckpoint & { plan: ByteTransferPlan }) | null> {
+): Promise<SavedImportRead> {
   const checkpoint = await readStoredCheckpoint(storage, id)
-  // The id came from a key the caller could still see, and the record it named has
-  // gone since. Nothing here can be described, so the caller drops the id rather
-  // than publishing a row about a record that is not there.
-  if (!checkpoint) return null
+  if (!checkpoint) return { kind: 'gone' }
   const plan = checkpoint.plan
+  // The other mechanism points at objects the destination already holds. The
+  // record reads, so it is described as what it is rather than as data the app
+  // failed to parse, and the answer says which mechanism so a report can too.
   if (plan.mechanism !== 'bytes')
-    // The other mechanism points at objects the destination already holds. This
-    // screen resumes files, so the row names what the record is rather than
-    // treating it as data the app failed to parse.
-    throw new Error(
-      `This saved record holds a ${plan.mechanism} copy, which this screen cannot resume`
-    )
-  return { ...checkpoint, plan }
+    return { kind: 'unresumable', mechanism: plan.mechanism }
+  return { kind: 'record', checkpoint: { ...checkpoint, plan } }
 }
 
 async function terminal(
@@ -215,6 +223,30 @@ function previewEvidence(storage: Storage, previewKeys: readonly string[]) {
 }
 
 /**
+ * The row for a record this screen reads and cannot resume.
+ *
+ * It holds no files, so there is nothing to check and nothing to resume; removal is
+ * the only route and it cannot be refused, because the record proves nothing about a
+ * copy this screen would run.
+ */
+function unresumableRow(id: string): SavedImportRow {
+  return {
+    id,
+    savedAt: null,
+    status: 'unsupported',
+    source: null,
+    fileCount: null,
+    confirmed: 0,
+    canForget: false,
+    canCancel: false,
+    cancelBlock: null,
+    canResume: false,
+    canDiscard: true,
+    unreadableReason: null
+  }
+}
+
+/**
  * A record no row could be built for.
  *
  * Only a record that cannot be read is offered for removal. A record that reads and
@@ -260,11 +292,21 @@ async function describeSavedImport(
   let checkpoint: TransferCheckpoint & { plan: ByteTransferPlan }
   try {
     const read = await readSavedImport(storage, id)
-    if (!read) {
+    if (read.kind === 'gone') {
       log.debug('saved import {id} left before it could be described', { id })
       return null
     }
-    checkpoint = read
+    if (read.kind === 'unresumable') {
+      log.debug(
+        'saved import {id} holds a {mechanism} copy, which cannot be resumed here',
+        {
+          id,
+          mechanism: read.mechanism
+        }
+      )
+      return unresumableRow(id)
+    }
+    checkpoint = read.checkpoint
   } catch (error) {
     log.warning('saved import {id} cannot be read: {message}', {
       id,
@@ -398,10 +440,11 @@ export async function listSavedImports(
   }
   /* oxlint-enable no-await-in-loop */
   const unreadable = rows.filter((row) => row.status === 'unreadable').length
-  log.info('read {records} saved import(s), {unreadable} of them unreadable', {
-    records: rows.length,
-    unreadable
-  })
+  const unsupported = rows.filter((row) => row.status === 'unsupported').length
+  log.info(
+    'read {records} saved import(s), {unreadable} of them unreadable and {unsupported} of another mechanism',
+    { records: rows.length, unreadable, unsupported }
+  )
   for (const row of rows)
     log.debug('saved import {id} is {status} with {files} file(s)', {
       id: row.id,

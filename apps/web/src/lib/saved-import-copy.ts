@@ -13,6 +13,8 @@ export function savedImportHeading(row: SavedImportRow): string {
   switch (row.status) {
     case 'unreadable':
       return 'A record Sozos can’t read'
+    case 'unsupported':
+      return 'A record Sozos can’t resume'
     case 'unreadable-previews':
       return 'Preview results need checking'
     case 'needs-checking':
@@ -46,6 +48,10 @@ export function savedImportNote(row: SavedImportRow): string[] {
           ? 'Sozos can’t read this record, so it can’t check whether a file was left unfinished. It can be removed from this browser; nothing in Sia or your drive changes.'
           : 'Sozos could not describe this record this time. Reload the saved imports to read it again; nothing in Sia or your drive changes.',
         ...(row.unreadableReason ? [`Reason: ${row.unreadableReason}`] : [])
+      ]
+    case 'unsupported':
+      return [
+        'This record points at objects the destination already holds rather than copying files, so there is nothing here to resume. It can be removed from this browser; nothing in Sia or your drive changes.'
       ]
     case 'needs-checking':
       return [
@@ -128,7 +134,12 @@ export function rowButtons(row: SavedImportRow): RowButton[] {
   if (row.canDiscard)
     buttons.push({
       action: RemovalAction.Discard,
-      label: 'Remove unreadable record',
+      // The button says what it removes. A record of another mechanism was read, so
+      // calling it unreadable would contradict the row above it.
+      label:
+        row.status === 'unsupported'
+          ? 'Remove record'
+          : 'Remove unreadable record',
       ariaLabel: `Remove ${row.id}`
     })
   return buttons
@@ -153,6 +164,15 @@ export function removalCopy(
 ): RemovalCopy {
   switch (action) {
     case RemovalAction.Discard:
+      if (row.status === 'unsupported')
+        return {
+          title: 'Remove this record?',
+          body: [
+            'This record lists objects the destination already holds, so it holds no unfinished file to check.',
+            'Nothing in Sia or your cloud drive is deleted or changed.'
+          ],
+          confirm: 'Remove record'
+        }
       return {
         title: 'Remove this unreadable record?',
         body: [

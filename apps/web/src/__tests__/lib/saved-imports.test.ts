@@ -524,10 +524,10 @@ it('names the kind of record it cannot resume instead of calling it unsupported'
 
   const [row] = await listSavedImports(storage)
 
-  // The screen cannot resume an object copy, and the row has to say which record
-  // this is rather than hand a person a word with no next step behind it.
-  expect(row?.status).toBe('unreadable')
-  expect(row?.unreadableReason).toMatch(/reference copy/)
+  // The record reads; it is the resume that does not apply. Calling it unreadable
+  // would contradict the record itself and leave removal as the only answer.
+  expect(row?.status).toBe('unsupported')
+  expect(row?.unreadableReason).toBeNull()
   expect(row?.canDiscard).toBe(true)
 })
 
