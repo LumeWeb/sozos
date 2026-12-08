@@ -122,6 +122,41 @@ function checkpoint(id: string): ByteCheckpoint {
   }
 }
 
+/** A finished record of the other mechanism: objects pointed at, no bytes sent. */
+function referenceCheckpoint(id: string): TransferCheckpoint {
+  const base = checkpoint(id)
+  return {
+    ...base,
+    plan: {
+      id,
+      mechanism: PlanMechanism.Reference,
+      source: base.plan.source,
+      destination: base.plan.destination,
+      createdAt: 1,
+      updatedAt: 1,
+      itemCount: 1,
+      totalSize: 10,
+      items: [
+        {
+          id: 'item',
+          state: ItemState.Completed,
+          outcome: { kind: 'committed' },
+          objectId: 'object',
+          retryCount: 0,
+          selection: {
+            kind: SelectionKind.Object,
+            object: { objectId: 'object', size: 10, metadata: [] },
+            policy: {
+              metadata: { kind: 'preserve' },
+              conflict: 'allow-native-upsert'
+            }
+          }
+        }
+      ]
+    }
+  } as TransferCheckpoint
+}
+
 function unstarted(id: string): ByteCheckpoint {
   const draft = checkpoint(id)
   draft.status = ExecutionStatus.Paused
@@ -481,6 +516,61 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     restore()
     await storage.dispose()
   }
+})
+
+it('names the kind of record it cannot resume instead of calling it unsupported', async () => {
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, referenceCheckpoint('job_a'))
+
+  const [row] = await listSavedImports(storage)
+
+  // The screen cannot resume an object copy, and the row has to say which record
+  // this is rather than hand a person a word with no next step behind it.
+  expect(row?.status).toBe('unreadable')
+  expect(row?.unreadableReason).toMatch(/reference copy/)
+  expect(row?.canDiscard).toBe(true)
+})
+
+it('compacts a finished record it cannot resume, rather than keeping it forever', async () => {
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, referenceCheckpoint('job_a'))
+
+  // A finished record holds nothing left to check, so every pass that keeps it is a
+  // pass that leaves the list as it found it.
+  expect(await compactFinishedImports(storage)).toEqual([])
+  expect(await storage.getKeys()).toEqual([])
+})
+
+it('does not publish a record another pass removed while this one read', async () => {
+  const logs = recording()
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, checkpoint('job_a'))
+  // The removal lands between this pass listing the keys and judging the record,
+  // which is the one moment the two answers disagree.
+  let removed = false
+  const racing: Storage = {
+    ...storage,
+    async getKeys(...args) {
+      const keys = await storage.getKeys(...args)
+      if (!removed) {
+        removed = true
+        await storage.removeItem(headerKey('job_a'))
+      }
+      return keys
+    }
+  }
+
+  const remaining = await compactFinishedImports(racing)
+
+  expect(removed).toBe(true)
+  expect(remaining).toEqual([])
+  // A record that left mid-pass is named once, so a report shows why the list and
+  // the store disagreed rather than leaving the next reader to guess.
+  logs.assertLogged({
+    category: 'sozos.persist',
+    level: 'debug',
+    message: /compaction found 'job_a' gone before it judged it/
+  })
 })
 
 it('lists every saved import, including unreadable entries, without deleting or activating one', async () => {
@@ -986,7 +1076,8 @@ it('says what compaction removed and what it kept, so a record cannot vanish uns
     logs.assertLogged({
       category: 'sozos.persist',
       level: 'debug',
-      message: /compaction keeps 'waiting': it is not a finished copy/
+      message: /compaction keeps 'waiting': it is not a finished copy/,
+      properties: { status: 'paused', mechanism: 'bytes' }
     })
   } finally {
     restore()

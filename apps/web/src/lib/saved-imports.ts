@@ -74,9 +74,19 @@ async function readSavedImport(
   id: string
 ): Promise<TransferCheckpoint & { plan: ByteTransferPlan }> {
   const checkpoint = await readStoredCheckpoint(storage, id)
-  const plan = checkpoint?.plan
-  if (!plan || plan.mechanism !== 'bytes')
-    throw new Error('Unsupported saved import')
+  if (!checkpoint)
+    // The id was listed from a key this pass could still see, and the record it
+    // named has gone since. Saying which of the two happened is the difference
+    // between a report a person can act on and one that reads as a refusal.
+    throw new Error('This saved record is no longer in this browser')
+  const plan = checkpoint.plan
+  if (plan.mechanism !== 'bytes')
+    // The other mechanism points at objects the destination already holds. This
+    // screen resumes files, so the row names what the record is rather than
+    // treating it as data the app failed to parse.
+    throw new Error(
+      `This saved record holds a ${plan.mechanism} copy, which this screen cannot resume`
+    )
   return { ...checkpoint, plan }
 }
 
@@ -84,8 +94,9 @@ async function terminal(
   storage: Storage,
   checkpoint: TransferCheckpoint
 ): Promise<boolean> {
+  // Asked of any record: a copy this screen cannot resume is still finished or
+  // unfinished, and a finished one is a record every pass may compact.
   return (
-    checkpoint.plan.mechanism === 'bytes' &&
     (checkpoint.status === ExecutionStatus.Completed ||
       (await isFinishedReview(storage, checkpoint))) &&
     checkpoint.plan.items.every(
@@ -670,12 +681,19 @@ async function runPass(storage: Storage): Promise<string[]> {
       remaining.push(id)
       continue
     }
-    if (
-      !seen ||
-      seen.plan.mechanism !== 'bytes' ||
-      !(await terminal(storage, seen))
-    ) {
-      log.debug('compaction keeps {id}: it is not a finished copy', { id })
+    if (!seen) {
+      // Another tab's removal landed between the keys this pass listed and the
+      // record it judged. The record is gone, so publishing it would tell a person
+      // about an import that has already left the browser.
+      log.debug('compaction found {id} gone before it judged it', { id })
+      continue
+    }
+    if (!(await terminal(storage, seen))) {
+      log.debug('compaction keeps {id}: it is not a finished copy', {
+        id,
+        status: seen.status,
+        mechanism: seen.plan.mechanism
+      })
       remaining.push(id)
       continue
     }
