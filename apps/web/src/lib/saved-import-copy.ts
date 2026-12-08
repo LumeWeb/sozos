@@ -15,6 +15,8 @@ export function savedImportHeading(row: SavedImportRow): string {
       return 'A record Sozos can’t read'
     case 'unsupported':
       return 'A record Sozos can’t resume'
+    case 'unsupported-unfinished':
+      return 'A copy of stored objects stopped part-way'
     case 'unreadable-previews':
       return 'Preview results need checking'
     case 'needs-checking':
@@ -52,6 +54,10 @@ export function savedImportNote(row: SavedImportRow): string[] {
     case 'unsupported':
       return [
         'This record points at objects the destination already holds rather than copying files, so there is nothing here to resume. It can be removed from this browser; nothing in Sia or your drive changes.'
+      ]
+    case 'unsupported-unfinished':
+      return [
+        'This record points at objects the destination may not have pinned yet, and this screen cannot resume that copy. Removing the record removes the only list of what is left.'
       ]
     case 'needs-checking':
       return [
@@ -136,10 +142,9 @@ export function rowButtons(row: SavedImportRow): RowButton[] {
       action: RemovalAction.Discard,
       // The button says what it removes. A record of another mechanism was read, so
       // calling it unreadable would contradict the row above it.
-      label:
-        row.status === 'unsupported'
-          ? 'Remove record'
-          : 'Remove unreadable record',
+      label: row.status.startsWith('unsupported')
+        ? 'Remove record'
+        : 'Remove unreadable record',
       ariaLabel: `Remove ${row.id}`
     })
   return buttons
@@ -164,6 +169,15 @@ export function removalCopy(
 ): RemovalCopy {
   switch (action) {
     case RemovalAction.Discard:
+      if (row.status === 'unsupported-unfinished')
+        return {
+          title: 'Remove this record?',
+          body: [
+            'This record lists objects the destination may not have pinned. Removing it removes the only list of what is left.',
+            'Nothing in Sia or your cloud drive is deleted or changed.'
+          ],
+          confirm: 'Remove record'
+        }
       if (row.status === 'unsupported')
         return {
           title: 'Remove this record?',

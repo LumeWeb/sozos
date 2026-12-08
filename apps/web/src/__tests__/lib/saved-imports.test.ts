@@ -531,6 +531,22 @@ it('names the kind of record it cannot resume instead of calling it unsupported'
   expect(row?.canDiscard).toBe(true)
 })
 
+it('says an unfinished copy of stored objects still has work left', async () => {
+  const storage = await createTransferStorage('test')
+  const draft = referenceCheckpoint('job_a')
+  draft.status = ExecutionStatus.Paused
+  draft.plan.items[0]!.state = ItemState.Pending
+  delete draft.plan.items[0]!.outcome
+  draft.plan.items[0]!.objectId = undefined as never
+  await writeFixture(storage, draft)
+
+  const [row] = await listSavedImports(storage)
+
+  // The objects may not be pinned yet, so the row cannot say nothing is at stake.
+  expect(row?.status).toBe('unsupported-unfinished')
+  expect(row?.canDiscard).toBe(true)
+})
+
 it('compacts a finished record it cannot resume, rather than keeping it forever', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

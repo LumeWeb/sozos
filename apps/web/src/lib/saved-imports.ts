@@ -48,6 +48,8 @@ export type SavedImportRow = {
     | 'unreadable-previews'
     /** A record this screen can read and cannot resume, so it is described as that. */
     | 'unsupported'
+    /** The same record with items the destination may not have taken yet. */
+    | 'unsupported-unfinished'
   source: string | null
   fileCount: number | null
   confirmed: number
@@ -80,7 +82,11 @@ type SavedImportRead =
   /** The id came from a key the caller could still see, and the record has gone. */
   | { kind: 'gone' }
   /** A record this screen can read and cannot resume, named by what it holds. */
-  | { kind: 'unresumable'; mechanism: string }
+  | {
+      kind: 'unresumable'
+      mechanism: string
+      checkpoint: TransferCheckpoint
+    }
 
 async function readSavedImport(
   storage: Storage,
@@ -93,7 +99,7 @@ async function readSavedImport(
   // record reads, so it is described as what it is rather than as data the app
   // failed to parse, and the answer says which mechanism so a report can too.
   if (plan.mechanism !== 'bytes')
-    return { kind: 'unresumable', mechanism: plan.mechanism }
+    return { kind: 'unresumable', mechanism: plan.mechanism, checkpoint }
   return { kind: 'record', checkpoint: { ...checkpoint, plan } }
 }
 
@@ -225,15 +231,16 @@ function previewEvidence(storage: Storage, previewKeys: readonly string[]) {
 /**
  * The row for a record this screen reads and cannot resume.
  *
- * It holds no files, so there is nothing to check and nothing to resume; removal is
- * the only route and it cannot be refused, because the record proves nothing about a
- * copy this screen would run.
+ * It holds objects rather than files, so there is nothing to resume; removal is the
+ * only route and it cannot be refused, because the record proves nothing about a copy
+ * this screen would run. Whether it is finished decides what the row says the removal
+ * would cost: an unfinished one is the only list of the objects still to pin.
  */
-function unresumableRow(id: string): SavedImportRow {
+function unresumableRow(id: string, finished: boolean): SavedImportRow {
   return {
     id,
     savedAt: null,
-    status: 'unsupported',
+    status: finished ? 'unsupported' : 'unsupported-unfinished',
     source: null,
     fileCount: null,
     confirmed: 0,
@@ -297,14 +304,14 @@ async function describeSavedImport(
       return null
     }
     if (read.kind === 'unresumable') {
+      // Whether the copy finished decides what the row may promise: an unfinished
+      // one is the only list of the objects the destination has yet to take.
+      const finished = await terminal(storage, read.checkpoint)
       log.debug(
         'saved import {id} holds a {mechanism} copy, which cannot be resumed here',
-        {
-          id,
-          mechanism: read.mechanism
-        }
+        { id, mechanism: read.mechanism, finished }
       )
-      return unresumableRow(id)
+      return unresumableRow(id, finished)
     }
     checkpoint = read.checkpoint
   } catch (error) {

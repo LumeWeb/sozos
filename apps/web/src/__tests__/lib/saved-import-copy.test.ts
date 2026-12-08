@@ -40,6 +40,9 @@ it('heads each status with what the record is', () => {
   expect(savedImportHeading(row({ status: 'unsupported' }))).toBe(
     'A record Sozos can’t resume'
   )
+  expect(savedImportHeading(row({ status: 'unsupported-unfinished' }))).toBe(
+    'A copy of stored objects stopped part-way'
+  )
   expect(savedImportHeading(row({ status: 'unreadable-previews' }))).toBe(
     'Preview results need checking'
   )
@@ -95,6 +98,10 @@ it('describes a record it can read but cannot resume, without calling it unreada
   expect(savedImportNote(row({ status: 'unsupported' }))[0]).not.toMatch(
     /can’t read this record/
   )
+  // An unfinished copy of stored objects is not a record with nothing at stake.
+  expect(
+    savedImportNote(row({ status: 'unsupported-unfinished' }))[0]
+  ).toContain('removes the only list of what is left')
 })
 
 it('offers a removal that says what it removes, whatever the record holds', () => {
@@ -111,6 +118,13 @@ it('offers a removal that says what it removes, whatever the record holds', () =
     ],
     confirm: 'Remove record'
   })
+  // A copy that stopped part-way says what removing it would take away.
+  expect(
+    removalCopy(
+      RemovalAction.Discard,
+      row({ status: 'unsupported-unfinished' })
+    ).body[0]
+  ).toContain('may not have pinned')
 })
 
 it('explains an unfinished import by what is actually blocking it', () => {
