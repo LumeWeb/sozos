@@ -84,8 +84,50 @@ it('keeps the one hand-off that stalled, and states the wait it cost', async () 
     .filter((span) => span.name === STAGE.slabHandoff)
   expect(spans).toHaveLength(1)
   expect(spans[0]?.bytes).toBe(1)
-  // The stall is what the span is for, so it states the wait it took.
-  expect(spans[0]?.waitOnConsumerMs).toBeGreaterThanOrEqual(30)
+  // The wait was for the producer to hand a buffer over, so it is a producer
+  // wait, and it cannot be longer than the interval the span measured.
+  expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(30)
+  expect(spans[0]!.waitOnProducerMs).toBeLessThanOrEqual(
+    spans[0]!.endedAt - spans[0]!.startedAt
+  )
+  expect(spans[0]?.waitOnConsumerMs).toBe(0)
+})
+
+it('keeps one summary for waits that never reach the stall threshold', async () => {
+  const profile = createProfile({ log: false })
+  let pulled = 0
+  const slowButShort = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      // Under the stall threshold on every pull, so no single one is an event.
+      await delay(4)
+      if (pulled > 60) {
+        controller.close()
+        return
+      }
+      pulled += 1
+      controller.enqueue(new Uint8Array([1]))
+    }
+  })
+  const owned = ownSource(
+    slowButShort,
+    new AbortController().signal,
+    profile,
+    'file-id'
+  )
+  const reader = owned.stream.getReader()
+  for (;;) {
+    // oxlint-disable-next-line no-await-in-loop -- a stream hands out bytes in order
+    const part = await reader.read()
+    if (part.done) break
+  }
+  const spans = profile
+    .spans()
+    .filter((span) => span.name === STAGE.slabHandoff)
+  // Sixty pulls of a few milliseconds each held the stream for far longer than
+  // one frame, and a report that kept nothing would say the main thread was fine.
+  expect(spans).toHaveLength(1)
+  expect(spans[0]?.bytes).toBe(0)
+  expect(spans[0]?.waitOnProducerMs).toBeGreaterThanOrEqual(100)
 })
 
 it('records each hand-off with the bytes it took and the wait for them', async () => {
