@@ -473,11 +473,13 @@ export function createPackedWriter<Object extends WritableObject>(
             let consumed: number | bigint
             // One assembly per file, so its trace is that file rather than the
             // group: two files of one size would otherwise arrive under one
-            // identity and one of them would be dropped as a copy.
+            // identity and one of them would be dropped as a copy. The file's own
+            // trace joins the read that fetched it, and the metadata id is the
+            // identity the destination gave it when the caller had no trace.
             const assemble = options.meter?.begin(
               STAGE.slabAssemble,
               {},
-              { trace: write.metadata.id }
+              { trace: write.trace ?? write.metadata.id }
             )
             const addStart = clock()
             try {

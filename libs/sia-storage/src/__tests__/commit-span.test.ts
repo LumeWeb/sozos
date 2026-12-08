@@ -289,6 +289,55 @@ it('keeps one assembly per file in a group of equal sizes', async () => {
   })
 })
 
+it('gives the assembly the trace its read was measured under', async () => {
+  const profile = createProfile({ log: false })
+  const size = 4_000
+  const sdk = {
+    uploadPacked: vi.fn(() => ({
+      async add(data: ReadableStream<Uint8Array>) {
+        const reader = data.getReader()
+        let total = 0
+        for (;;) {
+          // oxlint-disable-next-line no-await-in-loop
+          const chunk = await reader.read()
+          if (chunk.done) return total
+          total += chunk.value.byteLength
+        }
+      },
+      async finalize() {
+        return [0, 1].map((index) => ({
+          id: () => `object-${index}`,
+          updateMetadata() {}
+        }))
+      }
+    })),
+    updateObjectMetadata: vi.fn(async () => {}),
+    pinObject: vi.fn(async () => {})
+  }
+  const writer = createPackedWriter(sdk as unknown as Port)
+  await writer.writeGroup(
+    [0, 1].map((index) => ({
+      data: source(size),
+      metadata: {
+        ...metadata(size),
+        id: `id-${index}`,
+        name: `photo-${index}.jpg`
+      },
+      // Two files of one size would share a metadata-derived identity, so the
+      // read's own trace is what keeps them apart and joins them to the reader.
+      trace: `read-${index}`
+    })),
+    { ...options, meter: profile, trace: 'group' }
+  )
+  const assembled = profile
+    .spans()
+    .filter((span) => span.name === 'slab-assemble')
+  expect(assembled.map((span) => span.trace).sort()).toEqual([
+    'read-0',
+    'read-1'
+  ])
+})
+
 it('credits a grouped commit with the bytes the upload took', async () => {
   const profile = createProfile({ log: false })
   const refused = new ReadableStream<Uint8Array>({

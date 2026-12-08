@@ -654,7 +654,8 @@ export class SiaStorageWriter implements FileWriter {
           sdk.writeGroup!(
             usable.map(({ write, draft }) => ({
               data: lazySource(write.open),
-              metadata: draft
+              metadata: draft,
+              ...(write.trace === undefined ? {} : { trace: write.trace })
             })),
             {
               dataShards: DATA_SHARDS,

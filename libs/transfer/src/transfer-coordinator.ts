@@ -1628,6 +1628,9 @@ export class TransferCoordinator {
                   id: item.id,
                   path: f.path,
                   size: f.size,
+                  // The file's own trace, so the packer's spans for this copy join
+                  // the read that fetched it.
+                  trace: f.id,
                   // A replacement's copy uses the timestamp its staging step chose,
                   // so the new version sorts after the one it replaces.
                   metadata: staged.get(item.id) ?? {

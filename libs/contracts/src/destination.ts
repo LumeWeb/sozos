@@ -59,6 +59,14 @@ export interface GroupedWrite {
   metadata: FileMetadata
   /** Called when the destination reaches this item, so sources stay sequential. */
   open(): Promise<ReadableStream<Uint8Array>>
+  /**
+   * The read this copy came from, so the destination's spans join the reader's.
+   *
+   * A trace names one file, and the destination measures its side of the same
+   * file, so a report can follow one file from the request that fetched it to the
+   * slab that packed it. Absent when nothing is measuring.
+   */
+  trace?: string
 }
 
 export interface GroupedWriteOutcome {
@@ -239,6 +247,8 @@ export type PackedWriteResult =
 export interface GroupedPackedWrite {
   data: ReadableStream<Uint8Array>
   metadata: PackedMetadataDraft
+  /** The read this copy came from, so its spans join the reader's. */
+  trace?: string
 }
 
 /**
