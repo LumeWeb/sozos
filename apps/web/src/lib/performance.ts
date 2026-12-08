@@ -151,6 +151,22 @@ export function perfMeter(): Meter {
   return activeMeter() ?? absentProfile
 }
 
+/**
+ * Whether the tab was hidden at any point while the run was measured.
+ *
+ * The report is built when the copy ends, and a person who left the tab and came
+ * back before it finished would otherwise be described by the visibility of the
+ * moment they returned. A run that was throttled for any part of its life is a run
+ * the browser slowed, so one hidden moment is enough.
+ */
+let hiddenWhileRunning = false
+let watchingVisibility = false
+
+function noteVisibility() {
+  if (globalThis.document?.visibilityState === 'hidden')
+    hiddenWhileRunning = true
+}
+
 export function beginPerfRun(): void {
   // One run is measured alone: spans from an earlier copy and from a preview pass
   // would otherwise answer for a copy they were not part of, and a report left by
@@ -162,6 +178,11 @@ export function beginPerfRun(): void {
   profile?.reset()
   startedAt = Date.now()
   ended = undefined
+  hiddenWhileRunning = globalThis.document?.visibilityState === 'hidden'
+  if (!watchingVisibility && globalThis.document) {
+    watchingVisibility = true
+    globalThis.document.addEventListener('visibilitychange', noteVisibility)
+  }
 }
 
 function environment() {
@@ -173,7 +194,7 @@ function environment() {
     cores: hardware?.hardwareConcurrency ?? 1,
     memory: hardware?.deviceMemory ?? ('unreported' as const),
     saveData: connection?.saveData ?? false,
-    visible: globalThis.document?.visibilityState !== 'hidden'
+    visible: !hiddenWhileRunning
   }
 }
 
@@ -291,6 +312,7 @@ export function resetPerf(): void {
   profile?.reset()
   startedAt = undefined
   ended = undefined
+  hiddenWhileRunning = false
 }
 
 interface PerfHandle {

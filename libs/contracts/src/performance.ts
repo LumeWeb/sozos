@@ -144,6 +144,13 @@ export interface RunEnvironment {
   cores: number
   memory: number | 'unreported'
   saveData: boolean
+  /**
+   * Whether the tab stayed in front of the person for the whole run.
+   *
+   * Read as the run's own fact rather than as the tab's state when the report was
+   * built, because a run that was hidden for part of its life was slowed for that
+   * part even when the person came back before it ended.
+   */
   visible: boolean
 }
 

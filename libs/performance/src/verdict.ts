@@ -64,7 +64,8 @@ function blockedDownstream(stage: StageRollup): boolean {
 export function verdictFor(
   rollups: readonly StageRollup[],
   spans: readonly Span[],
-  runSeconds: number
+  runSeconds: number,
+  measuredInBackgroundTab = false
 ): PerformanceVerdict {
   const measured = rollups.filter(
     (stage) => stage.name !== STAGE.file && stage.seconds > 0
@@ -78,7 +79,12 @@ export function verdictFor(
       limiter: STAGE.file,
       share: 1,
       saturated: false,
+      // Nothing below the run was measured, and a slowed run is still worth the
+      // one reason the report knows for it.
       explains: [
+        ...(measuredInBackgroundTab
+          ? ['this was measured in a background tab, which the browser slows']
+          : []),
         'no stage below the run was measured, so the report names the run'
       ]
     }
@@ -99,6 +105,9 @@ export function verdictFor(
   const saturated = ceiling > 0 && held.bytesPerSecond >= ceiling * SATURATED_AT
 
   const explains = [
+    ...(measuredInBackgroundTab
+      ? ['this was measured in a background tab, which the browser slows']
+      : []),
     held.bytesPerSecond > 0
       ? `${held.name} held ${Math.round(share * 100)}% of the run, at ${formatRate(held.bytesPerSecond)}`
       : `${held.name} held ${Math.round(share * 100)}% of the run`

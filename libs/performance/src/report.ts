@@ -68,6 +68,11 @@ export function buildReport(parts: ReportParts): PerformanceReport {
     provider: parts.provider,
     destination: parts.destination,
     device: parts.device,
-    verdict: verdictFor(rollups, parts.spans, run.seconds)
+    verdict: verdictFor(
+      rollups,
+      parts.spans,
+      run.seconds,
+      !parts.environment.visible
+    )
   }
 }
