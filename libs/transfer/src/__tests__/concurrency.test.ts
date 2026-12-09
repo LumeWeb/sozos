@@ -2,7 +2,12 @@
 import { expect, it, vi } from 'vitest'
 import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
-import { delay } from '@sozos/contracts'
+import {
+  delay,
+  SelectionKind,
+  OUTCOME,
+  ExecutionStatus
+} from '@sozos/contracts'
 import { readStoredCheckpoint } from '@sozos/persist'
 import { TransferCoordinator } from '..'
 import { createTestLease } from './test-lease'
@@ -224,7 +229,7 @@ it('keeps results in plan order even when writes finish out of order', async () 
   const results = await f.engine.executeBytes(f.plan, f.source, f.target)
   expect(
     results.map((result) =>
-      result.item.selection.kind === 'file'
+      result.item.selection.kind === SelectionKind.File
         ? result.item.selection.file.path
         : 'object'
     )
@@ -253,7 +258,7 @@ it('stops admitting work after an uncertain write and drains what is in flight',
   expect(f.engine.getSnapshot()!.progress.pendingCount).toBe(2)
   const saved = await readStoredCheckpoint(f.storage, f.plan.id)
   expect(saved?.status).toBe('needs-reconciliation')
-  expect(saved?.plan.items[0]?.outcome).toEqual({ kind: 'unknown' })
+  expect(saved?.plan.items[0]?.outcome).toEqual({ kind: OUTCOME.unknown })
 })
 
 it('lets the files already copying finish before it reports a pause', async () => {
@@ -271,7 +276,7 @@ it('lets the files already copying finish before it reports a pause', async () =
   expect(releases).toHaveLength(3)
   while (releases.length) releases.shift()!()
   await vi.waitFor(() =>
-    expect(f.engine.getSnapshot()?.status === 'paused').toBe(true)
+    expect(f.engine.getSnapshot()?.status === ExecutionStatus.Paused).toBe(true)
   )
   expect(tracking.writeFile).toHaveBeenCalledTimes(3)
   expect(f.engine.getSnapshot()!.progress).toMatchObject({
@@ -310,7 +315,7 @@ it('overlaps reviewed replacements on distinct paths, which a plan cannot duplic
   let active = 0
   let peak = 0
   const overwrite =
-    reviewed.items[0]?.selection.kind === 'file'
+    reviewed.items[0]?.selection.kind === SelectionKind.File
       ? reviewed.items[0].selection.conflict
       : undefined
   expect(overwrite?.action).toBe('overwrite-current')
@@ -345,7 +350,7 @@ it('persists each item attempt before its payload is read, even while another it
       const saved = await readStoredCheckpoint(f.storage, f.plan.id)
       const item = saved?.plan.items.find(
         (candidate) =>
-          candidate.selection.kind === 'file' &&
+          candidate.selection.kind === SelectionKind.File &&
           candidate.selection.file.path === path
       )
       observed.push({

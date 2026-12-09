@@ -1,5 +1,5 @@
 import type { Logger } from '@logtape/logtape'
-import { isFolder, type ResourceEntry } from '@sozos/contracts'
+import { isFolder, type ResourceEntry, SelectionKind } from '@sozos/contracts'
 
 /**
  * One entry of a listing answer, printed as the drive sent it.
@@ -24,7 +24,7 @@ export function asRead(entry: ResourceEntry): string {
       path: entry.path
     })
   return pairs({
-    kind: 'file',
+    kind: SelectionKind.File,
     id: entry.id,
     name: entry.name,
     path: entry.path,

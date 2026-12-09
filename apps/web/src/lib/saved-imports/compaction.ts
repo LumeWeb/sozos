@@ -1,6 +1,11 @@
 import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
-import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
+import {
+  messageOf,
+  type TransferCheckpoint,
+  SelectionKind,
+  OUTCOME
+} from '@sozos/contracts'
 import {
   headerKey,
   readStoredCheckpoint,
@@ -27,7 +32,10 @@ function confirmations(
   confirmedAt: number
 ): ConfirmedCopy[] {
   return checkpoint.plan.items.flatMap((item) => {
-    if (item.selection.kind !== 'file' || item.outcome?.kind !== 'committed')
+    if (
+      item.selection.kind !== SelectionKind.File ||
+      item.outcome?.kind !== OUTCOME.committed
+    )
       return []
     const file = item.selection.file
     return [

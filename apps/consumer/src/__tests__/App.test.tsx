@@ -1,3 +1,4 @@
+import { ExecutionStatus } from '@sozos/contracts'
 import { afterEach, expect, it } from 'vitest'
 import { page } from 'vitest/browser'
 import { render } from 'vitest-browser-react'
@@ -71,14 +72,16 @@ it('shows the plan before it is executed, copies once, and keeps a receipt', asy
     expect(receipt.objects).toBe(1)
 
     // The coordinator's own snapshot is on the screen as well, not only a summary.
-    expect(await panel('progress')).toMatchObject({ status: 'completed' })
+    expect(await panel('progress')).toMatchObject({
+      status: ExecutionStatus.Completed
+    })
 
     // Executing spent the plan, not the receipt: the ledger it wrote is still
     // readable afterwards, and reading it again says the same thing.
     await page.getByRole('button', { name: 'Read receipt' }).click()
     expect(await panel('receipt')).toMatchObject({
       planId: shown.id,
-      status: 'completed',
+      status: ExecutionStatus.Completed,
       objects: 1
     })
   } finally {

@@ -5,7 +5,7 @@ import {
   headerKey,
   readStoredCheckpoint
 } from '@sozos/persist'
-import { ExecutionStatus, ItemState } from '@sozos/contracts'
+import { ExecutionStatus, ItemState, OUTCOME } from '@sozos/contracts'
 
 import { installTestLocks } from '@/__tests__/test-utils/locks'
 import { forgetSavedImport, listSavedImports } from '@/lib/saved-imports'
@@ -47,7 +47,7 @@ it('names the real blocker when a partly finished import cannot be cancelled', a
     }
     uncertainChild.lastCompletedIndex = -1
     uncertainChild.plan.items[0]!.state = ItemState.Failed
-    uncertainChild.plan.items[0]!.outcome = { kind: 'unknown' }
+    uncertainChild.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     await writeFixture(previewStorage(storage), uncertainChild)
     expect((await listSavedImports(storage))[0]).toMatchObject({
       removal: { kind: 'none', why: 'preview-checking' }

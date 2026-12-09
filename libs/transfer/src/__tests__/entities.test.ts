@@ -7,7 +7,13 @@ import {
   type FileWriter,
   type FileResource,
   type ReferenceCopyClient,
-  type TransferCheckpoint
+  type TransferCheckpoint,
+  PlanMechanism,
+  Placement,
+  SelectionKind,
+  ItemState,
+  ExecutionStatus,
+  OUTCOME
 } from '@sozos/contracts'
 import { TransferCoordinator } from '..'
 import {
@@ -109,13 +115,16 @@ it('uses a Sia app as a byte source without any cloud category or target applica
     'selected'
   )
   expect(plan).toMatchObject({
-    mechanism: 'bytes',
-    placement: 'preserve-path',
+    mechanism: PlanMechanism.Bytes,
+    placement: Placement.PreservePath,
     source: { namespace: 'app-source' },
     destination: { namespace: 'app-destination' },
     itemCount: 1
   })
-  expect(plan.items[0]!.selection).toEqual({ kind: 'file', file: f.file })
+  expect(plan.items[0]!.selection).toEqual({
+    kind: SelectionKind.File,
+    file: f.file
+  })
   expect('name' in f.reader).toBe(false)
   expect('getAppMeta' in f.writer).toBe(false)
   expect(vi.mocked(f.reader.readFile)).not.toHaveBeenCalled()
@@ -123,7 +132,7 @@ it('uses a Sia app as a byte source without any cloud category or target applica
   vi.mocked(f.writer.writeFile).mockImplementation(async (...args) => {
     const cp = (await readStoredCheckpoint(f.storage, plan.id))!
     expect(cp.plan.items[0]).toMatchObject({
-      state: 'in_progress',
+      state: ItemState.InProgress,
       attemptId: expect.any(String)
     })
     expect(await f.storage.getItem(`foreign:${plan.id}`)).toBeNull()
@@ -131,9 +140,9 @@ it('uses a Sia app as a byte source without any cloud category or target applica
   })
   await f.jobs.executeBytes(plan, f.reader, f.writer)
   expect(f.jobs.getSnapshot()).toMatchObject({
-    status: 'completed',
+    status: ExecutionStatus.Completed,
     progress: { bytesTransferred: 3 },
-    plan: { mechanism: 'bytes' }
+    plan: { mechanism: PlanMechanism.Bytes }
   })
   expect(Object.isFrozen(f.jobs.getSnapshot()!.plan)).toBe(true)
   expect((await readStoredCheckpoint(f.storage, plan.id))!.version).toBe(0)
@@ -164,7 +173,7 @@ it('never manufactures file observations in public reference plans, snapshots, r
     { objectId: 'native', policy: { conflict: 'allow-native-upsert' } }
   ])
   expect(plan.items[0]!.selection).toEqual({
-    kind: 'object',
+    kind: SelectionKind.Object,
     object: { objectId: 'native', size: 7, metadata: [0, 255] },
     policy: { conflict: 'allow-native-upsert', metadata: { kind: 'preserve' } }
   })
@@ -206,7 +215,7 @@ it('preserves IDs, attempts, acknowledgements and unknown effects across restart
     attemptId: expect.any(String),
     objectId: 'native',
     acknowledgedObjectIds: ['seen'],
-    outcome: { kind: 'unknown' }
+    outcome: { kind: OUTCOME.unknown }
   })
   const restarted = new TransferCoordinator(f.storage, f.lease)
   await restarted.executeReference(before.plan, f.client)
@@ -273,7 +282,7 @@ it('rejects fake fields, mismatched mechanisms and contradictory checkpoint coun
       c.progress.completedCount = 9
     },
     (c: TransferCheckpoint) =>
-      Object.assign(c.plan, { placement: 'preserve-path' })
+      Object.assign(c.plan, { placement: Placement.PreservePath })
   ]) {
     const malformed = structuredClone(cp)
     edit(malformed)
@@ -411,7 +420,9 @@ it.each(['terminal', 'currentFile', 'eta'] as const)(
     )
     if (field === 'terminal')
       // Pending items cannot be complete; the stored status is checked, not trusted.
-      await corruptHeader(f.storage, plan.id, { status: 'completed' })
+      await corruptHeader(f.storage, plan.id, {
+        status: ExecutionStatus.Completed
+      })
     else
       // Progress is derived, so a stored progress field would be residue: the
       // header rejects unknown keys outright.
@@ -491,7 +502,7 @@ it('does not replay completed effects after final status persistence fails', asy
   vi.spyOn(f.storage, 'setItem').mockImplementation(async (key, value) => {
     if (
       key === `transfer:${plan.id}` &&
-      (value as { status?: string }).status === 'completed'
+      (value as { status?: string }).status === ExecutionStatus.Completed
     )
       throw new Error('final save failed')
     return set(key, value)
@@ -508,7 +519,7 @@ it('does not replay completed effects after final status persistence fails', asy
   expect(f.writer.writeFile).toHaveBeenCalledTimes(1)
   expect(f.jobs.getSnapshot()).toMatchObject({
     durable: false,
-    status: 'interrupted'
+    status: ExecutionStatus.Interrupted
   })
 })
 
@@ -535,12 +546,12 @@ it('keeps durable attempting evidence when outcome persistence fails and admits 
   )
   const durable = (await readStoredCheckpoint(f.storage, plan.id))!
   expect(durable.plan.items[0]).toMatchObject({
-    state: 'in_progress',
+    state: ItemState.InProgress,
     attemptId: expect.any(String)
   })
   expect(f.writer.writeFile).toHaveBeenCalledTimes(1)
   expect(f.jobs.getSnapshot()).toMatchObject({
     durable: false,
-    status: 'needs-reconciliation'
+    status: ExecutionStatus.NeedsReconciliation
   })
 })

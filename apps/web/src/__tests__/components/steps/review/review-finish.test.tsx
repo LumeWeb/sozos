@@ -1,6 +1,12 @@
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ItemState, PlanMechanism, Placement } from '@sozos/contracts'
+import {
+  ItemState,
+  PlanMechanism,
+  Placement,
+  OUTCOME,
+  NOT_COMMITTED
+} from '@sozos/contracts'
 import type {
   ByteTransferPlan,
   FileResource,
@@ -112,7 +118,10 @@ function plan(): ByteTransferPlan {
       outcome:
         item.outcome ??
         (item.state === ItemState.Skipped
-          ? { kind: 'known-not-committed', reason: 'collision-skipped' }
+          ? {
+              kind: OUTCOME.knownNotCommitted,
+              reason: NOT_COMMITTED.collisionSkipped
+            }
           : undefined)
     })),
     totalSize: 0,
@@ -186,7 +195,10 @@ it('offers the finish press when every file left is one nobody could confirm', a
   // The start is disabled for want of a runnable file, so finishing is the only
   // press that closes this review: without it the resume reminder stays for good.
   store.items = [
-    { state: ItemState.Failed, outcome: { kind: 'unknown' } as ItemOutcome }
+    {
+      state: ItemState.Failed,
+      outcome: { kind: OUTCOME.unknown } as ItemOutcome
+    }
   ]
   await mount()
   await userEvent.click(page.getByRole('button', { name: 'Finish review' }))

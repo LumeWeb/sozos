@@ -1,3 +1,4 @@
+import { PlanMechanism } from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Storage } from 'unstorage'
 import { createStorage } from 'unstorage'
@@ -175,7 +176,7 @@ async function setup() {
   if (!results[0]?.success)
     throw new Error(`Original fixture failed: ${JSON.stringify(results[0])}`)
   const committed = await readStoredCheckpoint(storage, plan.id)
-  if (!committed || committed.plan.mechanism !== 'bytes')
+  if (!committed || committed.plan.mechanism !== PlanMechanism.Bytes)
     throw new Error('Original was not durable')
   return {
     storage,
@@ -273,7 +274,7 @@ it('makes previews for a committed original in a reviewed-collision checkpoint',
   const f = await setup()
   try {
     const saved = await readStoredCheckpoint(f.storage, f.committed.id)
-    if (!saved || saved.plan.mechanism !== 'bytes')
+    if (!saved || saved.plan.mechanism !== PlanMechanism.Bytes)
       throw new Error('Missing reviewed checkpoint')
     saved.plan.items[0]!.selection.conflict = {
       action: 'add-version',
@@ -322,7 +323,7 @@ it('labels a committed original without a destination metadata receipt as having
   const f = await setup()
   try {
     const saved = await readStoredCheckpoint(f.storage, f.committed.id)
-    if (!saved || saved.plan.mechanism !== 'bytes')
+    if (!saved || saved.plan.mechanism !== PlanMechanism.Bytes)
       throw new Error('Missing original')
     delete saved.plan.items[0]!.receipt
     await rewriteCheckpoint(f.storage, saved)

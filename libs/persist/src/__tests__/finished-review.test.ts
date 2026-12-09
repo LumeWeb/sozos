@@ -3,7 +3,8 @@ import {
   ExecutionStatus,
   ItemState,
   type TransferCheckpoint,
-  NOT_COMMITTED
+  NOT_COMMITTED,
+  OUTCOME
 } from '@sozos/contracts'
 import type { Storage, StorageValue } from 'unstorage'
 import { checkpoint } from './fixtures'
@@ -37,7 +38,7 @@ const committed: TransferCheckpoint = checkpoint({
         state: ItemState.Completed,
         retryCount: 1,
         objectId: 'object',
-        outcome: { kind: 'committed' }
+        outcome: { kind: OUTCOME.committed }
       }
     ]
   }
@@ -54,7 +55,7 @@ it('counts a finished review whose every file landed or was left alone', async (
           state: ItemState.Skipped,
           retryCount: 0,
           outcome: {
-            kind: 'known-not-committed',
+            kind: OUTCOME.knownNotCommitted,
             reason: NOT_COMMITTED.collisionSkipped
           }
         }
@@ -79,7 +80,7 @@ it('does not count a marker the plan underneath it no longer describes', async (
   skipped.plan.items[0] = {
     ...skipped.plan.items[0]!,
     state: ItemState.Skipped,
-    outcome: { kind: 'known-not-committed', reason: 'source-unreadable' }
+    outcome: { kind: OUTCOME.knownNotCommitted, reason: 'source-unreadable' }
   }
   expect(await marked(skipped)).toBe(false)
   // A collision skip that also claims an attempt is contradictory: something was
@@ -90,7 +91,7 @@ it('does not count a marker the plan underneath it no longer describes', async (
     state: ItemState.Skipped,
     attemptId: 'attempt',
     outcome: {
-      kind: 'known-not-committed',
+      kind: OUTCOME.knownNotCommitted,
       reason: NOT_COMMITTED.collisionSkipped
     }
   }

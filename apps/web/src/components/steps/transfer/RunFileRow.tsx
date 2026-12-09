@@ -1,4 +1,4 @@
-import { ItemState, type SendingProgress } from '@sozos/contracts'
+import { ItemState, type SendingProgress, OUTCOME } from '@sozos/contracts'
 import type {
   FileTransferItem,
   ItemTimings,
@@ -82,7 +82,7 @@ export function RunFileRow({
             sending={sending}
           />
         )}
-        {outcome === 'unknown' && (
+        {outcome === OUTCOME.unknown && (
           <small className="block text-warn-ink-soft">
             {FILE_ROW_COPY.unknownCheck}
           </small>

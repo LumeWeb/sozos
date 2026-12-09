@@ -105,16 +105,17 @@ function readExpectation(file: FileResource): { revision: string } | undefined {
   return file.revision === undefined ? undefined : { revision: file.revision }
 }
 function fileOf(item: TransferItem): FileResource {
-  if (item.selection.kind !== 'file') throw new Error('File selection required')
+  if (item.selection.kind !== SelectionKind.File)
+    throw new Error('File selection required')
   return item.selection.file
 }
 function objectOf(item: TransferItem): ObjectTransferItem['selection'] {
-  if (item.selection.kind !== 'object')
+  if (item.selection.kind !== SelectionKind.Object)
     throw new Error('Object selection required')
   return item.selection
 }
 function resourceSize(item: TransferItem) {
-  return item.selection.kind === 'file'
+  return item.selection.kind === SelectionKind.File
     ? item.selection.file.size
     : item.selection.object.size
 }
@@ -262,14 +263,14 @@ function observedVersionIds(
   return ids
 }
 function status(plan: TransferPlan, stopped = false): ExecutionStatus {
-  if (plan.items.some((i) => outcome(i) === 'unknown'))
+  if (plan.items.some((i) => outcome(i) === OUTCOME.unknown))
     return ExecutionStatus.NeedsReconciliation
   if (
     plan.items.some((i) => outcome(i) === undefined) ||
-    (stopped && plan.items.some((i) => outcome(i) !== 'committed'))
+    (stopped && plan.items.some((i) => outcome(i) !== OUTCOME.committed))
   )
     return ExecutionStatus.Interrupted
-  return plan.items.every((i) => outcome(i) === 'committed')
+  return plan.items.every((i) => outcome(i) === OUTCOME.committed)
     ? ExecutionStatus.Completed
     : ExecutionStatus.CompletedWithErrors
 }
@@ -427,7 +428,7 @@ export class TransferCoordinator {
     durable: boolean,
     warning?: string
   ): TransferSnapshot {
-    const committed = plan.items.filter((i) => outcome(i) === 'committed')
+    const committed = plan.items.filter((i) => outcome(i) === OUTCOME.committed)
     return {
       plan,
       status: state,
@@ -444,7 +445,7 @@ export class TransferCoordinator {
             i.state === ItemState.Pending || i.state === ItemState.InProgress
         ).length,
         unknownCount: plan.items.filter(
-          (i) => i.state === ItemState.Failed && outcome(i) === 'unknown'
+          (i) => i.state === ItemState.Failed && outcome(i) === OUTCOME.unknown
         ).length,
         ...(this.#owns(plan) && this.#sendingBlocks.size
           ? {
@@ -458,12 +459,12 @@ export class TransferCoordinator {
           ? { timings: Object.fromEntries(this.#timings) }
           : {}),
         bytesTransferred:
-          plan.mechanism === 'reference'
+          plan.mechanism === PlanMechanism.Reference
             ? 0
             : committed.reduce((n, i) => n + resourceSize(i), 0),
         totalBytes: plan.totalSize,
         transferRate:
-          plan.mechanism === 'bytes'
+          plan.mechanism === PlanMechanism.Bytes
             ? this.#rate(committed.reduce((n, i) => n + resourceSize(i), 0))
             : 0
       }
@@ -700,13 +701,13 @@ export class TransferCoordinator {
   async finishWithoutWrites(input: ByteTransferPlan): Promise<void> {
     if (this.#active) throw new Error('Transfer already in progress')
     const reviewed = parseTransferPlan(input)
-    if (reviewed.mechanism !== 'bytes')
+    if (reviewed.mechanism !== PlanMechanism.Bytes)
       throw new Error('Byte transfer required')
     await this.lease.withExclusive(reviewed.id, async (held) => {
       const cp = await readStoredCheckpoint(this.storage, reviewed.id)
       if (
         !cp ||
-        cp.plan.mechanism !== 'bytes' ||
+        cp.plan.mechanism !== PlanMechanism.Bytes ||
         reviewedIntent(cp.plan) !== reviewedIntent(reviewed)
       )
         throw new Error('Saved transfer changed since review')
@@ -742,7 +743,7 @@ export class TransferCoordinator {
   ): Promise<ByteTransferPlan> {
     if (this.#active) throw new Error('Transfer already in progress')
     const reviewed = parseTransferPlan(input)
-    if (reviewed.mechanism !== 'bytes')
+    if (reviewed.mechanism !== PlanMechanism.Bytes)
       throw new Error('Byte transfer required')
     const chosen = new Set(paths)
     if (
@@ -757,7 +758,7 @@ export class TransferCoordinator {
       const cp = await readStoredCheckpoint(this.storage, reviewed.id)
       if (
         !cp ||
-        cp.plan.mechanism !== 'bytes' ||
+        cp.plan.mechanism !== PlanMechanism.Bytes ||
         reviewedIntent(cp.plan) !== reviewedIntent(reviewed)
       )
         throw new Error('Saved transfer changed since review')
@@ -826,7 +827,7 @@ export class TransferCoordinator {
   ): Promise<ByteTransferPlan> {
     if (this.#active) throw new Error('Transfer already in progress')
     const reviewed = parseTransferPlan(input)
-    if (reviewed.mechanism !== 'bytes')
+    if (reviewed.mechanism !== PlanMechanism.Bytes)
       throw new Error('Byte transfer required')
     const chosen = new Map(
       choices.map(({ path, observedId }) => [path, observedId])
@@ -850,7 +851,7 @@ export class TransferCoordinator {
       const cp = await readStoredCheckpoint(this.storage, reviewed.id)
       if (
         !cp ||
-        cp.plan.mechanism !== 'bytes' ||
+        cp.plan.mechanism !== PlanMechanism.Bytes ||
         reviewedIntent(cp.plan) !== reviewedIntent(reviewed)
       )
         throw new Error('Saved transfer changed since review')
@@ -966,7 +967,7 @@ export class TransferCoordinator {
   ): Promise<ByteTransferPlan> {
     if (this.#active) throw new Error('Transfer already in progress')
     const reviewed = parseTransferPlan(input)
-    if (reviewed.mechanism !== 'bytes')
+    if (reviewed.mechanism !== PlanMechanism.Bytes)
       throw new Error('Byte transfer required')
     const chosen = new Map(
       choices.map(({ path, observedId }) => [path, observedId])
@@ -988,7 +989,7 @@ export class TransferCoordinator {
       const cp = await readStoredCheckpoint(this.storage, reviewed.id)
       if (
         !cp ||
-        cp.plan.mechanism !== 'bytes' ||
+        cp.plan.mechanism !== PlanMechanism.Bytes ||
         reviewedIntent(cp.plan) !== reviewedIntent(reviewed)
       )
         throw new Error('Saved transfer changed since review')
@@ -1096,7 +1097,7 @@ export class TransferCoordinator {
   ): Promise<ByteTransferPlan> {
     if (this.#active) throw new Error('Transfer already in progress')
     const reviewed = parseTransferPlan(input)
-    if (reviewed.mechanism !== 'bytes')
+    if (reviewed.mechanism !== PlanMechanism.Bytes)
       throw new Error('Byte transfer required')
     const chosen = new Map(
       choices.map(({ path, observedIds }) => [path, observedIds])
@@ -1122,7 +1123,7 @@ export class TransferCoordinator {
       const cp = await readStoredCheckpoint(this.storage, reviewed.id)
       if (
         !cp ||
-        cp.plan.mechanism !== 'bytes' ||
+        cp.plan.mechanism !== PlanMechanism.Bytes ||
         reviewedIntent(cp.plan) !== reviewedIntent(reviewed)
       )
         throw new Error('Saved transfer changed since review')
@@ -1381,7 +1382,7 @@ export class TransferCoordinator {
   ) {
     const f = fileOf(item)
     if (
-      item.selection.kind === 'file' &&
+      item.selection.kind === SelectionKind.File &&
       !item.selection.output &&
       (!f.mimeType || !Number.isFinite(f.modifiedTime) || !f.modifiedTime)
     )
@@ -1419,7 +1420,9 @@ export class TransferCoordinator {
     )
       throw new Error('Source file changed since checkpoint')
     const conflict =
-      item.selection.kind === 'file' ? item.selection.conflict : undefined
+      item.selection.kind === SelectionKind.File
+        ? item.selection.conflict
+        : undefined
     if (conflict?.action === 'replace-if-current') {
       if (!writer.replacement || !writer.inspectExisting)
         throw new Error(
@@ -1473,7 +1476,7 @@ export class TransferCoordinator {
     reader: FileReader,
     writer: FileWriter
   ): Promise<TransferItemResult[]> {
-    if (input.mechanism !== 'bytes')
+    if (input.mechanism !== PlanMechanism.Bytes)
       throw new Error('Explicit byte mechanism required')
     return this.#execute(input, {
       mechanism: PlanMechanism.Bytes,
@@ -1500,7 +1503,9 @@ export class TransferCoordinator {
       transfer: async (plan, item, stream, recordUploaded) => {
         const f = fileOf(item)
         const proposed =
-          item.selection.kind === 'file' ? item.selection.output : undefined
+          item.selection.kind === SelectionKind.File
+            ? item.selection.output
+            : undefined
         const type = proposed?.type ?? f.mimeType
         const time = proposed?.updatedAt ?? f.modifiedTime
         if (!type || !time)
@@ -1514,7 +1519,9 @@ export class TransferCoordinator {
           updatedAt: time
         }
         const conflict =
-          item.selection.kind === 'file' ? item.selection.conflict : undefined
+          item.selection.kind === SelectionKind.File
+            ? item.selection.conflict
+            : undefined
         if (conflict?.action === 'replace-if-current') {
           if (!writer.replacement)
             throw new Error(
@@ -1565,7 +1572,7 @@ export class TransferCoordinator {
               ? {
                   stageGroupedReplacement: async (item: TransferItem) => {
                     if (
-                      item.selection.kind !== 'file' ||
+                      item.selection.kind !== SelectionKind.File ||
                       item.selection.conflict?.action !== 'overwrite-current'
                     )
                       throw new Error(
@@ -1595,7 +1602,7 @@ export class TransferCoordinator {
                     objectId: string
                   ) => {
                     if (
-                      item.selection.kind !== 'file' ||
+                      item.selection.kind !== SelectionKind.File ||
                       item.selection.conflict?.action !== 'overwrite-current'
                     )
                       throw new Error(
@@ -1618,7 +1625,7 @@ export class TransferCoordinator {
               const writable: GroupedWrite[] = items.map((item) => {
                 const f = fileOf(item)
                 const proposed =
-                  item.selection.kind === 'file'
+                  item.selection.kind === SelectionKind.File
                     ? item.selection.output
                     : undefined
                 const type = proposed?.type ?? f.mimeType
@@ -1671,7 +1678,7 @@ export class TransferCoordinator {
     input: TransferPlan,
     client: ReferenceCopyClient
   ): Promise<TransferItemResult[]> {
-    if (input.mechanism !== 'reference')
+    if (input.mechanism !== PlanMechanism.Reference)
       throw new Error('Explicit reference mechanism required')
     return this.#execute(input, {
       mechanism: PlanMechanism.Reference,
@@ -1737,7 +1744,7 @@ export class TransferCoordinator {
     // with the run rather than outliving it into the next one.
     this.#runStartedAt = this.#clock()
     this.#committedAtStart = reviewed.items
-      .filter((item) => outcome(item) === 'committed')
+      .filter((item) => outcome(item) === OUTCOME.committed)
       .reduce((total, item) => total + resourceSize(item), 0)
     this.#beginJob()
     this.#progressJob = reviewed.id
@@ -1761,7 +1768,7 @@ export class TransferCoordinator {
           // item being committed, so the status answers the question.
           cp.status === ExecutionStatus.Completed ||
           (cp.plan.items.length > 0 &&
-            cp.plan.items.every((i) => outcome(i) === 'committed'))
+            cp.plan.items.every((i) => outcome(i) === OUTCOME.committed))
         )
           throw new Error(
             'This saved transfer is no longer available to resume: completed'
@@ -1771,7 +1778,7 @@ export class TransferCoordinator {
         await operation.verify(plan)
         held.assertHeld()
         for (const item of plan.items) {
-          if (outcome(item) === 'unknown') {
+          if (outcome(item) === OUTCOME.unknown) {
             item.outcome = { kind: OUTCOME.unknown }
             item.state = ItemState.Failed
             item.retryable = false
@@ -1837,7 +1844,7 @@ export class TransferCoordinator {
       )
         this.#publish(
           executionPlan,
-          executionPlan.items.some((i) => outcome(i) === 'unknown')
+          executionPlan.items.some((i) => outcome(i) === OUTCOME.unknown)
             ? ExecutionStatus.NeedsReconciliation
             : ExecutionStatus.Interrupted,
           false,
@@ -1887,7 +1894,10 @@ export class TransferCoordinator {
     // account of why 40 files went through and the 41st stopped everything.
     log.warning('the run stopped at {path}: {message}', {
       plan: plan.id,
-      path: item.selection.kind === 'file' ? item.selection.file.path : item.id,
+      path:
+        item.selection.kind === SelectionKind.File
+          ? item.selection.file.path
+          : item.id,
       reason: NOT_COMMITTED.freshReviewRequired,
       retryable: item.retryable,
       message: item.error
@@ -1907,7 +1917,7 @@ export class TransferCoordinator {
     log.warning('the run halted on an uncertain block at {path}: {message}', {
       plan: plan.id,
       path:
-        first?.selection.kind === 'file'
+        first?.selection.kind === SelectionKind.File
           ? first.selection.file.path
           : first?.id,
       files: items.length,
@@ -1938,7 +1948,7 @@ export class TransferCoordinator {
       if (
         result.receipt &&
         result.objectId &&
-        item.selection.kind === 'file' &&
+        item.selection.kind === SelectionKind.File &&
         item.selection.output
       )
         item.receipt = structuredClone(result.receipt)
@@ -1962,7 +1972,7 @@ export class TransferCoordinator {
     item.retryable =
       known &&
       result.retryable === true &&
-      !(item.selection.kind === 'file' && item.selection.conflict)
+      !(item.selection.kind === SelectionKind.File && item.selection.conflict)
     void plan
   }
   /**
@@ -2057,7 +2067,7 @@ export class TransferCoordinator {
       // reviewed object is still current and chooses the copy's timestamp. A
       // refusal here is that file's own answer, not the block's.
       if (
-        item.selection.kind === 'file' &&
+        item.selection.kind === SelectionKind.File &&
         item.selection.conflict?.action === 'overwrite-current' &&
         operation.stageGroupedReplacement
       ) {
@@ -2186,7 +2196,7 @@ export class TransferCoordinator {
       for (const item of prepared) {
         if (item.state !== ItemState.Completed || !item.objectId) continue
         if (
-          item.selection.kind !== 'file' ||
+          item.selection.kind !== SelectionKind.File ||
           item.selection.conflict?.action !== 'overwrite-current'
         )
           continue
@@ -2284,7 +2294,7 @@ export class TransferCoordinator {
         if (held.lost.aborted) throw new Error('Transfer lease lost')
         if (this.#stopped)
           throw new Error('Migration interrupted before destination write')
-        if (operation.mechanism === 'bytes' && stream) {
+        if (operation.mechanism === PlanMechanism.Bytes && stream) {
           this.#readBytes.set(item.id, 0)
           this.#lastReadPublish = 0
           const size = resourceSize(item)
@@ -2330,7 +2340,7 @@ export class TransferCoordinator {
           if (
             result.receipt &&
             result.objectId &&
-            item.selection.kind === 'file' &&
+            item.selection.kind === SelectionKind.File &&
             item.selection.output
           )
             item.receipt = structuredClone(result.receipt)
@@ -2353,7 +2363,10 @@ export class TransferCoordinator {
           item.retryable =
             known &&
             result.retryable === true &&
-            !(item.selection.kind === 'file' && item.selection.conflict)
+            !(
+              item.selection.kind === SelectionKind.File &&
+              item.selection.conflict
+            )
         }
       } catch (error) {
         item.state = ItemState.Failed
@@ -2367,7 +2380,9 @@ export class TransferCoordinator {
                 : NOT_COMMITTED.sourceReadFailed
             }
         item.retryable =
-          !wrote && !this.#stopped && operation.mechanism === 'bytes'
+          !wrote &&
+          !this.#stopped &&
+          operation.mechanism === PlanMechanism.Bytes
       }
       this.#readBytes.delete(item.id)
       if (item.state === ItemState.Failed && stream && !stream.locked)
@@ -2400,7 +2415,7 @@ export class TransferCoordinator {
     if (outcome(item))
       return {
         item: structuredClone(item),
-        success: outcome(item) === 'committed',
+        success: outcome(item) === OUTCOME.committed,
         error: item.error,
         objectId: item.objectId
       }
@@ -2429,7 +2444,7 @@ export class TransferCoordinator {
       if (!isRunnableItem(item))
         settled.set(item.id, {
           item: structuredClone(item),
-          success: outcome(item) === 'committed',
+          success: outcome(item) === OUTCOME.committed,
           error: item.error
         })
     // A reviewed replacement joins the block when the destination can split its
@@ -2439,7 +2454,7 @@ export class TransferCoordinator {
       !!operation.stageGroupedReplacement &&
       !!operation.finishGroupedReplacement
     const groupable = (item: TransferItem) =>
-      item.selection.kind === 'file' &&
+      item.selection.kind === SelectionKind.File &&
       (!item.selection.conflict ||
         (canGroupReplacement &&
           item.selection.conflict.action === 'overwrite-current'))
@@ -2593,7 +2608,7 @@ export class TransferCoordinator {
       else
         collected.push({
           item: structuredClone(item),
-          success: outcome(item) === 'committed',
+          success: outcome(item) === OUTCOME.committed,
           error: item.error
         })
     }

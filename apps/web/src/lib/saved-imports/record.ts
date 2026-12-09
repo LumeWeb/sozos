@@ -4,7 +4,9 @@ import {
   ItemState,
   NOT_COMMITTED,
   type ByteTransferPlan,
-  type TransferCheckpoint
+  type TransferCheckpoint,
+  PlanMechanism,
+  OUTCOME
 } from '@sozos/contracts'
 import { isFinishedReview, readStoredCheckpoint } from '@sozos/persist'
 import { itemOutcome } from '@sozos/transfer'
@@ -41,7 +43,7 @@ export async function readSavedImport(
   // The other mechanism points at objects the destination already holds. The
   // record reads, so it is described as what it is rather than as data the app
   // failed to parse, and the answer says which mechanism so a report can too.
-  if (plan.mechanism !== 'bytes')
+  if (plan.mechanism !== PlanMechanism.Bytes)
     return { kind: 'unresumable', mechanism: plan.mechanism, checkpoint }
   return { kind: 'record', checkpoint: { ...checkpoint, plan } }
 }
@@ -60,7 +62,7 @@ export async function terminal(
         (item.state === ItemState.Completed &&
           itemOutcome(item) === 'committed') ||
         (item.state === ItemState.Skipped &&
-          item.outcome?.kind === 'known-not-committed' &&
+          item.outcome?.kind === OUTCOME.knownNotCommitted &&
           item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
           !item.attemptId)
     )
@@ -76,10 +78,10 @@ type Item = TransferCheckpoint['plan']['items'][number]
  * attempt, since the coordinator persists the attempt id first.
  */
 function settled(item: Item): boolean {
-  if (item.outcome?.kind === 'committed') return true
+  if (item.outcome?.kind === OUTCOME.committed) return true
   // The saved format only records this outcome without an object id, receipt or
   // acknowledged removal, so it states that the write did not land.
-  if (item.outcome?.kind === 'known-not-committed') return true
+  if (item.outcome?.kind === OUTCOME.knownNotCommitted) return true
   return (
     !item.attemptId &&
     !item.objectId &&
@@ -98,7 +100,7 @@ function settled(item: Item): boolean {
  */
 export function nothingUnresolved(checkpoint: TransferCheckpoint): boolean {
   return (
-    checkpoint.plan.mechanism === 'bytes' &&
+    checkpoint.plan.mechanism === PlanMechanism.Bytes &&
     checkpoint.plan.items.every(settled)
   )
 }

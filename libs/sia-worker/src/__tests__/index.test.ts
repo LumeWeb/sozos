@@ -1,6 +1,11 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
-import { delay, type PackedMetadataDraft, type Span } from '@sozos/contracts'
+import {
+  delay,
+  type PackedMetadataDraft,
+  type Span,
+  STAGE
+} from '@sozos/contracts'
 import { createProfile } from '@sozos/performance'
 import { SiaStorageWriter } from '@sozos/sia-storage'
 import { createWorkerApi } from './test-utils/controlled-factory'
@@ -911,7 +916,7 @@ describe('BrowserSiaTransport', () => {
 
   it('posts write options a worker can clone, and hands its measurement to the call', async () => {
     const workerSpan: Span = {
-      name: 'commit',
+      name: STAGE.commit,
       trace: 'file-id',
       thread: 'worker',
       startedAt: 1,
@@ -1129,7 +1134,7 @@ describe('BrowserSiaTransport', () => {
     )
     const handoffs = profile
       .spans()
-      .filter((span) => span.name === 'slab-handoff')
+      .filter((span) => span.name === STAGE.slabHandoff)
     // A hand-off happens on this side, so the run that asked for the measurement
     // is the recorder that keeps it, and the track is the page's. The bytes are
     // the file's elsewhere, so the span states the wait and nothing it would double.
@@ -1140,7 +1145,7 @@ describe('BrowserSiaTransport', () => {
 
   it('hands over what a failed write measured before the failure reaches the caller', async () => {
     const workerSpan: Span = {
-      name: 'commit',
+      name: STAGE.commit,
       trace: 'file-id',
       thread: 'worker',
       startedAt: 1,

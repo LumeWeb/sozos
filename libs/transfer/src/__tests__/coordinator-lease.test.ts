@@ -12,7 +12,13 @@ import {
   recordKey
 } from './test-records'
 import { controlledLease, fixture } from './test-fixture'
-import { NOT_COMMITTED } from '@sozos/contracts'
+import {
+  NOT_COMMITTED,
+  ExecutionStatus,
+  SelectionKind,
+  ItemState,
+  OUTCOME
+} from '@sozos/contracts'
 import type {
   FileReader,
   FileResource,
@@ -49,7 +55,9 @@ for (const change of ['removed', 'completed', 'intent'])
       await f.storage.removeItem(`transfer:${f.plan.id}`)
     else {
       if (change === 'completed')
-        await corruptHeader(f.storage, f.plan.id, { status: 'completed' })
+        await corruptHeader(f.storage, f.plan.id, {
+          status: ExecutionStatus.Completed
+        })
       else
         await corruptPlan(f.storage, f.plan.id, (stored) => {
           stored.items[0].selection.file.revision = 'changed'
@@ -70,7 +78,9 @@ it('acks each outcome before a second item receives payload/write admission', as
     if (path === '/a1') expect(saved!.plan.items[0]!.state).toBe('completed')
     expect(
       saved!.plan.items.find(
-        (i) => i.selection.kind === 'file' && i.selection.file.path === path
+        (i) =>
+          i.selection.kind === SelectionKind.File &&
+          i.selection.file.path === path
       )!.state
     ).toBe('in_progress')
     return { success: true, path }
@@ -103,7 +113,7 @@ it('keeps durable writing quarantine when outcome persistence fails and admits n
   vi.spyOn(f.storage, 'setItem').mockImplementation(async (key, value) => {
     if (
       key === recordKey(f.plan.id) &&
-      (value as { state?: string }).state === 'completed'
+      (value as { state?: string }).state === ItemState.Completed
     )
       throw new Error('outcome save failed')
     return save(key, value)
@@ -165,9 +175,9 @@ it('rejects contradictory no-effect evidence with acknowledged IDs instead of re
   const f = await fixture()
   await corruptPlan(f.storage, f.plan.id, (stored) => {
     Object.assign(stored.items[0], {
-      state: 'failed',
+      state: ItemState.Failed,
       retryable: true,
-      outcome: { kind: 'known-not-committed', reason: 'claimed safe' },
+      outcome: { kind: OUTCOME.knownNotCommitted, reason: 'claimed safe' },
       acknowledgedObjectIds: ['already']
     })
   })
@@ -196,7 +206,7 @@ it('holds the lease until an admitted write settles after interruption, leaving 
   settle()
   await work
   expect(f.engine.getSnapshot()!).toMatchObject({
-    status: 'interrupted',
+    status: ExecutionStatus.Interrupted,
     durable: true,
     progress: { completedCount: 1, pendingCount: 1 }
   })
@@ -210,7 +220,7 @@ it('pauses between settled writes and never reports zero-total pending work comp
   })
   const work = f.engine.executeBytes(f.plan, f.source, f.target)
   await vi.waitFor(() =>
-    expect(f.engine.getSnapshot()?.status === 'paused').toBe(true)
+    expect(f.engine.getSnapshot()?.status === ExecutionStatus.Paused).toBe(true)
   )
   expect(f.engine.getSnapshot()!.progress).toMatchObject({
     totalBytes: 0,
@@ -246,13 +256,13 @@ it('quarantines lease-loss writes with observed IDs, never releasing exclusion b
   settle()
   await expect(work).rejects.toThrow('Lease lost')
   expect(f.engine.getSnapshot()!).toMatchObject({
-    status: 'needs-reconciliation',
+    status: ExecutionStatus.NeedsReconciliation,
     durable: false,
     plan: {
       items: [
         expect.objectContaining({
           objectId: 'observed',
-          outcome: { kind: 'unknown' }
+          outcome: { kind: OUTCOME.unknown }
         }),
         expect.anything()
       ]
@@ -289,7 +299,9 @@ for (const change of ['removed', 'completed', 'intent'])
       await f.storage.removeItem(`transfer:${f.plan.id}`)
     else {
       if (change === 'completed')
-        await corruptHeader(f.storage, f.plan.id, { status: 'completed' })
+        await corruptHeader(f.storage, f.plan.id, {
+          status: ExecutionStatus.Completed
+        })
       else {
         await corruptPlan(f.storage, f.plan.id, (stored) => {
           stored.items[0].selection.file.revision = 'mutated'
@@ -320,7 +332,7 @@ it('retries only an explicitly no-effect rejection and commits all zero-byte ent
   }
   expect(f.target.writeFile).toHaveBeenCalledTimes(3)
   expect(f.engine.getSnapshot()!).toMatchObject({
-    status: 'completed',
+    status: ExecutionStatus.Completed,
     progress: { completedCount: 2, totalBytes: 0, bytesTransferred: 0 }
   })
 })
@@ -348,7 +360,7 @@ it('exposes persistence warnings with no durable success and fresh reload quaran
     .mockImplementation(async (key, value) => {
       if (
         key === recordKey(f.plan.id) &&
-        (value as Record<string, unknown>).state === 'completed'
+        (value as Record<string, unknown>).state === ItemState.Completed
       )
         throw new Error('outcome acknowledgement failed')
       return save(key, value)
@@ -358,7 +370,7 @@ it('exposes persistence warnings with no durable success and fresh reload quaran
   ).rejects.toThrow('outcome acknowledgement failed')
   expect(f.engine.getSnapshot()!).toMatchObject({
     durable: false,
-    status: 'needs-reconciliation',
+    status: ExecutionStatus.NeedsReconciliation,
     warning: expect.stringContaining('Couldn’t save the upload result'),
     progress: { completedCount: 0 }
   })
@@ -374,7 +386,7 @@ it('does not let mutating or asynchronous throwing observers alter persisted rec
   const f = await fixture()
   f.engine.subscribe((snapshot) => {
     const selection = snapshot.plan.items[0]!.selection
-    if (selection.kind === 'file') selection.file.name = 'tampered'
+    if (selection.kind === SelectionKind.File) selection.file.name = 'tampered'
   })
   f.engine.subscribe(async () => {
     throw new Error('async observer')
@@ -385,16 +397,16 @@ it('does not let mutating or asynchronous throwing observers alter persisted rec
     f.plan.id
   )) as TransferCheckpoint)!
   const first = cp.plan.items[0]!
-  expect(first.selection.kind === 'file' && first.selection.file.name).toBe(
-    'a0'
-  )
+  expect(
+    first.selection.kind === SelectionKind.File && first.selection.file.name
+  ).toBe('a0')
   expect(cp.plan.items[0]!.outcome?.kind).toBe('committed')
 })
 it('does not replay a reset-to-pending entry carrying previous attempt/acknowledgement evidence', async () => {
   const f = await fixture()
   await corruptPlan(f.storage, f.plan.id, (stored) => {
     Object.assign(stored.items[0], {
-      state: 'pending',
+      state: ItemState.Pending,
       retryable: true,
       attemptId: 'previous-attempt',
       acknowledgedObjectIds: ['observed']
@@ -436,20 +448,20 @@ it('rechecks preflight after a pause rather than opening bytes from an obsolete 
     })
   const work = f.engine.executeBytes(f.plan, f.source, f.target)
   await vi.waitFor(() =>
-    expect(f.engine.getSnapshot()?.status === 'paused').toBe(true)
+    expect(f.engine.getSnapshot()?.status === ExecutionStatus.Paused).toBe(true)
   )
   f.engine.continue()
   await work
   expect(f.source.readFile).not.toHaveBeenCalled()
   expect(f.engine.getSnapshot()!.plan.items[0]!.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
 })
 it('honors interruption after durable attempt admission without opening payload and never calls it completed', async () => {
   const f = await fixture()
   f.engine.subscribe((s) => {
-    if (s.plan.items[0]!.state === 'in_progress') f.engine.interrupt()
+    if (s.plan.items[0]!.state === ItemState.InProgress) f.engine.interrupt()
   })
   await f.engine.executeBytes(f.plan, f.source, f.target)
   expect(f.source.readFile).not.toHaveBeenCalled()
@@ -459,7 +471,7 @@ it('honors interruption after durable attempt admission without opening payload 
 it('asserts lease ownership again before payload access after attempt observers run', async () => {
   const f = await fixture()
   f.engine.subscribe((s) => {
-    if (s.plan.items[0]!.state === 'in_progress') f.lease.loss.abort()
+    if (s.plan.items[0]!.state === ItemState.InProgress) f.lease.loss.abort()
   })
   await expect(
     f.engine.executeBytes(f.plan, f.source, f.target)
@@ -471,7 +483,10 @@ it('never replays acknowledged item outcomes when final summary persistence lose
   const f = await fixture()
   const save = f.storage.setItem.bind(f.storage)
   vi.spyOn(f.storage, 'setItem').mockImplementation(async (key, value) => {
-    if ((value as unknown as TransferCheckpoint).status === 'completed')
+    if (
+      (value as unknown as TransferCheckpoint).status ===
+      ExecutionStatus.Completed
+    )
       throw new Error('summary acknowledgement failed')
     return save(key, value)
   })
@@ -479,7 +494,7 @@ it('never replays acknowledged item outcomes when final summary persistence lose
     f.engine.executeBytes(f.plan, f.source, f.target)
   ).rejects.toThrow('Final status persistence failed')
   expect(f.engine.getSnapshot()!).toMatchObject({
-    status: 'interrupted',
+    status: ExecutionStatus.Interrupted,
     durable: false,
     progress: { completedCount: 1, pendingCount: 0 }
   })
@@ -558,14 +573,14 @@ it('classifies real Sia zero-byte rejection as known-not-committed without openi
     success: false,
     item: {
       outcome: {
-        kind: 'known-not-committed',
+        kind: OUTCOME.knownNotCommitted,
         reason: NOT_COMMITTED.destinationRejected
       },
       retryable: false
     }
   })
   expect(engine.getSnapshot()!).toMatchObject({
-    status: 'completed-with-errors',
+    status: ExecutionStatus.CompletedWithErrors,
     durable: true,
     progress: { unknownCount: 0, completedCount: 0 }
   })
@@ -582,7 +597,7 @@ it('stops on attempt-save failure after the initial running save, preserving the
     if (key !== recordKey(f.plan.id)) return save(key, value)
     const record = structuredClone(value) as Record<string, unknown>
     attempted.push(record)
-    if (record.state === 'in_progress')
+    if (record.state === ItemState.InProgress)
       throw new Error('attempt acknowledgement failed')
     return save(key, value)
   })

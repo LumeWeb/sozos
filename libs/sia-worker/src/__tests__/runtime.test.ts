@@ -2,7 +2,8 @@ import {
   delay,
   type Meter,
   type PackedMetadataDraft,
-  type Span
+  type Span,
+  STAGE
 } from '@sozos/contracts'
 
 import { configureSync, resetSync } from '@logtape/logtape'
@@ -554,7 +555,7 @@ it('posts only the spans of the write that just ran, not the ones before it', as
   expect(second).toHaveLength(1)
   // The first write's spans were posted already and are not this write's report.
   expect(
-    second[0]!.sozosSpans!.filter((span) => span.name === 'commit')
+    second[0]!.sozosSpans!.filter((span) => span.name === STAGE.commit)
   ).toHaveLength(1)
   await api.retire()
 })

@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import { expect, it, vi } from 'vitest'
 import {
   createSiaInventoryScanner,
@@ -25,7 +26,7 @@ function event(
 }
 const metadata = (id: string, directory = '/Photos') => ({
   version: 1,
-  kind: 'file',
+  kind: SelectionKind.File,
   id,
   directory,
   name: 'a.mp4',

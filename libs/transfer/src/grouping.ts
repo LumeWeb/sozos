@@ -12,6 +12,7 @@
  * groups what is left.
  */
 
+import { SelectionKind } from '@sozos/contracts'
 import { compareText } from './order'
 import type { TransferItem } from '@sozos/contracts'
 
@@ -23,7 +24,7 @@ import type { TransferItem } from '@sozos/contracts'
  * a version keeps what was there, so nothing is freed.
  */
 export function freesSpaceOnCommit(item: TransferItem): boolean {
-  if (item.selection.kind !== 'file') return false
+  if (item.selection.kind !== SelectionKind.File) return false
   const action = item.selection.conflict?.action
   return action === 'overwrite-current' || action === 'replace-if-current'
 }

@@ -4,7 +4,13 @@ import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
 import { TransferCoordinator } from '..'
 import { createTestLease } from './test-lease'
-import { delay } from '@sozos/contracts'
+import {
+  delay,
+  OUTCOME,
+  ItemState,
+  NOT_COMMITTED,
+  SelectionKind
+} from '@sozos/contracts'
 import type {
   FileReader,
   FileResource,
@@ -313,7 +319,7 @@ it('treats a failed commit as uncertain for the whole group and admits nothing e
     false
   ])
   for (const result of results)
-    expect(result.item.outcome).toEqual({ kind: 'unknown' })
+    expect(result.item.outcome).toEqual({ kind: OUTCOME.unknown })
   // The screen must be able to say it once: the block is named, and it survives
   // into the terminal snapshot the person is left looking at.
   const snapshot = f.engine.getSnapshot()!
@@ -338,7 +344,9 @@ it('settles the members it had prepared when an interrupt stops the group', asyn
   let paused = false
   f.engine.subscribe((snapshot) => {
     if (paused) return
-    if (snapshot.plan.items.some((item) => item.state === 'in_progress')) {
+    if (
+      snapshot.plan.items.some((item) => item.state === ItemState.InProgress)
+    ) {
       paused = true
       f.engine.pause()
     }
@@ -353,11 +361,11 @@ it('settles the members it had prepared when an interrupt stops the group', asyn
   // The members already prepared are settled as never committed; the rest are still
   // pending, so the import can run again.
   expect(results.map((result) => result.item.outcome)).toEqual([
-    { kind: 'known-not-committed', reason: 'interrupted' }
+    { kind: OUTCOME.knownNotCommitted, reason: NOT_COMMITTED.interrupted }
   ])
   const states = f.engine.getSnapshot()!.plan.items.map((item) => item.state)
   expect(states).not.toContain('in_progress')
-  expect(states.filter((state) => state === 'pending')).toHaveLength(2)
+  expect(states.filter((state) => state === ItemState.Pending)).toHaveLength(2)
 })
 
 it('keeps the entries a snapshot did not change instead of copying the plan again', async () => {
@@ -375,7 +383,7 @@ it('keeps the entries a snapshot did not change instead of copying the plan agai
   expect(last.plan.items[0]).not.toBe(first.plan.items[0])
   const unchanged = snapshots.find(
     (snapshot) =>
-      snapshot.plan.items[2]!.state === 'pending' &&
+      snapshot.plan.items[2]!.state === ItemState.Pending &&
       snapshot !== first &&
       snapshot.plan.items[2] === first.plan.items[2]
   )
@@ -496,7 +504,7 @@ it('does not retry a group item whose outcome is uncertain', async () => {
   )
   const results = await f.engine.executeBytes(f.plan, f.source, f.target)
   expect(results.map((result) => result.success)).toEqual([true, false])
-  expect(results[1]!.item.outcome).toEqual({ kind: 'unknown' })
+  expect(results[1]!.item.outcome).toEqual({ kind: OUTCOME.unknown })
   expect(results[1]!.item.acknowledgedObjectIds).toEqual(['object-sealed'])
   expect(f.target.writeFile).not.toHaveBeenCalled()
 })
@@ -517,7 +525,7 @@ it('treats an incomplete group result as uncertain rather than assuming success'
   const results = await f.engine.executeBytes(f.plan, f.source, f.target)
   expect(results).toHaveLength(3)
   for (const result of results)
-    expect(result.item.outcome).toEqual({ kind: 'unknown' })
+    expect(result.item.outcome).toEqual({ kind: OUTCOME.unknown })
 })
 
 it('writes a durable intent for every member before the commit', async () => {
@@ -664,10 +672,10 @@ it('deletes nothing when the commit that carries the replacement fails', async (
     .getSnapshot()!
     .plan.items.find(
       (candidate) =>
-        candidate.selection.kind === 'file' &&
+        candidate.selection.kind === SelectionKind.File &&
         candidate.selection.file.path === '/Plants/a1.jpg'
     )!
-  expect(item.outcome).toEqual({ kind: 'unknown' })
+  expect(item.outcome).toEqual({ kind: OUTCOME.unknown })
 })
 
 it('keeps the new copy and says so when the old one cannot be removed', async () => {
@@ -684,7 +692,7 @@ it('keeps the new copy and says so when the old one cannot be removed', async ()
   expect(replaced.success).toBe(true)
   // The copy is real and the leftover is an extra version. The row says so.
   expect(replaced.item.error).toMatch(/still there/)
-  expect(replaced.item.outcome).toEqual({ kind: 'committed' })
+  expect(replaced.item.outcome).toEqual({ kind: OUTCOME.committed })
 })
 
 it('fails only the replacement whose destination changed, and still commits the rest', async () => {
@@ -700,11 +708,13 @@ it('fails only the replacement whose destination changed, and still commits the 
   expect(removeReplaced).not.toHaveBeenCalled()
   const snapshot = f.engine.getSnapshot()!
   const failed = snapshot.plan.items.filter(
-    (item) => item.outcome?.kind === 'known-not-committed'
+    (item) => item.outcome?.kind === OUTCOME.knownNotCommitted
   )
   expect(failed).toHaveLength(1)
   expect(
-    snapshot.plan.items.filter((item) => item.outcome?.kind === 'committed')
+    snapshot.plan.items.filter(
+      (item) => item.outcome?.kind === OUTCOME.committed
+    )
   ).toHaveLength(2)
   expect(results.filter((result) => result.success)).toHaveLength(2)
 })

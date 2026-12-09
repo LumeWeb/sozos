@@ -1,5 +1,6 @@
 // One file end to end: what is reported while the bytes leave, and which outcome
 // stays out of the confirmed count.
+import { OUTCOME } from '@sozos/contracts'
 import { readStoredCheckpoint } from '@sozos/persist'
 import { fixture } from './test-fixture'
 import type { FileResource } from '@sozos/contracts'
@@ -111,7 +112,7 @@ it('does not convert fully read source bytes into a confirmed write after an unc
     }
   })
   const results = await f.engine.executeBytes(plan, f.source, f.target)
-  expect(results[0]?.item.outcome).toEqual({ kind: 'unknown' })
+  expect(results[0]?.item.outcome).toEqual({ kind: OUTCOME.unknown })
   expect(f.engine.getSnapshot()?.progress).toMatchObject({
     bytesTransferred: 0,
     completedCount: 0

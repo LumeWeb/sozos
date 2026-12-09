@@ -17,7 +17,8 @@ import {
   OUTCOME,
   type TransferCheckpoint,
   type TransferPlan,
-  type TransferProgress
+  type TransferProgress,
+  SelectionKind
 } from '@sozos/contracts'
 import {
   CHECKPOINT_VERSION,
@@ -188,7 +189,10 @@ function progressFor(plan: TransferPlan): TransferProgress {
     ).length,
     bytesTransferred: committed.reduce(
       (total, item) =>
-        total + (item.selection.kind === 'file' ? item.selection.file.size : 0),
+        total +
+        (item.selection.kind === SelectionKind.File
+          ? item.selection.file.size
+          : 0),
       0
     ),
     totalBytes: plan.totalSize,

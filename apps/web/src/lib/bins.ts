@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import {
   SIA_OPTIMAL_DATA_BYTES,
   siaStorageApplication
@@ -69,7 +70,7 @@ export function shareable(
   item: TransferItem,
   groupedReplacements: boolean
 ): item is FileTransferItem {
-  if (item.selection.kind !== 'file') return false
+  if (item.selection.kind !== SelectionKind.File) return false
   // A zero-byte or nonsensical size cannot be packed, and the grouping contract
   // refuses it; such a file keeps its own commit.
   const { size } = item.selection.file
@@ -101,7 +102,7 @@ export function binLayout(
   const bins = new Map<string, Bin>()
   const planned = planWriteGroups(
     shareableItems.flatMap((item) =>
-      item.selection.kind === 'file'
+      item.selection.kind === SelectionKind.File
         ? [
             {
               id: item.id,

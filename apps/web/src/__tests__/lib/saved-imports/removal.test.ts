@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest'
 
 import { createTransferStorage, readStoredCheckpoint } from '@sozos/persist'
-import { ExecutionStatus, ItemState } from '@sozos/contracts'
+import {
+  ExecutionStatus,
+  ItemState,
+  OUTCOME,
+  NOT_COMMITTED
+} from '@sozos/contracts'
 import { browserJobLease } from '@sozos/transfer'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
 import {
@@ -71,8 +76,8 @@ it('cancels a partly finished import whose remaining files never committed', asy
     attempted.retryable = true
     attempted.attemptId = 'attempted-write'
     attempted.outcome = {
-      kind: 'known-not-committed',
-      reason: 'source-read-failed'
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.sourceReadFailed
     }
     partial.progress = { ...partial.progress, pendingCount: 1, failedCount: 1 }
     await writeFixture(storage, partial)
@@ -153,7 +158,7 @@ it('cancels a partly finished import with settled or unstarted previews, and ref
     }
     uncertainChild.lastCompletedIndex = -1
     uncertainChild.plan.items[0]!.state = ItemState.Failed
-    uncertainChild.plan.items[0]!.outcome = { kind: 'unknown' }
+    uncertainChild.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     await writeFixture(previewStorage(storage), uncertainChild)
     expect((await listSavedImports(storage))[0]).toMatchObject({
       removal: { kind: 'none', why: 'preview-checking' }
@@ -247,7 +252,7 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     }
     child.lastCompletedIndex = -1
     child.plan.items[0]!.state = ItemState.Failed
-    child.plan.items[0]!.outcome = { kind: 'unknown' }
+    child.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     await writeFixture(previewStorage(storage), child)
     expect(
       (await listSavedImports(storage)).find((row) => row.id === 'draft')
@@ -256,7 +261,7 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
     await expect(cancelSavedImport(storage, 'draft')).rejects.toThrow()
     await storage.removeItem('preview:transfer:child')
     draft.plan.items[0]!.state = ItemState.Failed
-    draft.plan.items[0]!.outcome = { kind: 'unknown' }
+    draft.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     draft.status = ExecutionStatus.NeedsReconciliation
     draft.progress.pendingCount = 0
     draft.progress.failedCount = 1
@@ -294,7 +299,9 @@ it('removes what a record left behind when its header has already gone', async (
     // A removal that stopped after the header: what is left names a job with no
     // record, so no row lists it and no other route can clear it.
     await storage.setItem('transfer-plan:job_a', checkpoint('job_a').plan)
-    await storage.setItem('transfer-item:job_a:00000000', { state: 'pending' })
+    await storage.setItem('transfer-item:job_a:00000000', {
+      state: ItemState.Pending
+    })
     await storage.setItem('preview-consent:job_a', { version: 1 })
 
     await expect(
@@ -356,8 +363,8 @@ it('forgets a finished all-skipped review only when its explicit finish marker i
     skipped.lastCompletedIndex = -1
     skipped.plan.items[0]!.state = ItemState.Skipped
     skipped.plan.items[0]!.outcome = {
-      kind: 'known-not-committed',
-      reason: 'collision-skipped'
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.collisionSkipped
     }
     await writeFixture(storage, skipped)
     expect((await listSavedImports(storage))[0]?.removal).toEqual({
@@ -468,7 +475,7 @@ it('preserves a completed original when its linked preview outcome is uncertain'
     child.progress.bytesTransferred = 0
     child.lastCompletedIndex = -1
     child.plan.items[0]!.state = ItemState.Failed
-    child.plan.items[0]!.outcome = { kind: 'unknown' }
+    child.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
       progress: 'unclear',
@@ -526,7 +533,7 @@ it('refuses to forget an uncertain or unreadable import without changing its evi
   try {
     const uncertain = checkpoint('uncertain')
     uncertain.plan.items[0]!.state = ItemState.Failed
-    uncertain.plan.items[0]!.outcome = { kind: 'unknown' }
+    uncertain.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     uncertain.progress.completedCount = 0
     uncertain.progress.failedCount = 1
     uncertain.progress.unknownCount = 1
@@ -541,7 +548,7 @@ it('refuses to forget an uncertain or unreadable import without changing its evi
     await expect(forgetSavedImport(storage, 'broken')).rejects.toThrow()
     expect(
       (await readStoredCheckpoint(storage, 'uncertain'))!.plan.items[0]!.outcome
-    ).toEqual({ kind: 'unknown' })
+    ).toEqual({ kind: OUTCOME.unknown })
     expect(await storage.getItem('transfer:broken')).toEqual({ corrupt: true })
   } finally {
     restore()

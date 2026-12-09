@@ -1,3 +1,10 @@
+import {
+  PlanMechanism,
+  ItemState,
+  ExecutionStatus,
+  OUTCOME,
+  SelectionKind
+} from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createStorage, type Storage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
@@ -96,7 +103,7 @@ it('prepares and executes cloud work with only headless capabilities, retaining 
   const f = fixture()
   const plan = await f.jobs.prepareBytes(f.source, f.target, [f.file], 'chosen')
   expect(plan).toMatchObject({
-    mechanism: 'bytes',
+    mechanism: PlanMechanism.Bytes,
     source: { adapter: 'source' },
     destination: { adapter: 'sink' },
     itemCount: 1,
@@ -112,14 +119,14 @@ it('prepares and executes cloud work with only headless capabilities, retaining 
   f.target.writeFile.mockImplementation(async (...args) => {
     const cp = (await readStoredCheckpoint(f.storage, plan.id))!
     expect(cp.plan.items[0]).toMatchObject({
-      state: 'in_progress',
+      state: ItemState.InProgress,
       attemptId: expect.any(String)
     })
     return write(...args)
   })
   await f.jobs.executeBytes(plan, f.source, f.target)
   expect(f.jobs.getSnapshot()).toMatchObject({
-    status: 'completed',
+    status: ExecutionStatus.Completed,
     durable: true,
     progress: { completedCount: 1, bytesTransferred: 3 }
   })
@@ -221,7 +228,7 @@ it('persists the Sia destination identity only after a successful v4 write', asy
   const durable = (await readStoredCheckpoint(f.storage, plan.id))!
   expect(durable.plan.items[0]).toMatchObject({
     objectId: 'stored',
-    outcome: { kind: 'committed' },
+    outcome: { kind: OUTCOME.committed },
     receipt
   })
 })
@@ -244,7 +251,7 @@ it('refuses changed v4 output without touching source bytes or destination', asy
     })
   )
   if (
-    plan.items[0]?.selection.kind !== 'file' ||
+    plan.items[0]?.selection.kind !== SelectionKind.File ||
     !plan.items[0]!.selection.output
   )
     throw new Error('Missing reviewed output fixture')
@@ -468,7 +475,7 @@ it('measures a converted source before review so the plan carries a real length'
 
   expect(measureFile).toHaveBeenCalledWith('file', undefined)
   expect(
-    plan.items[0]!.selection.kind === 'file' &&
+    plan.items[0]!.selection.kind === SelectionKind.File &&
       plan.items[0]!.selection.file.size
   ).toBe(1_234)
   expect(plan.totalSize).toBe(1_234)
@@ -476,7 +483,7 @@ it('measures a converted source before review so the plan carries a real length'
   // what has to be stored.
   const saved = (await readStoredCheckpoint(f.storage, plan.id))!
   expect(
-    saved.plan.items[0]!.selection.kind === 'file' &&
+    saved.plan.items[0]!.selection.kind === SelectionKind.File &&
       saved.plan.items[0]!.selection.file.size
   ).toBe(1_234)
 })
@@ -512,7 +519,9 @@ it('writes the measured length even when the source only re-reads its bound', as
     expect.anything(),
     expect.objectContaining({ size: 3 })
   )
-  expect(f.jobs.getSnapshot()).toMatchObject({ status: 'completed' })
+  expect(f.jobs.getSnapshot()).toMatchObject({
+    status: ExecutionStatus.Completed
+  })
 })
 
 it('refuses to review a conversion its source cannot measure', async () => {

@@ -1,5 +1,6 @@
 // A listing that comes back empty has three different causes, and the panel says
 // the same sentence for all of them.
+import { SelectionKind } from '@sozos/contracts'
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder, type LogRecorder } from '@logtape/testing/recorder'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -32,7 +33,7 @@ const live = (objectId: string, directory: string): SiaEventSummary =>
       metadata: new TextEncoder().encode(
         JSON.stringify({
           version: 1,
-          kind: 'file',
+          kind: SelectionKind.File,
           id: `version-${objectId}`,
           directory,
           name: 'a.mp4',

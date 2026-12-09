@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DestinationAccount } from '@sozos/contracts'
 import type { SiaStorageWriter } from '@sozos/sia-storage'
-import { messageOf } from '@sozos/contracts'
+import { messageOf, ItemState } from '@sozos/contracts'
 
 /**
  * What the account the session is bound to can hold.
@@ -95,7 +95,7 @@ export function useDestinationAccount(
           const answered = mine?.space
           const last = mine ? accountOf(mine.space) : null
           if (
-            answered?.state === 'failed' &&
+            answered?.state === ItemState.Failed &&
             answered.message === message &&
             (answered.account ?? null) === last
           )
@@ -105,7 +105,7 @@ export function useDestinationAccount(
             writer,
             version,
             space: {
-              state: 'failed',
+              state: ItemState.Failed,
               message,
               ...(last ? { account: last } : {})
             }

@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import { expect, it } from 'vitest'
 import { assertSiaMetadataDraft, encodeFileMetadata } from '../metadata'
 import type { ByteSize, PackedMetadataDraft } from '@sozos/contracts'
@@ -64,7 +65,7 @@ it('encodes the app schema, with a preview that carries no directory', () => {
     hash,
     createdAt: 1,
     updatedAt: 2,
-    kind: 'file',
+    kind: SelectionKind.File,
     directory: '/Photos',
     tags: [],
     trashedAt: null

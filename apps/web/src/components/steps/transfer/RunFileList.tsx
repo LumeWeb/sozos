@@ -1,4 +1,4 @@
-import { ItemState } from '@sozos/contracts'
+import { ItemState, OUTCOME, SelectionKind } from '@sozos/contracts'
 import type {
   FileTransferItem,
   TransferItem,
@@ -90,7 +90,9 @@ export function RunFileList({
     if (list.some((member) => member.state === ItemState.InProgress))
       return Section.Copying
     if (
-      list.some((member) => member.outcome?.kind === 'unknown' || member.error)
+      list.some(
+        (member) => member.outcome?.kind === OUTCOME.unknown || member.error
+      )
     )
       return Section.Attention
     if (
@@ -136,7 +138,7 @@ export function RunFileList({
           slabBytes={slabBytes}
         />
       )
-    if (row.single.selection.kind === 'file')
+    if (row.single.selection.kind === SelectionKind.File)
       return (
         <RunFileRow
           key={row.single.id}

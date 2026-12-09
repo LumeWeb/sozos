@@ -3,7 +3,9 @@ import { createProfile, rollupSpans, type Profile } from '@sozos/performance'
 import {
   delay,
   type FileResource,
-  type ReferenceCopyClient
+  type ReferenceCopyClient,
+  PlanMechanism,
+  STAGE
 } from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fixture } from './test-fixture'
@@ -51,7 +53,7 @@ it('records the source read and states a measured rate from the bytes it saw', a
   await f.engine.executeBytes(plan, f.source, f.target)
 
   const spans = profile.spans()
-  const drains = spans.filter((span) => span.name === 'provider-drain')
+  const drains = spans.filter((span) => span.name === STAGE.providerDrain)
   expect(drains).toHaveLength(1)
   expect(drains[0]).toMatchObject({
     bytes: BYTES,
@@ -62,7 +64,7 @@ it('records the source read and states a measured rate from the bytes it saw', a
 
   // The file's own span covers the bytes that moved and nothing else, so a report
   // can attribute a stall to the file that held it rather than to the run.
-  const files = spans.filter((span) => span.name === 'file')
+  const files = spans.filter((span) => span.name === STAGE.file)
   expect(files).toHaveLength(1)
   expect(files[0]!.bytes).toBe(BYTES)
   expect(files[0]!.endedAt).toBeGreaterThanOrEqual(files[0]!.startedAt)
@@ -112,14 +114,14 @@ it('counts the attempts a file needed before it could be read', async () => {
   // Each attempt is its own span, because the file held the run while the host
   // refused it, and the attempt that succeeded carries the count of the ones
   // before it.
-  const files = profile.spans().filter((span) => span.name === 'file')
+  const files = profile.spans().filter((span) => span.name === STAGE.file)
   expect(files).toHaveLength(3)
   expect(files.map((span) => span.bytes)).toEqual([0, 0, 1])
   expect(files[2]!.labels.retries).toBe(1)
   // Two retries happened, and a stage total is what each span cost rather than a
   // sum of running totals.
   expect(
-    rollupSpans(profile.spans()).find((row) => row.name === 'file')!.retries
+    rollupSpans(profile.spans()).find((row) => row.name === STAGE.file)!.retries
   ).toBe(2)
 })
 
@@ -214,7 +216,7 @@ it('states no rate for a reference run, whatever ran before it', async () => {
   ])
   const rates: number[] = []
   f.engine.subscribe((snapshot) => {
-    if (snapshot.plan.mechanism === 'reference')
+    if (snapshot.plan.mechanism === PlanMechanism.Reference)
       rates.push(snapshot.progress.transferRate)
   })
   await f.engine.executeReference(referencePlan, client)
@@ -255,6 +257,6 @@ it('measures a read into the recorder the run asked for when the read happens', 
   asked.meter = createProfile({ log: false })
   await f.engine.executeBytes(plan, f.source, f.target)
   expect(
-    asked.meter.spans().filter((span) => span.name === 'provider-drain')
+    asked.meter.spans().filter((span) => span.name === STAGE.providerDrain)
   ).toHaveLength(1)
 })

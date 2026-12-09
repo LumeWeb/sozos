@@ -3,7 +3,8 @@ import {
   ExecutionStatus,
   ItemState,
   SelectionKind,
-  type TransferPlan
+  type TransferPlan,
+  OUTCOME
 } from '@sozos/contracts'
 import type { Storage, StorageValue } from 'unstorage'
 import { plan } from './fixtures'
@@ -101,7 +102,7 @@ it('writes only what a run changed, and leaves the reviewed plan alone', async (
   const afterFirst = structuredClone(await target.getItem(planKey('job')))
 
   reviewed.items[0]!.state = ItemState.Completed
-  reviewed.items[0]!.outcome = { kind: 'committed' }
+  reviewed.items[0]!.outcome = { kind: OUTCOME.committed }
   reviewed.items[0]!.objectId = 'object'
   await writeStoredCheckpoint(target, {
     status: ExecutionStatus.Completed,
@@ -114,7 +115,7 @@ it('writes only what a run changed, and leaves the reviewed plan alone', async (
   expect(loaded?.plan.items[0]).toMatchObject({
     state: ItemState.Completed,
     objectId: 'object',
-    outcome: { kind: 'committed' }
+    outcome: { kind: OUTCOME.committed }
   })
   expect(loaded?.progress.completedCount).toBe(1)
   expect(loaded?.progress.bytesTransferred).toBe(5)
@@ -206,7 +207,9 @@ it('refuses a corrupt item record rather than merging it into the plan', async (
     writePlan: true,
     dirty: [0]
   })
-  await target.setItem(`${itemPrefix('job')}00000001`, { state: 'in_progress' })
+  await target.setItem(`${itemPrefix('job')}00000001`, {
+    state: ItemState.InProgress
+  })
   await expect(readStoredCheckpoint(target, 'job')).rejects.toThrow(
     'Invalid transfer item record'
   )
@@ -287,7 +290,7 @@ it('removes the file list before the item records, so a failed removal fails lou
   const target = await storage()
   const reviewed = plan()
   reviewed.items[0]!.state = ItemState.Completed
-  reviewed.items[0]!.outcome = { kind: 'committed' }
+  reviewed.items[0]!.outcome = { kind: OUTCOME.committed }
   reviewed.items[0]!.objectId = 'object'
   await writeStoredCheckpoint(target, {
     status: ExecutionStatus.Completed,

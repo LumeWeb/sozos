@@ -1,4 +1,5 @@
 /** What one commit reports about itself, so a slow destination can be named. */
+import { STAGE } from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createProfile } from '@sozos/performance'
 import type { ByteSize, PackedMetadataDraft, Span } from '@sozos/contracts'
@@ -72,7 +73,7 @@ it('records the commit with the bytes it covered and the time it took', async ()
     trace: 'file-id'
   })
   expect(result.success).toBe(true)
-  const commit = profile.spans().find((span) => span.name === 'commit')
+  const commit = profile.spans().find((span) => span.name === STAGE.commit)
   expect(commit).toMatchObject({ bytes: size, trace: 'file-id' })
   expect(commit!.endedAt).toBeGreaterThanOrEqual(commit!.startedAt)
 })
@@ -96,7 +97,7 @@ it('keeps the record when the commit fails, since the destination still spent ti
     trace: 'file-id'
   })
   expect(result.success).toBe(false)
-  const commits = profile.spans().filter((span) => span.name === 'commit')
+  const commits = profile.spans().filter((span) => span.name === STAGE.commit)
   expect(commits).toHaveLength(1)
   // The payload never reached the upload, so the commit carried no bytes.
   expect(commits[0]!.bytes).toBe(0)
@@ -143,7 +144,9 @@ it('times the assembly of the slabs the payload goes into', async () => {
     meter: profile,
     trace: 'file-id'
   })
-  const assemble = profile.spans().find((span) => span.name === 'slab-assemble')
+  const assemble = profile
+    .spans()
+    .find((span) => span.name === STAGE.slabAssemble)
   // Assembly covers the payload the sink took, which is what a slow sink delays.
   expect(assemble).toMatchObject({ bytes: size, trace: 'file-id' })
   expect(assemble!.endedAt).toBeGreaterThanOrEqual(assemble!.startedAt)
@@ -280,13 +283,15 @@ it('keeps one assembly per file in a group of equal sizes', async () => {
   // each carries the file it assembled.
   const assembled = profile
     .spans()
-    .filter((span) => span.name === 'slab-assemble')
+    .filter((span) => span.name === STAGE.slabAssemble)
   expect(assembled.map((span) => span.trace).sort()).toEqual(['id-0', 'id-1'])
   expect(assembled.reduce((total, span) => total + span.bytes, 0)).toBe(
     size * 2
   )
   // One commit served both files, so the commit names the group.
-  expect(profile.spans().find((span) => span.name === 'commit')).toMatchObject({
+  expect(
+    profile.spans().find((span) => span.name === STAGE.commit)
+  ).toMatchObject({
     trace: 'group',
     bytes: size * 2
   })
@@ -334,7 +339,7 @@ it('gives the assembly the trace its read was measured under', async () => {
   )
   const assembled = profile
     .spans()
-    .filter((span) => span.name === 'slab-assemble')
+    .filter((span) => span.name === STAGE.slabAssemble)
   expect(assembled.map((span) => span.trace).sort()).toEqual([
     'read-0',
     'read-1'
@@ -378,7 +383,7 @@ it('credits a grouped commit with the bytes the upload took', async () => {
 
   expect(results.map((result) => result.success)).toEqual([false, true])
   // One file never reached the upload, so the commit does not claim its bytes.
-  expect(profile.spans().find((span) => span.name === 'commit')!.bytes).toBe(
-    500
-  )
+  expect(
+    profile.spans().find((span) => span.name === STAGE.commit)!.bytes
+  ).toBe(500)
 })

@@ -11,7 +11,8 @@ import {
   SelectionKind,
   type ByteSize,
   type ByteTransferPlan,
-  type TransferCheckpoint
+  type TransferCheckpoint,
+  OUTCOME
 } from '@sozos/contracts'
 
 /** Records every line this module writes, so a test reads the report a person would. */
@@ -90,7 +91,7 @@ export function checkpoint(id: string): ByteCheckpoint {
         {
           id: 'item',
           state: ItemState.Completed,
-          outcome: { kind: 'committed' },
+          outcome: { kind: OUTCOME.committed },
           retryCount: 0,
           selection: { kind: SelectionKind.File, file }
         }
@@ -127,7 +128,7 @@ export function referenceCheckpoint(id: string): TransferCheckpoint {
         {
           id: 'item',
           state: ItemState.Completed,
-          outcome: { kind: 'committed' },
+          outcome: { kind: OUTCOME.committed },
           objectId: 'object',
           retryCount: 0,
           selection: {

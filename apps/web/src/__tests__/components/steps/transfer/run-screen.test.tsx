@@ -8,7 +8,8 @@ import {
   type ByteTransferPlan,
   type ItemOutcome,
   type TransferProgress as ProgressState,
-  type FileResource
+  type FileResource,
+  OUTCOME
 } from '@sozos/contracts'
 import { TransferProgress } from '@/components/steps/transfer/TransferProgress'
 import {
@@ -60,7 +61,7 @@ const binding = {
   root: 'root'
 }
 
-const outcome: ItemOutcome = { kind: 'committed' }
+const outcome: ItemOutcome = { kind: OUTCOME.committed }
 
 beforeEach(() => {
   state.plan = {

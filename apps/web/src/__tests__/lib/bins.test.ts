@@ -1,3 +1,4 @@
+import { ItemState, SelectionKind } from '@sozos/contracts'
 import { expect, expectTypeOf, it } from 'vitest'
 import type {
   ByteSize,
@@ -34,10 +35,10 @@ const item = (
 ): TransferItem =>
   ({
     id,
-    state: 'pending',
+    state: ItemState.Pending,
     retryCount: 0,
     selection: {
-      kind: 'file',
+      kind: SelectionKind.File,
       file: file(id, size),
       ...(conflict ? { conflict } : {})
     }

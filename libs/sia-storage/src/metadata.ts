@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import type { PackedMetadataDraft } from '@sozos/contracts'
 
 export type CompletedSiaStorageMetadata = PackedMetadataDraft & {
@@ -56,7 +57,7 @@ export function encodeFileMetadata(
         }
       : {
           ...common,
-          kind: 'file',
+          kind: SelectionKind.File,
           directory: metadata.directory || '',
           tags: [],
           trashedAt: null

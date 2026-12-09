@@ -7,7 +7,11 @@ import {
   type FileWriter,
   type GroupedWrite,
   type TransferCheckpoint,
-  type TransferItem
+  type TransferItem,
+  OUTCOME,
+  ItemState,
+  SelectionKind,
+  PlanMechanism
 } from '@sozos/contracts'
 import type { CloudProvider } from '@sozos/cloud'
 import {
@@ -111,10 +115,13 @@ function previewState(
   row: TransferItem | undefined,
   unavailable: boolean
 ): PreviewStatus {
-  if (row?.outcome?.kind === 'committed') return PreviewStatus.Confirmed
-  if (row?.outcome?.kind === 'unknown' || row?.state === 'in_progress')
+  if (row?.outcome?.kind === OUTCOME.committed) return PreviewStatus.Confirmed
+  if (
+    row?.outcome?.kind === OUTCOME.unknown ||
+    row?.state === ItemState.InProgress
+  )
     return PreviewStatus.NeedsChecking
-  if (row?.outcome?.kind === 'known-not-committed' || unavailable)
+  if (row?.outcome?.kind === OUTCOME.knownNotCommitted || unavailable)
     return PreviewStatus.Unavailable
   return PreviewStatus.Waiting
 }
@@ -159,7 +166,7 @@ export async function readPreviewStates(
       !['image/png', 'image/jpeg'].includes(item.selection.output.type) ||
       item.selection.output.typeBasis !== 'signature' ||
       item.selection.file.size > 20 * 1024 * 1024 ||
-      item.outcome?.kind !== 'committed'
+      item.outcome?.kind !== OUTCOME.committed
     )
       continue
     result[item.id] = {}
@@ -181,14 +188,14 @@ export async function readPreviewStates(
       const row =
         checkpoint?.plan.items.find(
           (candidate) =>
-            candidate.selection.kind === 'file' &&
+            candidate.selection.kind === SelectionKind.File &&
             candidate.selection.file.id === `${item.id}:${size}`
         ) ??
         (await previews())
           .get(perItemPreviewRoot(plan, item.id))
           ?.plan.items.find(
             (candidate) =>
-              candidate.selection.kind === 'file' &&
+              candidate.selection.kind === SelectionKind.File &&
               candidate.selection.file.id === `${item.id}:${size}`
           ) ??
         (await previews()).get(legacyPreviewRoot(plan, item.id, size))?.plan
@@ -289,7 +296,7 @@ async function runImmediateThumbnailsLocked(
   onChange?: (states: PreviewStates) => void
 ): Promise<PreviewStates> {
   const saved = await readStoredCheckpoint(storage, plan.id)
-  if (!saved || saved.plan.mechanism !== 'bytes')
+  if (!saved || saved.plan.mechanism !== PlanMechanism.Bytes)
     throw new Error(
       'Can’t make previews from this saved import. Check your files in the Sia app before trying again.'
     )
@@ -330,8 +337,8 @@ async function runImmediateThumbnailsLocked(
       !known ||
       !item.receipt ||
       !item.selection.output ||
-      item.selection.kind !== 'file' ||
-      item.outcome?.kind !== 'committed'
+      item.selection.kind !== SelectionKind.File ||
+      item.outcome?.kind !== OUTCOME.committed
     )
       continue
     const waiting = PREVIEW_SIZES.filter((size) => known[size] === 'waiting')
@@ -395,7 +402,7 @@ async function runImmediateThumbnailsLocked(
         const item = itemById.get(itemId)
         if (
           !item ||
-          item.selection.kind !== 'file' ||
+          item.selection.kind !== SelectionKind.File ||
           !item.receipt ||
           !item.selection.output
         )
@@ -503,7 +510,7 @@ async function runImmediateThumbnailsLocked(
           : {})
       }
       const existing = await checkpointFor(separate, root)
-      if (existing && existing.plan.mechanism !== 'bytes')
+      if (existing && existing.plan.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview intent')
       const engine = new TransferCoordinator(separate, browserJobLease, {
         grouping: { maxBytes: SIA_OPTIMAL_DATA_BYTES * 4, maxItems: 1024 }
@@ -526,16 +533,17 @@ async function runImmediateThumbnailsLocked(
             timeBasis: 'source'
           })
         ))
-      if (transfer.mechanism !== 'bytes')
+      if (transfer.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview checkpoint')
       for (const row of transfer.items)
-        if (row.selection.kind === 'file')
+        if (row.selection.kind === SelectionKind.File)
           itemIdToFileId.set(row.id, row.selection.file.id)
       // Unknown writes and changed derivative bytes are rejected by the shared coordinator.
       if (
         existing?.plan.items.some(
           (row) =>
-            row.outcome?.kind === 'unknown' || row.state === 'in_progress'
+            row.outcome?.kind === OUTCOME.unknown ||
+            row.state === ItemState.InProgress
         )
       )
         return
@@ -545,7 +553,7 @@ async function runImmediateThumbnailsLocked(
     const checkpoint = await checkpointFor(separate, root)
     if (
       !checkpoint ||
-      checkpoint.plan.items.some((row) => row.state === 'pending')
+      checkpoint.plan.items.some((row) => row.state === ItemState.Pending)
     ) {
       const affected = new Set(planned.map((row) => row.itemId))
       /* oxlint-disable no-await-in-loop -- one record per affected preview, so each receipt is written before the next read */

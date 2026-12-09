@@ -1,6 +1,10 @@
 import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
-import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
+import {
+  messageOf,
+  type TransferCheckpoint,
+  PlanMechanism
+} from '@sozos/contracts'
 import {
   headerKey,
   itemPrefix,
@@ -117,7 +121,7 @@ export async function removable(
   }
   /* oxlint-enable no-await-in-loop */
   if (
-    checkpoint.plan.mechanism === 'bytes' &&
+    checkpoint.plan.mechanism === PlanMechanism.Bytes &&
     (await storage.hasItem(previewConsentKey(checkpoint.jobId)))
   ) {
     const previews = await readPreviewStates(storage, checkpoint.plan)

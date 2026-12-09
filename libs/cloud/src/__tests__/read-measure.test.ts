@@ -1,5 +1,5 @@
 /** The provider read, measured where the spans live: cloud's media seam. */
-import { delay } from '@sozos/contracts'
+import { delay, STAGE } from '@sozos/contracts'
 import { createProfile } from '@sozos/performance'
 import { afterEach, expect, it } from 'vitest'
 import { measureRead } from '../media'
@@ -33,7 +33,7 @@ it('times the request, the first byte and the body of a provider read', async ()
   }
 
   const spans = profile.spans()
-  const drain = spans.find((span) => span.name === 'provider-drain')
+  const drain = spans.find((span) => span.name === STAGE.providerDrain)
   expect(spans.map((span) => span.name)).toEqual(
     expect.arrayContaining([
       'provider-headers',
@@ -43,8 +43,8 @@ it('times the request, the first byte and the body of a provider read', async ()
   )
   // The request itself took the ten milliseconds the fake provider waited.
   expect(
-    spans.find((span) => span.name === 'provider-headers')!.endedAt -
-      spans.find((span) => span.name === 'provider-headers')!.startedAt
+    spans.find((span) => span.name === STAGE.providerHeaders)!.endedAt -
+      spans.find((span) => span.name === STAGE.providerHeaders)!.startedAt
   ).toBeGreaterThanOrEqual(10)
   expect(drain?.bytes).toBe(4)
   expect(drain?.labels).toEqual(measurement.labels)
@@ -76,9 +76,9 @@ it('opens the file before the request, so a provider wait sits inside it', async
   }
 
   const spans = profile.spans()
-  const file = spans.find((span) => span.name === 'file')!
-  const headers = spans.find((span) => span.name === 'provider-headers')!
-  const drain = spans.find((span) => span.name === 'provider-drain')!
+  const file = spans.find((span) => span.name === STAGE.file)!
+  const headers = spans.find((span) => span.name === STAGE.providerHeaders)!
+  const drain = spans.find((span) => span.name === STAGE.providerDrain)!
   // The provider's answer time is the file's wait, so the file has to be open first.
   expect(file.startedAt).toBeLessThanOrEqual(headers.startedAt)
   expect(file.endedAt).toBeGreaterThanOrEqual(drain.endedAt)
@@ -99,7 +99,7 @@ it('ends a failed attempt after the children it holds', async () => {
   ).rejects.toThrow('the host refused')
 
   const spans = profile.spans()
-  const file = spans.find((span) => span.name === 'file')!
+  const file = spans.find((span) => span.name === STAGE.file)!
   expect(file.bytes).toBe(0)
   for (const name of [
     'provider-headers',

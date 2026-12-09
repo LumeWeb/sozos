@@ -9,6 +9,7 @@
  * `encodeFileMetadata` always writes v1. `decodeFileMetadata` reads both.
  */
 
+import { SelectionKind } from '@sozos/contracts'
 import { logger } from './logger'
 import { z } from 'zod'
 import { parseContentHash } from './contentHash'
@@ -81,7 +82,7 @@ export function encodeFileMetadata(meta: FileMetadata): ArrayBuffer {
     createdAt: meta.createdAt,
     updatedAt: meta.updatedAt
   }
-  if (meta.kind === 'file') {
+  if (meta.kind === SelectionKind.File) {
     // Written even when empty, so moving a file to the root or removing its
     // last tag reaches other devices: '' is the root and [] is no tags. A
     // field missing from a peer's metadata leaves the local value alone.
@@ -204,7 +205,7 @@ function toFileMetadata(
     updatedAt: data.updatedAt,
     trashedAt: null
   }
-  if (kind === 'file') {
+  if (kind === SelectionKind.File) {
     result.tags = d.tags as string[] | undefined
     result.directory = d.directory as string | undefined
     result.trashedAt = (d.trashedAt as number | null | undefined) ?? null
@@ -220,7 +221,7 @@ function emptyMetadata(): FileMetadata {
     id: '',
     name: '',
     type: '',
-    kind: 'file',
+    kind: SelectionKind.File,
     size: 0,
     hash: '',
     createdAt: 0,

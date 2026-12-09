@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import { afterEach, expect, it } from 'vitest'
 import type { Span } from '@sozos/contracts'
 import { absentProfile, createProfile, spans } from '../profile'
@@ -44,7 +45,7 @@ it('reads a span back with both waits, so a slow producer is told apart from a s
   handle.waitedOnConsumer(10)
   handle.move(100)
   handle.end()
-  const [span] = spans().filter((one) => one.name === 'provider-drain')
+  const [span] = spans().filter((one) => one.name === STAGE.providerDrain)
   expect(span).toMatchObject({
     trace: 'a-file',
     thread: 'main',
@@ -58,18 +59,18 @@ it('reads a span back with both waits, so a slow producer is told apart from a s
 it('keeps a span measured in a worker with its own clock, on the worker track', () => {
   const profile = createProfile({ log: false })
   profile.record(
-    [epochSpan({ name: 'slab-assemble', startedAt: 1_000, endedAt: 2_000 })],
+    [epochSpan({ name: STAGE.slabAssemble, startedAt: 1_000, endedAt: 2_000 })],
     'worker'
   )
   expect(profile.spans()).toEqual([
-    epochSpan({ name: 'slab-assemble', thread: 'worker' })
+    epochSpan({ name: STAGE.slabAssemble, thread: 'worker' })
   ])
 })
 
 it('keeps the spans of another thread out of the page timeline it cannot be placed on', () => {
   const profile = createProfile({ log: false })
   // A time before this page existed, which its timeline cannot hold.
-  profile.record([epochSpan({ name: 'commit', startedAt: 1, endedAt: 2 })])
+  profile.record([epochSpan({ name: STAGE.commit, startedAt: 1, endedAt: 2 })])
   expect(performance.getEntriesByType('measure')).toEqual([])
   expect(profile.spans().map((span) => span.name)).toEqual(['commit'])
 })
@@ -79,7 +80,7 @@ it('closes a span once when a body closes what a finally closes', () => {
   const handle = profile.begin('commit', {})
   handle.end()
   handle.end()
-  expect(spans().filter((span) => span.name === 'commit')).toHaveLength(1)
+  expect(spans().filter((span) => span.name === STAGE.commit)).toHaveLength(1)
 })
 
 it('reads back only the measurements of a run, not another producer of user timing', () => {
@@ -99,7 +100,7 @@ it('clears the timeline so a second run is measured alone', () => {
 it('runs the body and keeps nothing when nobody asked for a measurement', () => {
   absentProfile.begin('commit', {}).move(10)
   absentProfile.begin('commit', {}).end()
-  absentProfile.record([epochSpan({ name: 'commit' })])
+  absentProfile.record([epochSpan({ name: STAGE.commit })])
   expect(spans()).toEqual([])
 })
 

@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import { expect, it } from 'vitest'
 import type { Span } from '@sozos/contracts'
 import { bestRate, rollupSpans } from '../rollup'
@@ -21,11 +22,16 @@ it('states the wall time a stage held, and the time it spent holding it', () => 
   // Both spans cover the same first second, so the stage held the run for the
   // second it took, while its rails spent three seconds in it between them.
   const [row] = rollupSpans([
-    span({ name: 'commit', endedAt: 2000, bytes: 2000 }),
-    span({ name: 'commit', endedAt: 1000, bytes: 1000, labels: { retries: 2 } })
+    span({ name: STAGE.commit, endedAt: 2000, bytes: 2000 }),
+    span({
+      name: STAGE.commit,
+      endedAt: 1000,
+      bytes: 1000,
+      labels: { retries: 2 }
+    })
   ])
   expect(row).toMatchObject({
-    name: 'commit',
+    name: STAGE.commit,
     spans: 2,
     bytes: 3000,
     seconds: 2,
@@ -37,8 +43,8 @@ it('states the wall time a stage held, and the time it spent holding it', () => 
 
 it('counts two rails running together as the one interval they took', () => {
   const [row] = rollupSpans([
-    span({ name: 'provider-drain', endedAt: 10_000, bytes: 4000 }),
-    span({ name: 'provider-drain', endedAt: 10_000, bytes: 4000 })
+    span({ name: STAGE.providerDrain, endedAt: 10_000, bytes: 4000 }),
+    span({ name: STAGE.providerDrain, endedAt: 10_000, bytes: 4000 })
   ])
   expect({ seconds: row?.seconds, railSeconds: row?.railSeconds }).toEqual({
     seconds: 10,
@@ -50,9 +56,9 @@ it('counts two rails running together as the one interval they took', () => {
 
 it('adds spans that do not touch, and joins the ones that overlap', () => {
   const [row] = rollupSpans([
-    span({ name: 'file', startedAt: 0, endedAt: 3000 }),
-    span({ name: 'file', startedAt: 2000, endedAt: 5000 }),
-    span({ name: 'file', startedAt: 9000, endedAt: 10_000 })
+    span({ name: STAGE.file, startedAt: 0, endedAt: 3000 }),
+    span({ name: STAGE.file, startedAt: 2000, endedAt: 5000 }),
+    span({ name: STAGE.file, startedAt: 9000, endedAt: 10_000 })
   ])
   expect(row?.seconds).toBe(6)
   expect(row?.railSeconds).toBe(7)
@@ -60,9 +66,9 @@ it('adds spans that do not touch, and joins the ones that overlap', () => {
 
 it('states what a stage sent, which is not what it carried', () => {
   const [row] = rollupSpans([
-    span({ name: 'commit', endedAt: 1000, bytes: 1000, sentBytes: 3000 }),
+    span({ name: STAGE.commit, endedAt: 1000, bytes: 1000, sentBytes: 3000 }),
     span({
-      name: 'commit',
+      name: STAGE.commit,
       startedAt: 1000,
       endedAt: 2000,
       bytes: 0,
@@ -77,9 +83,9 @@ it('states the best rate the stage reached, across the rails it ran on', () => {
   // One span alone sets the ceiling, so a stage whose best ever moment is below its
   // own best is waiting inside itself rather than being held by its width.
   const alone = [
-    span({ name: 'provider-drain', endedAt: 1000, bytes: 1000 }),
+    span({ name: STAGE.providerDrain, endedAt: 1000, bytes: 1000 }),
     span({
-      name: 'provider-drain',
+      name: STAGE.providerDrain,
       startedAt: 1000,
       endedAt: 4000,
       bytes: 3000
@@ -90,8 +96,8 @@ it('states the best rate the stage reached, across the rails it ran on', () => {
   // Two rails at once moved both streams, so the ceiling is what the stage
   // delivered in that moment and not the best either rail did alone.
   const together = [
-    span({ name: 'provider-drain', endedAt: 2000, bytes: 1000 }),
-    span({ name: 'provider-drain', endedAt: 2000, bytes: 3000 })
+    span({ name: STAGE.providerDrain, endedAt: 2000, bytes: 1000 }),
+    span({ name: STAGE.providerDrain, endedAt: 2000, bytes: 3000 })
   ]
   // 500/s and 1500/s in flight at once, so the stage's own best is 2000/s.
   expect(bestRate(together, 'provider-drain')).toBe(2000)
