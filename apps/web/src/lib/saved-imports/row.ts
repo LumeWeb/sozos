@@ -246,6 +246,7 @@ async function fileRow(
       progress = PROGRESS.PreviewsUnresolved
     }
   }
+  const judgement: Judgement = { done, canCancel, why, progress }
   return {
     id,
     savedAt: checkpoint.savedAt,
@@ -256,7 +257,7 @@ async function fileRow(
     ).length,
     holds: HOLDS.Files,
     progress,
-    removal: removalFor({ done, canCancel, why, progress }),
+    removal: removalFor(judgement),
     canResume: !done
       ? progress === PROGRESS.Stopped || progress === PROGRESS.Unclear
       : previewConsent &&
@@ -266,6 +267,14 @@ async function fileRow(
   }
 }
 
+/** What the row decided about a copy, in the terms the removal decision needs. */
+export interface Judgement {
+  readonly done: boolean
+  readonly canCancel: boolean
+  readonly why: NoRemoval
+  readonly progress: SavedImportProgress
+}
+
 /**
  * The removal a finished or stopped copy allows.
  *
@@ -273,12 +282,7 @@ async function fileRow(
  * journal proves no file was written; one whose results are unclear is held until
  * they are checked. Every other answer names the blocker the row states.
  */
-function removalFor(state: {
-  done: boolean
-  canCancel: boolean
-  why: NoRemoval
-  progress: SavedImportProgress
-}): SavedImportRemoval {
+function removalFor(state: Judgement): SavedImportRemoval {
   if (!state.done)
     return state.canCancel
       ? { kind: RemovalAction.Cancel }
