@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Decision } from '@sozos/contracts'
-import { bulkLists } from '@/components/steps/review/review-choices'
+import { bulkLists } from '@/components/steps/review/choices'
 
 /**
  * What one bulk answer saves.

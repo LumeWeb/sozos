@@ -43,7 +43,7 @@ vi.mock('@/context', () => ({
   })
 }))
 
-vi.mock('@/components/steps/review/review-choices', () => ({
+vi.mock('@/components/steps/review/choices', () => ({
   useReviewChoices: () => ({
     unresolved: [],
     skipped: [],

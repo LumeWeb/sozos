@@ -18,7 +18,7 @@ import { DecisionList } from '@/components/steps/review/DecisionList'
 import {
   useReviewChoices,
   type ReviewChoices
-} from '@/components/steps/review/review-choices'
+} from '@/components/steps/review/choices'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 

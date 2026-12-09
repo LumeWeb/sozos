@@ -16,7 +16,7 @@ import {
   DestinationStage,
   IDLE_ATTEMPT,
   WordCopy
-} from './destination-state'
+} from './state'
 
 /**
  * The Sia app side of setting up: choosing which app to write into, choosing the

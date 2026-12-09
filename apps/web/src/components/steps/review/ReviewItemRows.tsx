@@ -3,7 +3,7 @@ import type { ByteTransferPlan, FileResource } from '@sozos/contracts'
 import { Button } from '@/components/ui/button'
 import { formatBytes } from '@/lib/utils'
 import { many } from '@/lib/many'
-import { reviewRows } from './review-rows'
+import { reviewRows } from './rows'
 
 /** Above this many rows the list scrolls, so it says that it does. */
 const SCROLLING_ROWS = 8

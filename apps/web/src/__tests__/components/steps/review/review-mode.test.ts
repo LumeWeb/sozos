@@ -5,7 +5,7 @@ import {
   reviewMode,
   startBlocked,
   startConfirmBody
-} from '@/components/steps/review/review-mode'
+} from '@/components/steps/review/mode'
 
 /**
  * The three reviews, and the two questions each one answers. A mode that had no

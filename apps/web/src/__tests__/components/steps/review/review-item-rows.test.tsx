@@ -10,7 +10,7 @@ import {
   NOT_COMMITTED
 } from '@sozos/contracts'
 import { ReviewItemRows } from '@/components/steps/review/ReviewItemRows'
-import { ROWS_PER_PAGE } from '@/components/steps/review/review-rows'
+import { ROWS_PER_PAGE } from '@/components/steps/review/rows'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 

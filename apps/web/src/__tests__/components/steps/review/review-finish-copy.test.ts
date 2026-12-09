@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { finishCopy } from '@/components/steps/review/review-finish-copy'
+import { finishCopy } from '@/components/steps/review/finish-copy'
 
 /**
  * The four reviews that can end this way, stated against the sentence each one

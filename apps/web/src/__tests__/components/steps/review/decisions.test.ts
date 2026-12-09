@@ -5,7 +5,7 @@ import {
   conflictBadges
 } from '@/components/steps/review/decisions'
 import { Decision } from '@sozos/contracts'
-import type { ReviewChoices } from '@/components/steps/review/review-choices'
+import type { ReviewChoices } from '@/components/steps/review/choices'
 
 /**
  * The conflict list's badges and bulk buttons, read off a table.

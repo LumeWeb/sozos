@@ -7,7 +7,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { finishCopy } from './review-finish-copy'
+import { finishCopy } from './finish-copy'
 
 /**
  * The question that spends the reminder.

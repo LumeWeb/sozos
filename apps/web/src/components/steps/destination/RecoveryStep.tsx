@@ -3,7 +3,7 @@ import { AccountMode } from '@/target-registry'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { DestinationConnection } from './use-destination-connection'
-import { WordCopy } from './destination-state'
+import { WordCopy } from './state'
 
 const panel = 'mt-5 rounded-xl border border-border bg-card p-pad shadow-panel'
 const eyebrow =

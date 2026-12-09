@@ -1,6 +1,6 @@
 import { plural } from '@/lib/many'
 import { InventoryState } from '@/lib/review-inventory'
-import type { ChoiceActivity } from './review-choices'
+import type { ChoiceActivity } from './choices'
 import type { Inventory } from './use-destination-inventory'
 
 /**

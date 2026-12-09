@@ -6,7 +6,7 @@ import { DestinationChoices } from './DestinationChoices'
 import { FinishStep } from './FinishStep'
 import { RecoveryStep } from './RecoveryStep'
 import { useDestinationConnection } from './use-destination-connection'
-import { DestinationStage } from './destination-state'
+import { DestinationStage } from './state'
 
 const card =
   'flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-card shadow-panel'

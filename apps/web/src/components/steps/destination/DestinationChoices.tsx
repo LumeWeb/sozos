@@ -10,7 +10,7 @@ import {
   ProviderRequirement
 } from '@/provider-policy'
 import type { DestinationConnection } from './use-destination-connection'
-import { DestinationStage } from './destination-state'
+import { DestinationStage } from './state'
 
 /**
  * A row is a box: it sets its own height from its padding and the 42px avatar it

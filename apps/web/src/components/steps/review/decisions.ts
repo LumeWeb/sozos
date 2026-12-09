@@ -1,5 +1,5 @@
 import { Decision } from '@sozos/contracts'
-import type { ReviewChoices } from './review-choices'
+import type { ReviewChoices } from './choices'
 
 /**
  * What the conflict list offers, as tables.

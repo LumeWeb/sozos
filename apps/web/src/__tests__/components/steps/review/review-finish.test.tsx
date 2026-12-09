@@ -46,11 +46,11 @@ vi.mock('@/context', () => ({
   })
 }))
 
-import type * as reviewChoices from '@/components/steps/review/review-choices'
+import type * as reviewChoices from '@/components/steps/review/choices'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 
-vi.mock('@/components/steps/review/review-choices', async (importOriginal) => ({
+vi.mock('@/components/steps/review/choices', async (importOriginal) => ({
   ...(await importOriginal<typeof reviewChoices>()),
   // The real hook reads its lists off the plan, so this one does too: a fixture
   // that disagreed with its own plan describes a state the screen cannot

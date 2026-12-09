@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import type { ChoiceActivity } from './review-choices'
+import type { ChoiceActivity } from './choices'
 
 /**
  * What the review is doing, said while it is doing it.
