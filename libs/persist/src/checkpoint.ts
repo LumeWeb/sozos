@@ -22,7 +22,7 @@ import {
   type TransferCheckpoint,
   NOT_COMMITTED
 } from '@sozos/contracts'
-import { count, text } from './shape'
+import { count, planId, text } from './shape'
 const common = [
   'id',
   'state',
@@ -179,7 +179,7 @@ function byteShape(value: unknown): value is ByteTransferPlan {
       'createdAt',
       'updatedAt'
     ]) ||
-    !text(value.id) ||
+    !planId(value.id) ||
     !validBinding(value.source) ||
     !validBinding(value.destination) ||
     // One format, and this build writes one mechanism: a stored plan sends bytes
@@ -387,7 +387,7 @@ function validObjectSelection(selection: unknown): boolean {
 function referenceShape(value: unknown): value is ReferenceTransferPlan {
   if (
     !exact(value, referenceKeys) ||
-    !text(value.id) ||
+    !planId(value.id) ||
     !validBinding(value.source) ||
     !validBinding(value.destination) ||
     value.mechanism !== Mechanism.Reference ||

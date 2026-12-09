@@ -1,7 +1,12 @@
 import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
-import { isPreviewKey, previewId, readStoredCheckpoint } from '@sozos/persist'
+import {
+  isPreviewKey,
+  previewId,
+  previewNames,
+  readStoredCheckpoint
+} from '@sozos/persist'
 import { previewStorage } from '../thumbnail-jobs'
 
 /**
@@ -13,23 +18,6 @@ import { previewStorage } from '../thumbnail-jobs'
  * deletes, refuses or describes decides from the same set.
  */
 const log = getLogger(['sozos', 'persist'])
-
-/**
- * Whether a stored preview's id names this record.
- *
- * A preview is written under the id its own plan carries, which is `preview:<record>`
- * for the commit that covers a whole import, and `preview:<record>:<item>` or
- * `preview:<record>:<item>:<size>` for the two shapes older builds wrote. The record
- * is the first segment in all three, so the id answers this without reading the
- * preview, which is what lets a journal that will not read be attributed to the
- * record it belongs to and to no other.
- */
-export function previewNames(recordId: string, storedId: string): boolean {
-  return (
-    storedId === `preview:${recordId}` ||
-    storedId.startsWith(`preview:${recordId}:`)
-  )
-}
 
 /** One stored preview record, named by the id its key carries. */
 export interface StoredPreview {

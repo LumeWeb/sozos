@@ -292,6 +292,24 @@ it('does not treat another job with an overlapping identifier as a linked previe
   }
 })
 
+it('leaves an id it cannot attribute out of a record’s row', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // An id with no plan behind it: nothing parses it as this record's own preview,
+    // so an over-eager reader must not turn it into this record's evidence.
+    await storage.setItem('preview:transfer:unparsed', { corrupt: true })
+    expect((await listSavedImports(storage))[0]).toMatchObject({
+      progress: 'complete',
+      removal: { kind: 'forget' }
+    })
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('leaves unreadable evidence that names no record out of a record’s row', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

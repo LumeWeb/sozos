@@ -18,7 +18,13 @@ import {
   SIA_OPTIMAL_DATA_BYTES,
   type SiaStorageWriter
 } from '@sozos/sia-storage'
-import { previewUnavailablePrefix, readStoredCheckpoint } from '@sozos/persist'
+import {
+  perItemPreviewRoot,
+  previewRoot,
+  previewSizeRoot,
+  previewUnavailablePrefix,
+  readStoredCheckpoint
+} from '@sozos/persist'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import type { Storage } from 'unstorage'
 import { generateImageThumbnails, readBoundedImage } from './image-thumbnails'
@@ -72,23 +78,6 @@ export function previewStorage(storage: Storage): Storage {
  * a block is 40 MiB whether or not it is full. A preview travels in the same commit as
  * the copy it describes. Two hundred photos otherwise cost four hundred blocks.
  */
-function previewRoot(plan: ByteTransferPlan) {
-  return `preview:${plan.id}`
-}
-
-/** Where a single original's previews lived once both sizes shared a commit. */
-function perItemPreviewRoot(plan: ByteTransferPlan, itemId: string) {
-  return `preview:${plan.id}:${itemId}`
-}
-
-/** Where a single size lived when every preview was its own commit. */
-function legacyPreviewRoot(
-  plan: ByteTransferPlan,
-  itemId: string,
-  size: PreviewSize
-) {
-  return `preview:${plan.id}:${itemId}:${size}`
-}
 
 async function checkpointFor(storage: Storage, root: string) {
   const matches: TransferCheckpoint[] = []
@@ -148,7 +137,10 @@ export async function readPreviewStates(
       const root = checkpoint.plan.source.root
       // The import-wide commit is `preview:<id>`; older shapes keep the item
       // (and size) as further segments, and both are still read.
-      if (root !== previewRoot(plan) && !root.startsWith(`preview:${plan.id}:`))
+      if (
+        root !== previewRoot(plan.id) &&
+        !root.startsWith(`${previewRoot(plan.id)}:`)
+      )
         continue
       if (index.has(root))
         throw new Error(
@@ -180,7 +172,7 @@ export async function readPreviewStates(
     const unavailable = await storage.hasItem(
       previewUnavailablePrefix(plan.id) + item.id
     )
-    const checkpoint = (await previews()).get(previewRoot(plan))
+    const checkpoint = (await previews()).get(previewRoot(plan.id))
     /* oxlint-disable no-await-in-loop -- the two sizes share one decoded original, so they are encoded in turn */
     for (const size of PREVIEW_SIZES) {
       // Older records still describe that preview, so they are read. The
@@ -192,13 +184,13 @@ export async function readPreviewStates(
             candidate.selection.file.id === `${item.id}:${size}`
         ) ??
         (await previews())
-          .get(perItemPreviewRoot(plan, item.id))
+          .get(perItemPreviewRoot(plan.id, item.id))
           ?.plan.items.find(
             (candidate) =>
               candidate.selection.kind === SelectionKind.File &&
               candidate.selection.file.id === `${item.id}:${size}`
           ) ??
-        (await previews()).get(legacyPreviewRoot(plan, item.id, size))?.plan
+        (await previews()).get(previewSizeRoot(plan.id, item.id, size))?.plan
           .items[0]
       result[item.id]![size] = previewState(row, unavailable)
     }
@@ -389,7 +381,7 @@ async function runImmediateThumbnailsLocked(
   }
   if (!planned.length) return states
 
-  const root = previewRoot(originals)
+  const root = previewRoot(originals.id)
   const byFileId = new Map(planned.map((row) => [row.file.id, row]))
   const files = planned.map((row) => row.file)
   try {

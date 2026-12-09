@@ -9,8 +9,9 @@ import {
   headerKey,
   isPreviewKey,
   itemPrefix,
-  previewId,
   previewConsentKey,
+  previewId,
+  previewNames,
   previewUnavailablePrefix,
   reviewFinishedKey,
   planKey,
@@ -22,7 +23,6 @@ import { previewStorage, readPreviewStates } from '../thumbnail-jobs'
 import { nothingUnresolved, terminal } from './record'
 import {
   ownedPreviews,
-  previewNames,
   readPreviewIndex,
   unreadablePreview,
   type PreviewIndex

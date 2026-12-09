@@ -29,3 +29,36 @@ export const previewConsentKey = (id: string): string => `preview-consent:${id}`
 /** The marker an item carries when its preview could not be produced. */
 export const previewUnavailablePrefix = (id: string): string =>
   `preview-unavailable:${id}:`
+
+/**
+ * The root a preview's own plan is named by.
+ *
+ * A preview is stored under the id of the plan that produced it, and that plan names
+ * the record it describes, so a preview key carries its owner: `preview:<record>` for
+ * the commit that covers a whole import, and one segment per item and size for the two
+ * shapes older builds wrote. A record id carries no separator, which is what makes the
+ * first segment an owner rather than a guess, and `planId` refuses an id that would
+ * leave it open.
+ */
+export const PREVIEW_ROOT_PREFIX = 'preview:'
+
+/** The preview root that covers a whole import. */
+export const previewRoot = (recordId: string): string =>
+  `${PREVIEW_ROOT_PREFIX}${recordId}`
+
+/** The preview root that covers one original, written when both sizes shared a commit. */
+export const perItemPreviewRoot = (recordId: string, itemId: string): string =>
+  `${previewRoot(recordId)}:${itemId}`
+
+/** The preview root that covers one size, written when every preview was its own commit. */
+export const previewSizeRoot = (
+  recordId: string,
+  itemId: string,
+  size: number
+): string => `${perItemPreviewRoot(recordId, itemId)}:${size}`
+
+/** Whether a stored preview's id names this record and no other. */
+export function previewNames(recordId: string, storedId: string): boolean {
+  const root = previewRoot(recordId)
+  return storedId === root || storedId.startsWith(`${root}:`)
+}

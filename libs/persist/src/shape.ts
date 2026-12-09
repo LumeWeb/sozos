@@ -13,3 +13,19 @@ export function text(value: unknown): value is string {
 export function count(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
+
+/**
+ * An id a plan may carry.
+ *
+ * A record id has no separator in it, because `preview:<record>[:<item>[:<size>]]` is
+ * read by its first segment: an id that contained one could be read as another record's
+ * preview, and its evidence would be judged with a record it does not belong to. A
+ * preview's own plan is named by that root, so a separator is allowed only under it.
+ */
+export function planId(value: unknown): value is string {
+  return (
+    text(value) &&
+    (value.startsWith('preview:') ? value.length > 'preview:'.length : true) &&
+    (value.startsWith('preview:') || !value.includes(':'))
+  )
+}

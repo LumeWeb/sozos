@@ -37,6 +37,25 @@ describe('a reviewed plan', () => {
     ).toThrow('Invalid saved import')
   })
 
+  it('refuses a record id that would be read as another record’s preview', () => {
+    // A preview is stored as `preview:<record>[:<item>[:<size>]]` and read by its
+    // first segment, so an id with a separator in it could be attributed to another
+    // record — or be skipped by the record that owns it.
+    expect(() => parseTransferPlan(plan({ id: 'job:two' }))).toThrow(
+      'Invalid transfer intent'
+    )
+    expect(() => parseTransferPlan(referencePlan({ id: 'job:two' }))).toThrow(
+      'Invalid transfer intent'
+    )
+    // A preview's own plan is named by that root, which carries a separator.
+    expect(parseTransferPlan(plan({ id: 'preview:job_a:item:64' })).id).toBe(
+      'preview:job_a:item:64'
+    )
+    expect(() => parseTransferPlan(plan({ id: 'preview:' }))).toThrow(
+      'Invalid transfer intent'
+    )
+  })
+
   it('refuses a summary that disagrees with its items', () => {
     expect(() => parseTransferPlan(plan({ itemCount: 2 }))).toThrow(
       'Invalid transfer intent'
