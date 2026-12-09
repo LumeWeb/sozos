@@ -14,7 +14,8 @@ export const PREVIEW_PREFIX = 'preview:transfer:'
 export const previewKey = (id: string): string => `${PREVIEW_PREFIX}${id}`
 
 /** The job id a preview key names, read back from the key a scan found. */
-export const previewId = (key: string): string => key.slice(PREVIEW_PREFIX.length)
+export const previewId = (key: string): string =>
+  key.slice(PREVIEW_PREFIX.length)
 
 export const isPreviewKey = (key: string): boolean =>
   key.startsWith(PREVIEW_PREFIX)
