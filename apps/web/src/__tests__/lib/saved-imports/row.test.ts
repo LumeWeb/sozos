@@ -172,6 +172,40 @@ it('lists every saved import, including unreadable entries, without deleting or 
   ).toHaveLength(3)
 })
 
+it('reads each preview record once for a whole listing', async () => {
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('first'))
+    await writeFixture(storage, checkpoint('second'))
+    for (const id of ['child-a', 'child-b']) {
+      const child = checkpoint(id)
+      child.plan.source.root = `preview:first:${id}`
+      await writeFixture(previewStorage(storage), child)
+    }
+    const previewReads: string[] = []
+    const counted = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key !== 'getItem') return Reflect.get(object, key, receiver)
+        return async (itemKey: string) => {
+          if (itemKey.startsWith('preview:transfer:'))
+            previewReads.push(itemKey)
+          return object.getItem(itemKey)
+        }
+      }
+    })
+    const rows = await listSavedImports(counted)
+    // Two rows, two preview records, and each record answered once for the listing:
+    // describing a row must not re-read the evidence another row already needed.
+    expect(rows).toHaveLength(2)
+    expect(previewReads.sort()).toEqual([
+      'preview:transfer:child-a',
+      'preview:transfer:child-b'
+    ])
+  } finally {
+    await storage.dispose()
+  }
+})
+
 it('does not treat another job with an overlapping identifier as a linked preview', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

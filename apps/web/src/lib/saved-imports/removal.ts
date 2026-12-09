@@ -3,9 +3,7 @@ import type { Storage } from 'unstorage'
 import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
 import {
   headerKey,
-  isPreviewKey,
   itemPrefix,
-  previewId,
   previewConsentKey,
   previewUnavailablePrefix,
   reviewFinishedKey,
@@ -16,7 +14,7 @@ import {
 import { browserJobLease } from '@sozos/transfer'
 import { previewStorage, readPreviewStates } from '../thumbnail-jobs'
 import { nothingUnresolved, terminal } from './record'
-import { previewEvidence, previewRoots } from './previews'
+import { ownedPreviews, readPreviewIndex } from './previews'
 import {
   describeSavedImport,
   NO_REMOVAL,
@@ -53,10 +51,7 @@ export async function discardUnreadableImport(
     const row = await describeSavedImport(
       storage,
       id,
-      previewEvidence(
-        storage,
-        (await storage.getKeys()).filter((key) => isPreviewKey(key))
-      )
+      await readPreviewIndex(storage, await storage.getKeys())
     )
     if (row) {
       const removal = row.removal
@@ -105,32 +100,20 @@ export async function removable(
   storage: Storage,
   checkpoint: TransferCheckpoint
 ): Promise<Removable> {
-  const roots = previewRoots(checkpoint)
-  const separate = previewStorage(storage)
+  const index = await readPreviewIndex(storage, await storage.getKeys())
+  // Evidence that cannot be read cannot prove it holds no unresolved write.
+  if (index.unreadableReason !== null)
+    return { ok: false, reason: index.unreadableReason }
   const children: string[] = []
-  /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
-  for (const key of (await storage.getKeys()).filter((entry) =>
-    isPreviewKey(entry)
-  )) {
-    const childId = previewId(key)
-    let child: TransferCheckpoint | null
-    try {
-      child = await readStoredCheckpoint(separate, childId)
-    } catch (error) {
-      // Evidence that cannot be read cannot prove it holds no unresolved write.
-      return {
-        ok: false,
-        reason: messageOf(error)
-      }
-    }
-    if (!child || !roots.has(child.plan.source.root)) continue
-    if (!(await terminal(storage, child)))
+  /* oxlint-disable no-await-in-loop -- one preview at a time, so an unfinished one is named before the next is asked */
+  for (const preview of ownedPreviews(index, checkpoint)) {
+    if (!(await terminal(storage, preview.checkpoint)))
       return {
         ok: false,
         reason:
           'A preview is unfinished or may have arrived. Check it before forgetting this import'
       }
-    children.push(childId)
+    children.push(preview.id)
   }
   /* oxlint-enable no-await-in-loop */
   if (
@@ -194,21 +177,18 @@ export async function cancelSavedImport(
       throw new Error(
         'This import already finished. Forget the local record instead of cancelling it'
       )
-    const roots = previewRoots(checkpoint)
-    const separate = previewStorage(storage)
+    const index = await readPreviewIndex(storage, await storage.getKeys())
     const children: string[] = []
-    /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
-    for (const key of (await storage.getKeys()).filter((entry) =>
-      isPreviewKey(entry)
-    )) {
-      const childId = previewId(key)
-      const child = await readStoredCheckpoint(separate, childId)
-      if (!child || !roots.has(child.plan.source.root)) continue
-      if (!(await terminal(storage, child)) && !nothingUnresolved(child))
+    /* oxlint-disable no-await-in-loop -- one preview at a time, so an unfinished one is named before the next is asked */
+    for (const preview of ownedPreviews(index, checkpoint)) {
+      if (
+        !(await terminal(storage, preview.checkpoint)) &&
+        !nothingUnresolved(preview.checkpoint)
+      )
         throw new Error(
           'This import has preview records that still need checking. Keep it to check the results before removing it'
         )
-      children.push(childId)
+      children.push(preview.id)
     }
     /* oxlint-enable no-await-in-loop */
     held.assertHeld()

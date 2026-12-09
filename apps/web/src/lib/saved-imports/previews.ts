@@ -1,7 +1,7 @@
 import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
-import { previewId, readStoredCheckpoint } from '@sozos/persist'
+import { isPreviewKey, previewId, readStoredCheckpoint } from '@sozos/persist'
 import { previewStorage } from '../thumbnail-jobs'
 
 /**
@@ -32,49 +32,62 @@ export function previewRoots(checkpoint: TransferCheckpoint): Set<string> {
   ])
 }
 
-/**
- * The preview records each row is described against, read once per listing.
- *
- * The keys of the preview journal are read by the caller and handed in, so a store
- * that cannot name its keys fails before a row exists rather than leaving every row
- * reading an empty journal as though nothing had ever been previewed.
- */
-export function previewEvidence(
-  storage: Storage,
-  previewKeys: readonly string[]
-) {
-  let records: TransferCheckpoint[] | undefined
-  let unreadable = false
-  return {
-    unreadable: () => unreadable,
-    async linked(checkpoint: TransferCheckpoint) {
-      if (!records) {
-        // Filled as one answer: a read that fails part-way leaves nothing cached,
-        // so the next row asks again instead of reading an empty journal as none.
-        const read: TransferCheckpoint[] = []
-        const separate = previewStorage(storage)
-        /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
-        for (const key of previewKeys) {
-          const childId = previewId(key)
-          try {
-            const child = await readStoredCheckpoint(separate, childId)
-            if (child) read.push(child)
-          } catch (error) {
-            log.warning(
-              'preview evidence for a saved import cannot be read: {id}: {message}',
-              { id: childId, message: messageOf(error) }
-            )
-            unreadable = true
-          }
-        }
-        /* oxlint-enable no-await-in-loop */
-        records = read
-      }
-      const roots = previewRoots(checkpoint)
-      return records.filter((child) => roots.has(child.plan.source.root))
-    }
-  }
+/** One stored preview record, named by the id its key carries. */
+export interface StoredPreview {
+  readonly id: string
+  readonly checkpoint: TransferCheckpoint
 }
 
-/** The answer every caller reads a record's previews through. */
-export type PreviewEvidence = ReturnType<typeof previewEvidence>
+/**
+ * Every preview record this store holds, read once, and the first read that failed.
+ *
+ * The keys are listed by the caller, so a store that cannot name what it holds fails
+ * before a record is described rather than leaving every row reading an empty journal.
+ */
+export interface PreviewIndex {
+  readonly records: readonly StoredPreview[]
+  /** Why a preview record could not be read, so a caller can say the same thing. */
+  readonly unreadableReason: string | null
+}
+
+export async function readPreviewIndex(
+  storage: Storage,
+  keys: readonly string[]
+): Promise<PreviewIndex> {
+  const separate = previewStorage(storage)
+  const records: StoredPreview[] = []
+  let unreadableReason: string | null = null
+  /* oxlint-disable no-await-in-loop -- one store read per key: each answer is evidence for every row */
+  for (const key of keys.filter(isPreviewKey)) {
+    const id = previewId(key)
+    try {
+      const checkpoint = await readStoredCheckpoint(separate, id)
+      if (checkpoint) records.push({ id, checkpoint })
+    } catch (error) {
+      log.warning(
+        'preview evidence for a saved import cannot be read: {id}: {message}',
+        { id, message: messageOf(error) }
+      )
+      unreadableReason ??= messageOf(error)
+    }
+  }
+  /* oxlint-enable no-await-in-loop */
+  return { records, unreadableReason }
+}
+
+/**
+ * The preview records one saved import owns.
+ *
+ * A record is attributed by the root it names, because an older commit wrote one per
+ * item and one per size. The listing, the removals and compaction ask this one
+ * function, so a shape added to `previewRoots` reaches all three together.
+ */
+export function ownedPreviews(
+  index: PreviewIndex,
+  checkpoint: TransferCheckpoint
+): readonly StoredPreview[] {
+  const roots = previewRoots(checkpoint)
+  return index.records.filter((record) =>
+    roots.has(record.checkpoint.plan.source.root)
+  )
+}
