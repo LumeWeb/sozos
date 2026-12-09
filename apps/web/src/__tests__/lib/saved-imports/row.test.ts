@@ -310,6 +310,34 @@ it('leaves an id it cannot attribute out of a record’s row', async () => {
   }
 })
 
+it('attributes a preview by its key and says when its own record disagrees', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // The store indexes by key, so a journal whose key names this record is its
+    // evidence even when the record it holds was written naming another root.
+    const child = previewOf('done', checkpoint('done'))
+    child.plan.source.root = 'preview:elsewhere'
+    await writeFixture(previewStorage(storage), child)
+    expect((await listSavedImports(storage))[0]).toMatchObject({
+      progress: 'complete',
+      removal: { kind: 'forget' }
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /names another root/
+    })
+    await forgetSavedImport(storage, 'done')
+    expect(await storage.hasItem(previewKey(child.plan.id))).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('leaves unreadable evidence that names no record out of a record’s row', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

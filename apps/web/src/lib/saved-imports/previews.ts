@@ -55,7 +55,17 @@ export async function readPreviewIndex(
     const id = previewId(key)
     try {
       const checkpoint = await readStoredCheckpoint(separate, id)
-      if (checkpoint) records.push({ id, checkpoint })
+      if (checkpoint) {
+        // The key is what the store indexes by, so it is the authority on whose
+        // evidence this is; a record that names a different root is a write that
+        // disagrees with itself, and the disagreement is worth one line.
+        if (checkpoint.plan.source.root !== id)
+          log.warning('preview evidence {id} names another root: {root}', {
+            id,
+            root: checkpoint.plan.source.root
+          })
+        records.push({ id, checkpoint })
+      }
     } catch (error) {
       log.warning(
         'preview evidence for a saved import cannot be read: {id}: {message}',

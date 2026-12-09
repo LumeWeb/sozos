@@ -27,7 +27,12 @@ import {
 } from '@sozos/persist'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import type { Storage } from 'unstorage'
-import { generateImageThumbnails, readBoundedImage } from './image-thumbnails'
+import {
+  generateImageThumbnails,
+  PREVIEW_SIZES,
+  readBoundedImage,
+  type PreviewSize
+} from './image-thumbnails'
 
 /** What a preview's last record says became of it. */
 export enum PreviewStatus {
@@ -36,10 +41,8 @@ export enum PreviewStatus {
   Unavailable = 'unavailable',
   Waiting = 'waiting'
 }
-/** The two widths a preview is made at, and the only two there are. */
-export const PREVIEW_SIZES = [64, 512] as const
-/** One of those widths, named so a map key and a loop cannot disagree. */
-export type PreviewSize = (typeof PREVIEW_SIZES)[number]
+/** The widths a preview is made at, named where they are encoded. */
+export { PREVIEW_SIZES, type PreviewSize }
 export type PreviewStates = Record<
   string,
   Partial<Record<PreviewSize, PreviewStatus>>

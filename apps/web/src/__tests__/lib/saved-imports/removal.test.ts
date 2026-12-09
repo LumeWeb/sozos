@@ -636,6 +636,26 @@ it('discards the preview journals a record leaves with the rest of it', async ()
   }
 })
 
+it('leaves a record whose id begins with this one’s id untouched', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    // `job_1x` is not `job_1`: a key compared without the segment boundary would
+    // let one record claim, and delete, another record's evidence.
+    await writeFixture(storage, checkpoint('job_1'))
+    await writeFixture(storage, checkpoint('job_1x'))
+    const neighbour = previewOf('job_1x', checkpoint('job_1x'))
+    await writeFixture(previewStorage(storage), neighbour)
+    await forgetSavedImport(storage, 'job_1')
+    expect(await storage.hasItem('transfer:job_1')).toBe(false)
+    expect(await storage.hasItem('transfer:job_1x')).toBe(true)
+    expect(await storage.hasItem(previewKey(neighbour.plan.id))).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('names the removal route that ran, and the one that was refused', async () => {
   const logs = recording()
   const restore = installTestLocks()
