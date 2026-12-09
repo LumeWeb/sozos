@@ -15,7 +15,12 @@ import {
   terminal,
   type SavedImportRead
 } from './record'
-import { ownedPreviews, readPreviewIndex, type PreviewIndex } from './previews'
+import {
+  ownedPreviews,
+  readPreviewIndex,
+  unreadablePreview,
+  type PreviewIndex
+} from './previews'
 
 /** What this browser holds, and what it did with it. */
 const log = getLogger(['sozos', 'persist'])
@@ -201,7 +206,7 @@ async function fileRow(
           nothingUnresolved(child.checkpoint)
       )
     )
-    if (index.unreadableReason !== null) {
+    if (unreadablePreview(index, id) !== null) {
       canCancel = false
       why = NO_REMOVAL.UnreadablePreview
     } else if (unsafe.some((safe) => !safe)) {
@@ -210,7 +215,8 @@ async function fileRow(
     }
   }
   if (done) {
-    if (index.unreadableReason !== null) progress = PROGRESS.PreviewsUnresolved
+    if (unreadablePreview(index, id) !== null)
+      progress = PROGRESS.PreviewsUnresolved
     else if (
       (
         await Promise.all(

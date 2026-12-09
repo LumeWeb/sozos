@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest'
 
-import { createTransferStorage, readStoredCheckpoint } from '@sozos/persist'
+import {
+  createTransferStorage,
+  previewKey,
+  readStoredCheckpoint
+} from '@sozos/persist'
 import {
   ExecutionStatus,
   ItemState,
@@ -20,7 +24,9 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 /** Records every line this module writes, so a test reads the report a person would. */
 import {
   checkpoint,
+  imageCheckpoint,
   partlyFinished,
+  previewOf,
   recording,
   unstarted,
   writeFixture
@@ -124,30 +130,44 @@ it('cancels a partly finished import with settled or unstarted previews, and ref
   const storage = await createTransferStorage('test')
   try {
     await writeFixture(storage, partlyFinished('partial'))
-    const child = checkpoint('child')
-    child.plan.source.root = 'preview:partial:item-2:64'
+    const child = previewOf(
+      'partial',
+      partlyFinished('partial'),
+      'item-2',
+      '64'
+    )
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
       removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'partial')
     expect(await storage.hasItem('transfer:partial')).toBe(false)
-    expect(await storage.hasItem('preview:transfer:child')).toBe(false)
+    expect(await storage.hasItem(previewKey(child.plan.id))).toBe(false)
 
     await writeFixture(storage, partlyFinished('partial'))
-    const unstartedChild = unstarted('child')
-    unstartedChild.plan.source.root = 'preview:partial:item-2:64'
+    const unstartedChild = previewOf(
+      'partial',
+      unstarted('child'),
+      'item-2',
+      '64'
+    )
     await writeFixture(previewStorage(storage), unstartedChild)
     expect((await listSavedImports(storage))[0]).toMatchObject({
       removal: { kind: 'cancel' }
     })
     await cancelSavedImport(storage, 'partial')
     expect(await storage.hasItem('transfer:partial')).toBe(false)
-    expect(await storage.hasItem('preview:transfer:child')).toBe(false)
+    expect(await storage.hasItem(previewKey(unstartedChild.plan.id))).toBe(
+      false
+    )
 
     await writeFixture(storage, partlyFinished('partial'))
-    const uncertainChild = checkpoint('child')
-    uncertainChild.plan.source.root = 'preview:partial:item-2:64'
+    const uncertainChild = previewOf(
+      'partial',
+      partlyFinished('partial'),
+      'item-2',
+      '64'
+    )
     uncertainChild.status = ExecutionStatus.NeedsReconciliation
     uncertainChild.progress = {
       ...uncertainChild.progress,
@@ -167,7 +187,7 @@ it('cancels a partly finished import with settled or unstarted previews, and ref
       /preview/i
     )
     expect(await storage.hasItem('transfer:partial')).toBe(true)
-    expect(await storage.hasItem('preview:transfer:child')).toBe(true)
+    expect(await storage.hasItem(previewKey(uncertainChild.plan.id))).toBe(true)
   } finally {
     restore()
     await storage.dispose()
@@ -240,8 +260,7 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
   try {
     const draft = unstarted('draft')
     await writeFixture(storage, draft)
-    const child = checkpoint('child')
-    child.plan.source.root = 'preview:draft:item:64'
+    const child = previewOf('draft', checkpoint('draft'), 'item', '64')
     child.status = ExecutionStatus.NeedsReconciliation
     child.progress = {
       ...child.progress,
@@ -259,7 +278,7 @@ it('never cancels a zero-confirmed import with an uncertain write or linked prev
         ?.removal.kind
     ).toBe('none')
     await expect(cancelSavedImport(storage, 'draft')).rejects.toThrow()
-    await storage.removeItem('preview:transfer:child')
+    await storage.removeItem(previewKey(child.plan.id))
     draft.plan.items[0]!.state = ItemState.Failed
     draft.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     draft.status = ExecutionStatus.NeedsReconciliation
@@ -390,36 +409,15 @@ it('forgets linked confirmed previews but refuses when a preview still needs che
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
   try {
-    const original = checkpoint('photos')
-    const item = original.plan.items[0]!
-    item.selection.file.name = 'photo.png'
-    item.selection.file.path = '/photo.png'
-    item.selection.file.mimeType = 'image/png'
-    item.selection.output = {
-      name: 'photo.png',
-      type: 'image/png',
-      size: item.selection.file.size,
-      directory: '',
-      createdAt: 1,
-      updatedAt: 1,
-      typeBasis: 'signature',
-      timeBasis: 'source'
-    }
-    item.objectId = 'pinned-original'
-    item.receipt = {
-      metadataId: 'original',
-      contentHash: `sha256:${'0'.repeat(64)}`
-    }
+    const original = imageCheckpoint('photos')
     await writeFixture(storage, original)
     await storage.setItem('preview-consent:photos', { version: 1 })
     /* oxlint-disable no-await-in-loop -- each size is its own record, and the test reads them in the order it wrote them */
-    for (const size of [64, 512]) {
-      const child = structuredClone(original)
-      child.jobId = `child-${size}`
-      child.plan.id = child.jobId
-      child.plan.source.root = `preview:photos:item:${size}`
-      await writeFixture(previewStorage(storage), child)
-    }
+    for (const size of [64, 512])
+      await writeFixture(
+        previewStorage(storage),
+        previewOf('photos', original, 'item', String(size))
+      )
     /* oxlint-enable no-await-in-loop */
     expect((await listSavedImports(storage))[0]).toMatchObject({
       progress: 'complete',
@@ -428,21 +426,20 @@ it('forgets linked confirmed previews but refuses when a preview still needs che
     })
     await forgetSavedImport(storage, 'photos')
     expect(await storage.hasItem('transfer:photos')).toBe(false)
-    expect(await storage.hasItem('preview:transfer:child-64')).toBe(false)
-    expect(await storage.hasItem('preview:transfer:child-512')).toBe(false)
+    expect(
+      await storage.hasItem('preview:transfer:preview:photos:item:64')
+    ).toBe(false)
+    expect(
+      await storage.hasItem('preview:transfer:preview:photos:item:512')
+    ).toBe(false)
     expect(await storage.hasItem('preview-consent:photos')).toBe(false)
 
     await writeFixture(storage, original)
     await storage.setItem('preview-consent:photos', { version: 1 })
-    await writeFixture(previewStorage(storage), {
-      ...structuredClone(original),
-      jobId: 'child-64',
-      plan: {
-        ...structuredClone(original.plan),
-        id: 'child-64',
-        source: { ...original.plan.source, root: 'preview:photos:item:64' }
-      }
-    })
+    await writeFixture(
+      previewStorage(storage),
+      previewOf('photos', original, 'item', '64')
+    )
     expect((await listSavedImports(storage))[0]).toMatchObject({
       progress: 'previews-pending',
       // The previews are the only evidence of what it read, and they are not
@@ -454,7 +451,9 @@ it('forgets linked confirmed previews but refuses when a preview still needs che
       /image previews still need checking/i
     )
     expect(await storage.hasItem('transfer:photos')).toBe(true)
-    expect(await storage.hasItem('preview:transfer:child-64')).toBe(true)
+    expect(
+      await storage.hasItem('preview:transfer:preview:photos:item:64')
+    ).toBe(true)
   } finally {
     restore()
     await storage.dispose()
@@ -466,8 +465,7 @@ it('preserves a completed original when its linked preview outcome is uncertain'
   const storage = await createTransferStorage('test')
   try {
     await writeFixture(storage, checkpoint('done'))
-    const child = checkpoint('preview-child')
-    child.plan.source.root = 'preview:done:item:64'
+    const child = previewOf('done', checkpoint('done'), 'item', '64')
     child.status = ExecutionStatus.NeedsReconciliation
     child.progress.completedCount = 0
     child.progress.failedCount = 1
@@ -486,8 +484,8 @@ it('preserves a completed original when its linked preview outcome is uncertain'
     )
     expect(await storage.hasItem('transfer:done')).toBe(true)
     expect(
-      (await readStoredCheckpoint(previewStorage(storage), 'preview-child'))!
-        .plan.items
+      (await readStoredCheckpoint(previewStorage(storage), child.plan.id))!.plan
+        .items
     ).toEqual(child.plan.items)
   } finally {
     restore()
@@ -563,10 +561,7 @@ it('removes the preview journal this build writes beside a finished import', asy
     const original = checkpoint('photos')
     await writeFixture(storage, original)
     await storage.setItem('preview-consent:photos', { version: 1 })
-    const child = structuredClone(original)
-    child.jobId = 'child-all'
-    child.plan.id = 'child-all'
-    child.plan.source.root = 'preview:photos'
+    const child = previewOf('photos', original)
     await writeFixture(previewStorage(storage), child)
     expect((await listSavedImports(storage))[0]).toMatchObject({
       removal: { kind: 'forget' }
@@ -574,7 +569,67 @@ it('removes the preview journal this build writes beside a finished import', asy
     await forgetSavedImport(storage, 'photos')
     expect(await storage.hasItem('transfer:photos')).toBe(false)
     // A preview this import wrote is part of what it leaves behind.
-    expect(await storage.hasItem('preview:transfer:child-all')).toBe(false)
+    expect(await storage.hasItem(previewKey(child.plan.id))).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('forgets a finished import whose neighbour’s preview journal will not read', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('photos'))
+    // Evidence written for another import can say nothing about this one, so a
+    // journal that will not read must not hold every record in the browser.
+    await storage.setItem('preview:transfer:preview:elsewhere', {
+      corrupt: true
+    })
+    await expect(forgetSavedImport(storage, 'photos')).resolves.toBeUndefined()
+    expect(await storage.hasItem('transfer:photos')).toBe(false)
+    // The journal that would not read is not this record's, so it stays where it is.
+    expect(await storage.getItem('preview:transfer:preview:elsewhere')).toEqual(
+      { corrupt: true }
+    )
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('refuses to forget while its own preview journal will not read', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('photos'))
+    await storage.setItem('preview:transfer:preview:photos', { corrupt: true })
+    // A journal that will not read cannot prove it holds no unresolved write.
+    await expect(forgetSavedImport(storage, 'photos')).rejects.toThrow(
+      /different version/i
+    )
+    expect(await storage.hasItem('transfer:photos')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('discards the preview journals a record leaves with the rest of it', async () => {
+  const storage = await createTransferStorage('test')
+  const restore = installTestLocks()
+  try {
+    await storage.setItem('transfer-plan:job_a', checkpoint('job_a').plan)
+    await storage.setItem('preview:transfer:preview:job_a', { corrupt: true })
+    await storage.setItem('preview:transfer:preview:job_b', { corrupt: true })
+
+    // A journal nothing can reach again would be read on every listing and every
+    // pass, so the route that removes the record removes what it wrote beside it.
+    await expect(
+      removeSavedImport(storage, 'job_a', 'discard')
+    ).resolves.toBeUndefined()
+    expect(await storage.hasItem('preview:transfer:preview:job_a')).toBe(false)
+    expect(await storage.hasItem('preview:transfer:preview:job_b')).toBe(true)
   } finally {
     restore()
     await storage.dispose()

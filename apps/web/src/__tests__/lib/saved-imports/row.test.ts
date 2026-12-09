@@ -3,6 +3,7 @@ import type { Storage } from 'unstorage'
 import {
   createTransferStorage,
   headerKey,
+  previewKey,
   readStoredCheckpoint
 } from '@sozos/persist'
 import { ExecutionStatus, ItemState, OUTCOME } from '@sozos/contracts'
@@ -15,6 +16,7 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 import {
   checkpoint,
   partlyFinished,
+  previewOf,
   recording,
   referenceCheckpoint,
   unstarted,
@@ -35,8 +37,12 @@ it('names the real blocker when a partly finished import cannot be cancelled', a
     })
 
     await writeFixture(storage, partlyFinished('partial'))
-    const uncertainChild = checkpoint('child')
-    uncertainChild.plan.source.root = 'preview:partial:item-2:64'
+    const uncertainChild = previewOf(
+      'partial',
+      partlyFinished('partial'),
+      'item-2',
+      '64'
+    )
     uncertainChild.status = ExecutionStatus.NeedsReconciliation
     uncertainChild.progress = {
       ...uncertainChild.progress,
@@ -53,11 +59,12 @@ it('names the real blocker when a partly finished import cannot be cancelled', a
       removal: { kind: 'none', why: 'preview-checking' }
     })
 
-    await storage.removeItem('preview:transfer:child')
-    await storage.setItem('preview:transfer:broken', { corrupt: true })
-    const child = checkpoint('child')
-    child.plan.source.root = 'preview:partial:item-2:64'
-    await writeFixture(previewStorage(storage), child)
+    await storage.removeItem(previewKey(uncertainChild.plan.id))
+    // The record's own preview journal, which will not read.
+    await storage.setItem(
+      previewKey(previewOf('partial', partlyFinished('partial')).plan.id),
+      { corrupt: true }
+    )
     expect((await listSavedImports(storage))[0]).toMatchObject({
       removal: { kind: 'none', why: 'unreadable-preview' }
     })
@@ -177,11 +184,11 @@ it('reads each preview record once for a whole listing', async () => {
   try {
     await writeFixture(storage, checkpoint('first'))
     await writeFixture(storage, checkpoint('second'))
-    for (const id of ['child-a', 'child-b']) {
-      const child = checkpoint(id)
-      child.plan.source.root = `preview:first:${id}`
-      await writeFixture(previewStorage(storage), child)
-    }
+    for (const id of ['child-a', 'child-b'])
+      await writeFixture(
+        previewStorage(storage),
+        previewOf('first', checkpoint('first'), id)
+      )
     const previewReads: string[] = []
     const counted = new Proxy(storage, {
       get(object, key, receiver) {
@@ -198,8 +205,8 @@ it('reads each preview record once for a whole listing', async () => {
     // describing a row must not re-read the evidence another row already needed.
     expect(rows).toHaveLength(2)
     expect(previewReads.sort()).toEqual([
-      'preview:transfer:child-a',
-      'preview:transfer:child-b'
+      'preview:transfer:preview:first:child-a',
+      'preview:transfer:preview:first:child-b'
     ])
   } finally {
     await storage.dispose()
@@ -211,30 +218,39 @@ it('does not treat another job with an overlapping identifier as a linked previe
   const storage = await createTransferStorage('test')
   try {
     await writeFixture(storage, checkpoint('done'))
-    const unrelated = checkpoint('other-child')
-    unrelated.plan.source.root = 'preview:done:other:item:64'
-    await writeFixture(previewStorage(storage), unrelated)
+    // A sibling whose identifier begins with this record's is another record.
+    await writeFixture(storage, checkpoint('done-other'))
+    const sibling = previewOf(
+      'done-other',
+      checkpoint('done-other'),
+      'item',
+      '64'
+    )
+    await writeFixture(previewStorage(storage), sibling)
     await forgetSavedImport(storage, 'done')
     expect(await storage.hasItem('transfer:done')).toBe(false)
-    expect(await storage.hasItem('preview:transfer:other-child')).toBe(true)
+    expect(await storage.hasItem(previewKey(sibling.plan.id))).toBe(true)
   } finally {
     restore()
     await storage.dispose()
   }
 })
 
-it('keeps a terminal parent when unreadable preview evidence cannot be attributed safely', async () => {
+it('leaves unreadable evidence that names no record out of a record’s row', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
   try {
     await writeFixture(storage, checkpoint('done'))
+    // A key no record's id names cannot be evidence about any record, so one
+    // journal that will not read must not hold every other record in the browser.
     await storage.setItem('preview:transfer:unreadable', { corrupt: true })
     expect((await listSavedImports(storage))[0]).toMatchObject({
-      progress: 'previews-unresolved',
-      removal: { kind: 'none', why: 'preview-checking' }
+      progress: 'complete',
+      removal: { kind: 'forget' }
     })
-    await expect(forgetSavedImport(storage, 'done')).rejects.toThrow()
-    expect(await storage.hasItem('transfer:done')).toBe(true)
+    await forgetSavedImport(storage, 'done')
+    expect(await storage.hasItem('transfer:done')).toBe(false)
+    // Nothing removes it, because nothing can say whose it is.
     expect(await storage.hasItem('preview:transfer:unreadable')).toBe(true)
   } finally {
     restore()

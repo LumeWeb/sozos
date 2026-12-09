@@ -52,6 +52,26 @@ export async function writeFixture(
   })
 }
 
+/**
+ * A preview record as the app writes it.
+ *
+ * `writeStoredCheckpoint` keys a record by the id of its plan, and a preview plan is
+ * named by the root it reads, so the key and the root are one value. `segments` names
+ * the older shapes, one record per item and one per size.
+ */
+export function previewOf(
+  ownerId: string,
+  record: TransferCheckpoint,
+  ...segments: string[]
+): ByteCheckpoint {
+  const child = structuredClone(record) as ByteCheckpoint
+  const root = [`preview:${ownerId}`, ...segments].join(':')
+  child.jobId = root
+  child.plan.id = root
+  child.plan.source.root = root
+  return child
+}
+
 type ByteCheckpoint = TransferCheckpoint & { plan: ByteTransferPlan }
 
 export function checkpoint(id: string): ByteCheckpoint {
@@ -106,6 +126,49 @@ export function checkpoint(id: string): ByteCheckpoint {
       bytesTransferred: 10,
       totalBytes: 10,
       transferRate: 0
+    }
+  }
+}
+
+/** A finished record whose single item is a committed image, so previews apply to it. */
+export function imageCheckpoint(id: string): ByteCheckpoint {
+  const base = checkpoint(id)
+  const item = base.plan.items[0]!
+  const name = 'photo.png'
+  const output = {
+    name,
+    type: 'image/png',
+    size: item.selection.file.size,
+    directory: '',
+    createdAt: 1,
+    updatedAt: 1,
+    typeBasis: 'signature' as const,
+    timeBasis: 'source' as const
+  }
+  return {
+    ...base,
+    plan: {
+      ...base.plan,
+      items: [
+        {
+          ...item,
+          objectId: 'pinned-original',
+          receipt: {
+            metadataId: 'original',
+            contentHash: `sha256:${'0'.repeat(64)}`
+          },
+          selection: {
+            ...item.selection,
+            file: {
+              ...item.selection.file,
+              name,
+              path: '/photo.png',
+              mimeType: 'image/png'
+            },
+            output
+          }
+        }
+      ]
     }
   }
 }

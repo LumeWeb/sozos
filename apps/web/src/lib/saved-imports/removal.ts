@@ -7,7 +7,9 @@ import {
 } from '@sozos/contracts'
 import {
   headerKey,
+  isPreviewKey,
   itemPrefix,
+  previewId,
   previewConsentKey,
   previewUnavailablePrefix,
   reviewFinishedKey,
@@ -18,7 +20,13 @@ import {
 import { browserJobLease } from '@sozos/transfer'
 import { previewStorage, readPreviewStates } from '../thumbnail-jobs'
 import { nothingUnresolved, terminal } from './record'
-import { ownedPreviews, readPreviewIndex, type PreviewIndex } from './previews'
+import {
+  ownedPreviews,
+  previewNames,
+  readPreviewIndex,
+  unreadablePreview,
+  type PreviewIndex
+} from './previews'
 import {
   describeSavedImport,
   NO_REMOVAL,
@@ -83,7 +91,10 @@ export async function discardUnreadableImport(
         key.startsWith(prefix) ||
         key === previewConsentKey(id) ||
         key === reviewFinishedKey(id) ||
-        key.startsWith(previewUnavailablePrefix(id))
+        key.startsWith(previewUnavailablePrefix(id)) ||
+        // A preview journal this record wrote is read on every listing and every
+        // pass, and nothing else will ever name the key again.
+        (isPreviewKey(key) && previewNames(id, previewId(key)))
       )
         await storage.removeItem(key)
     }
@@ -105,9 +116,10 @@ export async function removable(
   checkpoint: TransferCheckpoint,
   index: PreviewIndex
 ): Promise<Removable> {
-  // Evidence that cannot be read cannot prove it holds no unresolved write.
-  if (index.unreadableReason !== null)
-    return { ok: false, reason: index.unreadableReason }
+  // Evidence that cannot be read cannot prove it holds no unresolved write, and only
+  // the evidence that names this record can be evidence about it.
+  const unreadable = unreadablePreview(index, checkpoint.plan.id)
+  if (unreadable !== null) return { ok: false, reason: unreadable }
   const children: string[] = []
   /* oxlint-disable no-await-in-loop -- one preview at a time, so an unfinished one is named before the next is asked */
   for (const preview of ownedPreviews(index, checkpoint)) {

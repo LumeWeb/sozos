@@ -15,21 +15,20 @@ import { previewStorage } from '../thumbnail-jobs'
 const log = getLogger(['sozos', 'persist'])
 
 /**
- * Every root a preview record for this plan may carry.
+ * Whether a stored preview's id names this record.
  *
- * The current commit covers the import and is named by the plan; two older shapes
- * named one item, and one size. All three are read, because a preview written by an
- * older build is still a preview this record owns.
+ * A preview is written under the id its own plan carries, which is `preview:<record>`
+ * for the commit that covers a whole import, and `preview:<record>:<item>` or
+ * `preview:<record>:<item>:<size>` for the two shapes older builds wrote. The record
+ * is the first segment in all three, so the id answers this without reading the
+ * preview, which is what lets a journal that will not read be attributed to the
+ * record it belongs to and to no other.
  */
-export function previewRoots(checkpoint: TransferCheckpoint): Set<string> {
-  const id = checkpoint.plan.id
-  return new Set([
-    `preview:${id}`,
-    ...checkpoint.plan.items.flatMap((item) => [
-      `preview:${id}:${item.id}`,
-      ...[64, 512].map((size) => `preview:${id}:${item.id}:${size}`)
-    ])
-  ])
+export function previewNames(recordId: string, storedId: string): boolean {
+  return (
+    storedId === `preview:${recordId}` ||
+    storedId.startsWith(`preview:${recordId}:`)
+  )
 }
 
 /** One stored preview record, named by the id its key carries. */
@@ -46,8 +45,14 @@ export interface StoredPreview {
  */
 export interface PreviewIndex {
   readonly records: readonly StoredPreview[]
-  /** Why a preview record could not be read, so a caller can say the same thing. */
-  readonly unreadableReason: string | null
+  /** The previews that would not read, with the reason each one gave. */
+  readonly unreadable: readonly UnreadablePreview[]
+}
+
+/** A preview record that would not read, named by the id its key carries. */
+export interface UnreadablePreview {
+  readonly id: string
+  readonly reason: string
 }
 
 export async function readPreviewIndex(
@@ -56,7 +61,7 @@ export async function readPreviewIndex(
 ): Promise<PreviewIndex> {
   const separate = previewStorage(storage)
   const records: StoredPreview[] = []
-  let unreadableReason: string | null = null
+  const unreadable: UnreadablePreview[] = []
   /* oxlint-disable no-await-in-loop -- one store read per key: each answer is evidence for every row */
   for (const key of keys.filter(isPreviewKey)) {
     const id = previewId(key)
@@ -68,26 +73,41 @@ export async function readPreviewIndex(
         'preview evidence for a saved import cannot be read: {id}: {message}',
         { id, message: messageOf(error) }
       )
-      unreadableReason ??= messageOf(error)
+      unreadable.push({ id, reason: messageOf(error) })
     }
   }
   /* oxlint-enable no-await-in-loop */
-  return { records, unreadableReason }
+  return { records, unreadable }
 }
 
 /**
  * The preview records one saved import owns.
  *
- * A record is attributed by the root it names, because an older commit wrote one per
- * item and one per size. The listing, the removals and compaction ask this one
- * function, so a shape added to `previewRoots` reaches all three together.
+ * The listing, the removals and compaction ask this one function, so anything a
+ * preview id is allowed to be reaches all three together.
  */
 export function ownedPreviews(
   index: PreviewIndex,
   checkpoint: TransferCheckpoint
 ): readonly StoredPreview[] {
-  const roots = previewRoots(checkpoint)
   return index.records.filter((record) =>
-    roots.has(record.checkpoint.plan.source.root)
+    previewNames(checkpoint.plan.id, record.id)
+  )
+}
+
+/**
+ * The reason this record cannot prove its previews are settled, or null.
+ *
+ * Only the previews that name this record count: a journal an older build wrote for
+ * another import says nothing about this one, and treating every unreadable journal
+ * as this record's would let one damaged file hold every record in the browser.
+ */
+export function unreadablePreview(
+  index: PreviewIndex,
+  recordId: string
+): string | null {
+  return (
+    index.unreadable.find((preview) => previewNames(recordId, preview.id))
+      ?.reason ?? null
   )
 }

@@ -3,13 +3,15 @@ import type { Storage } from 'unstorage'
 import {
   confirmedCopyHistory,
   createTransferStorage,
-  headerKey
+  headerKey,
+  previewKey
 } from '@sozos/persist'
 import {
   ExecutionStatus,
   ItemState,
+  OUTCOME,
   NOT_COMMITTED,
-  OUTCOME
+  PlanMechanism
 } from '@sozos/contracts'
 import { browserJobLease } from '@sozos/transfer'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
@@ -19,6 +21,8 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 /** Records every line this module writes, so a test reads the report a person would. */
 import {
   checkpoint,
+  imageCheckpoint,
+  previewOf,
   recording,
   referenceCheckpoint,
   unstarted,
@@ -92,17 +96,14 @@ it('reads each preview journal once for a whole pass', async () => {
   try {
     await writeFixture(storage, checkpoint('first'))
     await writeFixture(storage, checkpoint('second'))
-    for (const [id, root] of [
-      ['child-a', 'preview:first:a'],
-      ['child-b', 'preview:second:b']
-    ])
-      await writeFixture(previewStorage(storage), {
-        ...checkpoint(id!),
-        plan: {
-          ...checkpoint(id!).plan,
-          source: { ...checkpoint(id!).plan.source, root: root! }
-        }
-      })
+    await writeFixture(
+      previewStorage(storage),
+      previewOf('first', checkpoint('first'), 'a')
+    )
+    await writeFixture(
+      previewStorage(storage),
+      previewOf('second', checkpoint('second'), 'b')
+    )
     const previewReads: string[] = []
     const counted = new Proxy(storage, {
       get(object, key, receiver) {
@@ -118,8 +119,8 @@ it('reads each preview journal once for a whole pass', async () => {
     // Two records, two journals, and each journal read once for the pass: a pass that
     // rescans the journal per record costs records × journals on every mount.
     expect(previewReads.sort()).toEqual([
-      'preview:transfer:child-a',
-      'preview:transfer:child-b'
+      'preview:transfer:preview:first:a',
+      'preview:transfer:preview:second:b'
     ])
   } finally {
     restore()
@@ -141,8 +142,8 @@ it('keeps the pass going when a record cannot say whether it finished', async ()
     unmarked.lastCompletedIndex = -1
     unmarked.plan.items[0]!.state = ItemState.Skipped
     unmarked.plan.items[0]!.outcome = {
-      kind: 'known-not-committed',
-      reason: 'collision-skipped'
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.collisionSkipped
     }
     await writeFixture(storage, unmarked)
     await storage.setItem('review-finished:failing', {
@@ -232,70 +233,6 @@ it('compacts a finished import into the confirmations it earned, then forgets th
   }
 })
 
-it('does not report a record another tab removed under the pass lock', async () => {
-  const restore = installTestLocks()
-  const storage = await createTransferStorage('test')
-  try {
-    await writeFixture(storage, checkpoint('gone'))
-    let reads = 0
-    const vanishing = new Proxy(storage, {
-      get(object, key, receiver) {
-        if (key !== 'getItem') return Reflect.get(object, key, receiver)
-        return async (itemKey: string) => {
-          if (itemKey === headerKey('gone') && reads++ > 0) return null
-          return object.getItem(itemKey)
-        }
-      }
-    })
-    const remaining = await compactFinishedImports(vanishing)
-    // It was a record when the pass listed keys and is not one when it holds the lock,
-    // so publishing it would tell a person about an import that has already left.
-    expect(remaining).toEqual([])
-  } finally {
-    restore()
-    await storage.dispose()
-  }
-})
-it('reads each preview journal once for a whole pass', async () => {
-  const restore = installTestLocks()
-  const storage = await createTransferStorage('test')
-  try {
-    await writeFixture(storage, checkpoint('first'))
-    await writeFixture(storage, checkpoint('second'))
-    for (const [id, root] of [
-      ['child-a', 'preview:first:a'],
-      ['child-b', 'preview:second:b']
-    ])
-      await writeFixture(previewStorage(storage), {
-        ...checkpoint(id!),
-        plan: {
-          ...checkpoint(id!).plan,
-          source: { ...checkpoint(id!).plan.source, root: root! }
-        }
-      })
-    const previewReads: string[] = []
-    const counted = new Proxy(storage, {
-      get(object, key, receiver) {
-        if (key !== 'getItem') return Reflect.get(object, key, receiver)
-        return async (itemKey: string) => {
-          if (itemKey.startsWith('preview:transfer:'))
-            previewReads.push(itemKey)
-          return object.getItem(itemKey)
-        }
-      }
-    })
-    await compactFinishedImports(counted)
-    // Two records, two journals, and each journal read once for the pass: a pass that
-    // rescans the journal per record costs records × journals on every mount.
-    expect(previewReads.sort()).toEqual([
-      'preview:transfer:child-a',
-      'preview:transfer:child-b'
-    ])
-  } finally {
-    restore()
-    await storage.dispose()
-  }
-})
 it('never compacts an unfinished import, an unreadable one, or one whose previews are unsettled', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
@@ -303,14 +240,18 @@ it('never compacts an unfinished import, an unreadable one, or one whose preview
     await writeFixture(storage, unstarted('draft'))
     await storage.setItem('transfer:broken', { corrupt: true })
     // A consented import whose preview is still waiting keeps its journal.
-    await writeFixture(storage, checkpoint('waiting'))
+    await writeFixture(storage, imageCheckpoint('waiting'))
     await storage.setItem('preview-consent:waiting', { version: 1 })
     // An import whose preview outcome is uncertain keeps its journal too.
     await writeFixture(storage, checkpoint('uncertain'))
-    const child = checkpoint('preview-child')
-    child.plan.source.root = 'preview:uncertain:item:64'
+    const child = previewOf(
+      'uncertain',
+      checkpoint('preview-child'),
+      'item',
+      '64'
+    )
     child.plan.items[0]!.state = ItemState.Failed
-    child.plan.items[0]!.outcome = { kind: 'unknown' }
+    child.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
     await writeFixture(previewStorage(storage), child)
     const remaining = await compactFinishedImports(storage)
     const keys = await storage.getKeys()
@@ -322,7 +263,7 @@ it('never compacts an unfinished import, an unreadable one, or one whose preview
       'uncertain',
       'waiting'
     ])
-    expect(await storage.hasItem('preview:transfer:preview-child')).toBe(true)
+    expect(await storage.hasItem(previewKey(child.plan.id))).toBe(true)
     expect(keys.filter((key) => key.startsWith('confirmed:'))).toEqual([])
   } finally {
     restore()
@@ -330,48 +271,6 @@ it('never compacts an unfinished import, an unreadable one, or one whose preview
   }
 })
 
-it('keeps the pass going when a record cannot say whether it finished', async () => {
-  const restore = installTestLocks()
-  const storage = await createTransferStorage('test')
-  try {
-    // A record whose finishedness needs the review marker: a completed header needs no
-    // read, so only this shape reaches the marker the store is about to refuse.
-    const unmarked = checkpoint('failing')
-    unmarked.status = ExecutionStatus.Paused
-    unmarked.progress.completedCount = 0
-    unmarked.progress.skippedCount = 1
-    unmarked.progress.bytesTransferred = 0
-    unmarked.lastCompletedIndex = -1
-    unmarked.plan.items[0]!.state = ItemState.Skipped
-    unmarked.plan.items[0]!.outcome = {
-      kind: OUTCOME.knownNotCommitted,
-      reason: NOT_COMMITTED.collisionSkipped
-    }
-    await writeFixture(storage, unmarked)
-    await storage.setItem('review-finished:failing', {
-      version: 1,
-      jobId: 'failing'
-    })
-    await writeFixture(storage, checkpoint('passing'))
-    const failing = new Proxy(storage, {
-      get(object, key, receiver) {
-        if (key !== 'getItem') return Reflect.get(object, key, receiver)
-        return async (itemKey: string) => {
-          if (itemKey === 'review-finished:failing')
-            throw new Error('the store went away')
-          return object.getItem(itemKey)
-        }
-      }
-    })
-    const remaining = await compactFinishedImports(failing)
-    // The record that could not be judged stays listed; the one after it is compacted.
-    expect(remaining).toEqual(['failing'])
-    expect(await storage.hasItem('transfer:passing')).toBe(false)
-  } finally {
-    restore()
-    await storage.dispose()
-  }
-})
 it('leaves a finished import untouched while another tab holds its lease', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
@@ -445,7 +344,10 @@ it('says what compaction removed and what it kept, so a record cannot vanish uns
       category: 'sozos.persist',
       level: 'debug',
       message: /compaction keeps 'waiting': it is not a finished copy/,
-      properties: { status: 'paused', mechanism: 'bytes' }
+      properties: {
+        status: ExecutionStatus.Paused,
+        mechanism: PlanMechanism.Bytes
+      }
     })
   } finally {
     restore()
