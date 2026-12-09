@@ -8,6 +8,7 @@ import {
   type ConfirmedCopy
 } from '@sozos/persist'
 import { browserJobLease } from '@sozos/transfer'
+import { readPreviewIndex } from './previews'
 import { terminal } from './record'
 import { removable, removeJournal } from './removal'
 
@@ -80,9 +81,11 @@ async function runPass(storage: Storage): Promise<string[]> {
   let cleared = 0
   let deferred = 0
   let failed = 0
-  const keys = (await storage.getKeys()).filter((key) =>
-    key.startsWith('transfer:')
-  )
+  const allKeys = await storage.getKeys()
+  const keys = allKeys.filter((key) => key.startsWith('transfer:'))
+  // One pass reads the preview journal once: the records it judges came from the same
+  // listing, so scanning the journal again for each of them costs records × journals.
+  const index = await readPreviewIndex(storage, allKeys)
   /* oxlint-disable no-await-in-loop -- one job at a time: each is re-read and deleted under its own lock */
   for (const key of keys) {
     const id = key.slice('transfer:'.length)
@@ -105,7 +108,20 @@ async function runPass(storage: Storage): Promise<string[]> {
       log.debug('compaction found {id} gone before it judged it', { id })
       continue
     }
-    if (!(await terminal(storage, seen))) {
+    let finished: boolean
+    try {
+      finished = await terminal(storage, seen)
+    } catch (error) {
+      // A record whose finishedness cannot be answered is not finished, and one failed
+      // read is no reason to end the pass and lose every record after it.
+      log.warning('compaction cannot judge {id}: {message}', {
+        id,
+        message: messageOf(error)
+      })
+      remaining.push(id)
+      continue
+    }
+    if (!finished) {
       log.debug('compaction keeps {id}: it is not a finished copy', {
         id,
         status: seen.status,
@@ -122,8 +138,15 @@ async function runPass(storage: Storage): Promise<string[]> {
         // Re-read under the same per-job lock as writes: the record this pass saw may
         // be stale, and list state does not authorize deletion.
         const checkpoint = await readStoredCheckpoint(storage, id)
-        if (!checkpoint || !(await terminal(storage, checkpoint))) return
-        const check = await removable(storage, checkpoint)
+        if (!checkpoint) {
+          // Another tab removed it while this pass waited for the lock. It is not a
+          // record afterwards, so it is not reported back as one.
+          log.debug('compaction found {id} gone under its own lock', { id })
+          removed = true
+          return
+        }
+        if (!(await terminal(storage, checkpoint))) return
+        const check = await removable(storage, checkpoint, index)
         if (!check.ok) {
           log.debug('compaction keeps {id}: {reason}', {
             id,

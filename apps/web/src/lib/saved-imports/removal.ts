@@ -14,7 +14,7 @@ import {
 import { browserJobLease } from '@sozos/transfer'
 import { previewStorage, readPreviewStates } from '../thumbnail-jobs'
 import { nothingUnresolved, terminal } from './record'
-import { ownedPreviews, readPreviewIndex } from './previews'
+import { ownedPreviews, readPreviewIndex, type PreviewIndex } from './previews'
 import {
   describeSavedImport,
   NO_REMOVAL,
@@ -98,9 +98,9 @@ type Removable =
  */
 export async function removable(
   storage: Storage,
-  checkpoint: TransferCheckpoint
+  checkpoint: TransferCheckpoint,
+  index: PreviewIndex
 ): Promise<Removable> {
-  const index = await readPreviewIndex(storage, await storage.getKeys())
   // Evidence that cannot be read cannot prove it holds no unresolved write.
   if (index.unreadableReason !== null)
     return { ok: false, reason: index.unreadableReason }
@@ -209,7 +209,11 @@ export async function forgetSavedImport(
       throw new Error(
         'This saved import still needs checking or has files to import'
       )
-    const check = await removable(storage, checkpoint)
+    const check = await removable(
+      storage,
+      checkpoint,
+      await readPreviewIndex(storage, await storage.getKeys())
+    )
     if (!check.ok) throw new Error(check.reason)
     held.assertHeld()
     await removeJournal(storage, checkpoint, check.children)
