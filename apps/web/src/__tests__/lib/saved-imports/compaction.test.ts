@@ -1,0 +1,344 @@
+import { expect, it } from 'vitest'
+import type { Storage } from 'unstorage'
+import {
+  confirmedCopyHistory,
+  createTransferStorage,
+  headerKey
+} from '@sozos/persist'
+import { ItemState } from '@sozos/contracts'
+import { browserJobLease } from '@sozos/transfer'
+import { installTestLocks } from '@/__tests__/test-utils/locks'
+import { compactFinishedImports, listSavedImports } from '@/lib/saved-imports'
+import { previewStorage } from '@/lib/thumbnail-jobs'
+
+/** Records every line this module writes, so a test reads the report a person would. */
+import {
+  checkpoint,
+  recording,
+  referenceCheckpoint,
+  unstarted,
+  writeFixture
+} from './fixtures'
+
+it('compacts a finished record it cannot resume, rather than keeping it forever', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, referenceCheckpoint('job_a'))
+
+    // A finished record holds nothing left to check, so every pass that keeps it is
+    // a pass that leaves the list as it found it.
+    expect(await compactFinishedImports(storage)).toEqual([])
+    expect(await storage.getKeys()).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('does not publish a record another pass removed while this one read', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, checkpoint('job_a'))
+  // The removal lands between this pass listing the keys and judging the record,
+  // which is the one moment the two answers disagree.
+  let removed = false
+  const racing: Storage = {
+    ...storage,
+    async getKeys(...args) {
+      const keys = await storage.getKeys(...args)
+      if (!removed) {
+        removed = true
+        await storage.removeItem(headerKey('job_a'))
+      }
+      return keys
+    }
+  }
+
+  let remaining: string[]
+  try {
+    remaining = await compactFinishedImports(racing)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+
+  expect(removed).toBe(true)
+  expect(remaining).toEqual([])
+  // A record that left mid-pass is named once, so a report shows why the list and
+  // the store disagreed rather than leaving the next reader to guess.
+  logs.assertLogged({
+    category: 'sozos.persist',
+    level: 'debug',
+    message: /compaction found 'job_a' gone before it judged it/
+  })
+})
+
+it('compacts a finished import into the confirmations it earned, then forgets the journal', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    const done = checkpoint('done')
+    done.savedAt = 987
+    await writeFixture(storage, done)
+    await storage.setItem('review-finished:done', { version: 1, jobId: 'done' })
+    await compactFinishedImports(storage)
+    // The journal is gone: header, plan and per-item records with it.
+    expect(
+      (await storage.getKeys()).filter((key) => key.includes('done'))
+    ).toEqual([])
+    const history = await confirmedCopyHistory(
+      storage,
+      done.plan.source,
+      done.plan.destination
+    )
+    expect([...history.values()]).toEqual([
+      {
+        fileId: 'file',
+        path: '/file.pdf',
+        size: 10,
+        modifiedTime: 1,
+        revision: null,
+        converted: false,
+        confirmedAt: 987
+      }
+    ])
+    // Nothing is listed afterwards: a finished import is no longer a record.
+    expect(await listSavedImports(storage)).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('never compacts an unfinished import, an unreadable one, or one whose previews are unsettled', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, unstarted('draft'))
+    await storage.setItem('transfer:broken', { corrupt: true })
+    // A consented import whose preview is still waiting keeps its journal.
+    await writeFixture(storage, checkpoint('waiting'))
+    await storage.setItem('preview-consent:waiting', { version: 1 })
+    // An import whose preview outcome is uncertain keeps its journal too.
+    await writeFixture(storage, checkpoint('uncertain'))
+    const child = checkpoint('preview-child')
+    child.plan.source.root = 'preview:uncertain:item:64'
+    child.plan.items[0]!.state = ItemState.Failed
+    child.plan.items[0]!.outcome = { kind: 'unknown' }
+    await writeFixture(previewStorage(storage), child)
+    const remaining = await compactFinishedImports(storage)
+    const keys = await storage.getKeys()
+    for (const id of ['draft', 'broken', 'waiting', 'uncertain'])
+      expect(keys.some((key) => key === `transfer:${id}`)).toBe(true)
+    expect(remaining.sort()).toEqual([
+      'broken',
+      'draft',
+      'uncertain',
+      'waiting'
+    ])
+    expect(await storage.hasItem('preview:transfer:preview-child')).toBe(true)
+    expect(keys.filter((key) => key.startsWith('confirmed:'))).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('leaves a finished import untouched while another tab holds its lease', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('busy'))
+    const holding = browserJobLease.withExclusive('busy', async () => {
+      // Whoever holds the lock is already deciding this record's fate, so the
+      // pass must not report it back as something a person still has to see.
+      expect(await compactFinishedImports(storage)).toEqual([])
+    })
+    await holding
+    expect(await storage.hasItem('transfer:busy')).toBe(true)
+    // Once the lease is free the same pass finishes the job.
+    expect(await compactFinishedImports(storage)).toEqual([])
+    expect(await storage.hasItem('transfer:busy')).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('writes the confirmation before it deletes anything, and repeats without duplicating', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    const done = checkpoint('done')
+    await writeFixture(storage, done)
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = async (key: string, value: never) => {
+      if (key.startsWith('confirmed:')) throw new Error('write failed')
+      return setItem(key, value)
+    }
+    await compactFinishedImports(storage)
+    // The failed confirmation left the journal in place.
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+    storage.setItem = setItem
+    await compactFinishedImports(storage)
+    await compactFinishedImports(storage)
+    expect(await storage.hasItem('transfer:done')).toBe(false)
+    const history = await confirmedCopyHistory(
+      storage,
+      done.plan.source,
+      done.plan.destination
+    )
+    expect(history.size).toBe(1)
+    expect(
+      (await storage.getKeys()).filter((key) => key.startsWith('confirmed:'))
+    ).toHaveLength(1)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('says what compaction removed and what it kept, so a record cannot vanish unseen', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    expect(await compactFinishedImports(storage)).toEqual(['waiting'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 1 record\(s\), kept 1, deferred 0, and failed on 0/,
+      properties: { cleared: 1, kept: 1 }
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'debug',
+      message: /compaction keeps 'waiting': it is not a finished copy/,
+      properties: { status: 'paused', mechanism: 'bytes' }
+    })
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('counts a record it left to another holder, so the pass cannot report nothing moved', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  let release!: () => void
+  let acquired!: () => void
+  const ready = new Promise<void>((resolve) => {
+    acquired = resolve
+  })
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // A thumbnail job or another tab holds the same per-job lock. Its record is not
+    // this pass's to judge, and the count says so rather than reporting an empty pass.
+    const holder = browserJobLease.withExclusive(
+      'done',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+          acquired()
+        })
+    )
+    await ready
+    try {
+      expect(await compactFinishedImports(storage)).toEqual([])
+    } finally {
+      release()
+      await holder
+    }
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 0, deferred 1, and failed on 0/,
+      properties: { cleared: 0, kept: 0, deferred: 1, failed: 0 }
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('reports a compaction that failed inside the record as a failure, and keeps the record listed', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // A store that refuses the first removal compaction makes, which is what a full
+    // quota looks like. Nobody else holds this record, so the pass has to own it.
+    const failing = Object.create(storage) as Storage
+    failing.removeItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('quota exceeded')
+      return storage.removeItem(key)
+    }
+    expect(await compactFinishedImports(failing)).toEqual(['done'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'warning',
+      message: /compaction could not finish 'done': 'quota exceeded'/
+    })
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 1, deferred 0, and failed on 1/
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('keeps the pass going when the re-read after a failure cannot be answered', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    await writeFixture(storage, unstarted('waiting'))
+    // The same store fails the removal and then the read that would say whether the
+    // record is still there, which is a connection that has already gone.
+    const failing = Object.create(storage) as Storage
+    failing.removeItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('connection closed')
+      return storage.removeItem(key)
+    }
+    failing.hasItem = async (key: string) => {
+      if (key === headerKey('done')) throw new Error('connection closed')
+      return storage.hasItem(key)
+    }
+    // Both records are judged, so the record after the failing one is not lost, and
+    // the summary that says so is written at all.
+    expect(await compactFinishedImports(failing)).toEqual(['done', 'waiting'])
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message:
+        /compaction removed 0 record\(s\), kept 2, deferred 0, and failed on 1/
+    })
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+/**
+ * A record can read and still fail to be described: the row needs the review
+ * marker, the preview consent and its preview evidence. Removing the local record is
+ * how a person escapes a record nothing can be said about, and it also destroys the
+ * only proof of a write nobody confirmed, so it is offered for a record that cannot
+ * be read and not for one that could not be described this time.
+ */
