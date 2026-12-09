@@ -7,6 +7,7 @@ import {
   type TransferCheckpoint
 } from '@sozos/contracts'
 import { itemOutcome } from '@sozos/transfer'
+import { isPreviewKey, previewConsentKey } from '@sozos/persist'
 import { PreviewStatus, readPreviewStates } from '../thumbnail-jobs'
 import {
   nothingUnresolved,
@@ -19,18 +20,41 @@ import { previewEvidence, type PreviewEvidence } from './previews'
 /** What this browser holds, and what it did with it. */
 const log = getLogger(['sozos', 'persist'])
 
+/**
+ * Everything a row can be asked to do.
+ *
+ * The three removal routes and resuming are one closed set, so a route is spelled here
+ * and nowhere else: the row's removal, the button, the dialogue and the log verb all
+ * take their value from this object, and a table over it fails to compile when a route
+ * is added and not handled.
+ */
+export const RemovalAction = {
+  Cancel: 'cancel',
+  Forget: 'forget',
+  Discard: 'discard',
+  Resume: 'resume'
+} as const
+
+export type RemovalAction = (typeof RemovalAction)[keyof typeof RemovalAction]
+
+/** The routes that remove a record. */
+export type Removal = Exclude<RemovalAction, typeof RemovalAction.Resume>
+
 /** Why a row offers no removal at all, so the screen can say what is blocking it. */
-export type NoRemoval =
+export const NO_REMOVAL = {
   /** A file may have been written and its outcome is unresolved. */
-  | 'unresolved-file'
+  UnresolvedFile: 'unresolved-file',
   /** A file or preview result is unclear, so nothing may be discarded over it. */
-  | 'check-results'
+  CheckResults: 'check-results',
   /** A preview is unfinished or may have arrived. */
-  | 'preview-checking'
+  PreviewChecking: 'preview-checking',
   /** Preview evidence for this record could not be read. */
-  | 'unreadable-preview'
+  UnreadablePreview: 'unreadable-preview',
   /** The record read, and the row describing it could not be built. */
-  | 'undescribed'
+  Undescribed: 'undescribed'
+} as const
+
+export type NoRemoval = (typeof NO_REMOVAL)[keyof typeof NO_REMOVAL]
 
 /**
  * The one removal a row offers, or the reason it offers none.
@@ -39,18 +63,26 @@ export type NoRemoval =
  * same field, so a route cannot be offered by the row and refused by the press.
  */
 export type SavedImportRemoval =
-  | { kind: 'cancel' }
-  | { kind: 'forget' }
-  | { kind: 'discard' }
-  | { kind: 'none'; why: NoRemoval }
+  { kind: Removal } | { kind: 'none'; why: NoRemoval }
 
 /** How far a copy got, which is what the row's heading reports. */
-export type SavedImportProgress =
-  | 'complete'
-  | 'stopped'
-  | 'unclear'
-  | 'previews-pending'
-  | 'previews-unresolved'
+export const PROGRESS = {
+  Complete: 'complete',
+  Stopped: 'stopped',
+  Unclear: 'unclear',
+  PreviewsPending: 'previews-pending',
+  PreviewsUnresolved: 'previews-unresolved'
+} as const
+
+export type SavedImportProgress = (typeof PROGRESS)[keyof typeof PROGRESS]
+
+/** What a record holds, as the row reports it. */
+export const HOLDS = {
+  Files: 'files',
+  Objects: 'objects'
+} as const
+
+export type Holds = (typeof HOLDS)[keyof typeof HOLDS]
 
 /**
  * What this browser holds, as facts rather than as a name for their combination.
@@ -67,7 +99,7 @@ export type SavedImportRow = {
   fileCount: number | null
   confirmed: number
   /** Files this screen resumes, objects the destination keeps, or nothing readable. */
-  holds: 'files' | 'objects' | null
+  holds: Holds | null
   progress: SavedImportProgress | null
   removal: SavedImportRemoval
   canResume: boolean
@@ -91,9 +123,9 @@ function objectRow(id: string, finished: boolean): SavedImportRow {
     source: null,
     fileCount: null,
     confirmed: 0,
-    holds: 'objects',
-    progress: finished ? 'complete' : 'stopped',
-    removal: { kind: 'discard' },
+    holds: HOLDS.Objects,
+    progress: finished ? PROGRESS.Complete : PROGRESS.Stopped,
+    removal: { kind: RemovalAction.Discard },
     canResume: false,
     reason: null
   }
@@ -135,10 +167,10 @@ function progressOf(
   checkpoint: TransferCheckpoint,
   done: boolean
 ): SavedImportProgress {
-  if (done) return 'complete'
+  if (done) return PROGRESS.Complete
   return checkpoint.plan.items.some((item) => itemOutcome(item) === 'unknown')
-    ? 'unclear'
-    : 'stopped'
+    ? PROGRESS.Unclear
+    : PROGRESS.Stopped
 }
 
 /**
@@ -156,11 +188,10 @@ async function fileRow(
   const id = checkpoint.jobId
   const done = await terminal(storage, checkpoint)
   let progress = progressOf(checkpoint, done)
-  const previewConsent =
-    done && (await storage.hasItem(`preview-consent:${id}`))
+  const previewConsent = done && (await storage.hasItem(previewConsentKey(id)))
   const children = await evidence.linked(checkpoint)
   let canCancel = !done
-  let why: NoRemoval = 'unresolved-file'
+  let why: NoRemoval = NO_REMOVAL.UnresolvedFile
   if (canCancel && !nothingUnresolved(checkpoint)) canCancel = false
   if (canCancel) {
     const unsafe = await Promise.all(
@@ -171,14 +202,14 @@ async function fileRow(
     )
     if (evidence.unreadable()) {
       canCancel = false
-      why = 'unreadable-preview'
+      why = NO_REMOVAL.UnreadablePreview
     } else if (unsafe.some((safe) => !safe)) {
       canCancel = false
-      why = 'preview-checking'
+      why = NO_REMOVAL.PreviewChecking
     }
   }
   if (done) {
-    if (evidence.unreadable()) progress = 'previews-unresolved'
+    if (evidence.unreadable()) progress = PROGRESS.PreviewsUnresolved
     else if (
       (
         await Promise.all(children.map((child) => terminal(storage, child)))
@@ -191,24 +222,25 @@ async function fileRow(
             item.state === ItemState.InProgress
         )
       )
-        ? 'unclear'
-        : 'previews-unresolved'
+        ? PROGRESS.Unclear
+        : PROGRESS.PreviewsUnresolved
   }
-  if (progress === 'complete' && previewConsent) {
+  if (progress === PROGRESS.Complete && previewConsent) {
     try {
       const previews = await readPreviewStates(storage, checkpoint.plan)
       const values = Object.values(previews).flatMap((sizes) =>
         Object.values(sizes)
       )
-      if (values.includes(PreviewStatus.NeedsChecking)) progress = 'unclear'
+      if (values.includes(PreviewStatus.NeedsChecking))
+        progress = PROGRESS.Unclear
       else if (values.includes(PreviewStatus.Waiting))
-        progress = 'previews-pending'
+        progress = PROGRESS.PreviewsPending
     } catch (error) {
       log.warning('previews for saved import {id} cannot be read: {message}', {
         id,
         message: messageOf(error)
       })
-      progress = 'previews-unresolved'
+      progress = PROGRESS.PreviewsUnresolved
     }
   }
   return {
@@ -219,13 +251,14 @@ async function fileRow(
     confirmed: checkpoint.plan.items.filter(
       (item) => itemOutcome(item) === 'committed'
     ).length,
-    holds: 'files',
+    holds: HOLDS.Files,
     progress,
     removal: removalFor({ done, canCancel, why, progress }),
     canResume: !done
-      ? progress === 'stopped' || progress === 'unclear'
+      ? progress === PROGRESS.Stopped || progress === PROGRESS.Unclear
       : previewConsent &&
-        (progress === 'previews-pending' || progress === 'unclear'),
+        (progress === PROGRESS.PreviewsPending ||
+          progress === PROGRESS.Unclear),
     reason: null
   }
 }
@@ -245,14 +278,18 @@ function removalFor(state: {
 }): SavedImportRemoval {
   if (!state.done)
     return state.canCancel
-      ? { kind: 'cancel' }
+      ? { kind: RemovalAction.Cancel }
       : { kind: 'none', why: state.why }
   // A copy whose previews still wait cannot be forgotten: the previews are the only
   // evidence of what it read, and they are not checked yet.
-  if (state.progress === 'complete') return { kind: 'forget' }
+  if (state.progress === PROGRESS.Complete)
+    return { kind: RemovalAction.Forget }
   return {
     kind: 'none',
-    why: state.progress === 'unclear' ? 'check-results' : 'preview-checking'
+    why:
+      state.progress === PROGRESS.Unclear
+        ? NO_REMOVAL.CheckResults
+        : NO_REMOVAL.PreviewChecking
   }
 }
 
@@ -287,7 +324,9 @@ export async function describeSavedImport(
     })
     // Naming the reason makes an unreadable record actionable: it distinguishes a
     // record from an older format from one whose data the app wrongly refuses.
-    return unreadableRow(id, messageOf(error), { kind: 'discard' })
+    return unreadableRow(id, messageOf(error), {
+      kind: RemovalAction.Discard
+    })
   }
   if (read.kind === 'gone') {
     log.debug('saved import {id} left before it could be described', { id })
@@ -326,7 +365,7 @@ export async function describeSavedImport(
     })
     return unreadableRow(id, messageOf(error), {
       kind: 'none',
-      why: 'undescribed'
+      why: NO_REMOVAL.Undescribed
     })
   }
 }
@@ -336,10 +375,7 @@ export async function listSavedImports(
 ): Promise<SavedImportRow[]> {
   const allKeys = await storage.getKeys()
   const keys = allKeys.filter((key) => key.startsWith('transfer:'))
-  const evidence = previewEvidence(
-    storage,
-    allKeys.filter((key) => key.startsWith('preview:transfer:'))
-  )
+  const evidence = previewEvidence(storage, allKeys.filter(isPreviewKey))
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
   for (const key of keys) {
@@ -355,7 +391,7 @@ export async function listSavedImports(
   /* oxlint-enable no-await-in-loop */
   // Counted from the facts, so a new progress value cannot fall out of the report.
   const unreadable = rows.filter((row) => row.progress === null).length
-  const unsupported = rows.filter((row) => row.holds === 'objects').length
+  const unsupported = rows.filter((row) => row.holds === HOLDS.Objects).length
   log.info(
     'read {records} saved import(s), {unreadable} of them unreadable and {unsupported} of another mechanism',
     { records: rows.length, unreadable, unsupported }

@@ -12,6 +12,7 @@ import { sameReviewedFiles, type TransferCoordinator } from '@sozos/transfer'
 import {
   createTransferStorage,
   isFinishedReview,
+  previewConsentKey,
   readStoredCheckpoint
 } from '@sozos/persist'
 import { previewsEnabled } from '@/lib/preview-preference'
@@ -228,7 +229,7 @@ export function useMigrationRun(options: {
         const previewsOnly = checkpoint.status === ExecutionStatus.Completed
         if (
           previewsOnly &&
-          !(await storage.hasItem(`preview-consent:${checkpoint.jobId}`))
+          !(await storage.hasItem(previewConsentKey(checkpoint.jobId)))
         )
           throw new Error(
             'The completed import did not include reviewed previews'
@@ -383,7 +384,7 @@ export function useMigrationRun(options: {
       // call an older closure.
       const chosePreviews = makePreviews || previewsEnabled()
       if (storage && !isResuming && chosePreviews)
-        await storage.setItem(`preview-consent:${initial.id}`, { version: 1 })
+        await storage.setItem(previewConsentKey(initial.id), { version: 1 })
       beginPerfRun()
       publishReport({ ...latestReport.current, measured: false })
       // The answer is published where the run ends, whichever way it ends: a copy
@@ -405,7 +406,7 @@ export function useMigrationRun(options: {
       // follows the choice on the review screen.
       const wantsPreviews =
         chosePreviews ||
-        !!(storage && (await storage.hasItem(`preview-consent:${initial.id}`)))
+        !!(storage && (await storage.hasItem(previewConsentKey(initial.id))))
       if (storage && wantsPreviews) {
         const checkpoint = await readStoredCheckpoint(storage, initial.id)
         if (checkpoint?.plan.mechanism === PlanMechanism.Bytes) {

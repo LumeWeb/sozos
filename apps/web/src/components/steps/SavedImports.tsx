@@ -28,7 +28,7 @@ import {
   rowButtons,
   savedImportHeading,
   savedImportNote,
-  type RemovalAction,
+  type Removal,
   type RowAction
 } from '@/lib/saved-imports/copy'
 
@@ -75,7 +75,7 @@ export function SavedImports() {
   // value: two fields would be a pair that can be half set.
   const [removal, setRemoval] = useState<{
     row: SavedImportRow
-    action: RemovalAction
+    action: Removal
   } | null>(null)
 
   useEffect(() => {

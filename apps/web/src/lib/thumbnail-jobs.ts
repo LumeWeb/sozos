@@ -14,7 +14,7 @@ import {
   SIA_OPTIMAL_DATA_BYTES,
   type SiaStorageWriter
 } from '@sozos/sia-storage'
-import { readStoredCheckpoint } from '@sozos/persist'
+import { previewUnavailablePrefix, readStoredCheckpoint } from '@sozos/persist'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import type { Storage } from 'unstorage'
 import { generateImageThumbnails, readBoundedImage } from './image-thumbnails'
@@ -171,7 +171,7 @@ export async function readPreviewStates(
       continue
     }
     const unavailable = await storage.hasItem(
-      `preview-unavailable:${plan.id}:${item.id}`
+      previewUnavailablePrefix(plan.id) + item.id
     )
     const checkpoint = (await previews()).get(previewRoot(plan))
     /* oxlint-disable no-await-in-loop -- the two sizes share one decoded original, so they are encoded in turn */
@@ -370,7 +370,7 @@ async function runImmediateThumbnailsLocked(
       }
     } catch (cause) {
       // One unreadable original must not cost the rest of the import its previews.
-      await storage.setItem(`preview-unavailable:${originals.id}:${item.id}`, {
+      await storage.setItem(previewUnavailablePrefix(originals.id) + item.id, {
         reason: messageOf(cause)
       })
       /* oxlint-enable no-await-in-loop */
@@ -550,7 +550,7 @@ async function runImmediateThumbnailsLocked(
       const affected = new Set(planned.map((row) => row.itemId))
       /* oxlint-disable no-await-in-loop -- one record per affected preview, so each receipt is written before the next read */
       for (const itemId of affected)
-        await storage.setItem(`preview-unavailable:${originals.id}:${itemId}`, {
+        await storage.setItem(previewUnavailablePrefix(originals.id) + itemId, {
           reason: messageOf(cause)
         })
       /* oxlint-enable no-await-in-loop */

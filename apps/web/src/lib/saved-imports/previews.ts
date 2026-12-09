@@ -1,7 +1,7 @@
 import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
-import { readStoredCheckpoint } from '@sozos/persist'
+import { previewId, readStoredCheckpoint } from '@sozos/persist'
 import { previewStorage } from '../thumbnail-jobs'
 
 /**
@@ -55,7 +55,7 @@ export function previewEvidence(
         const separate = previewStorage(storage)
         /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
         for (const key of previewKeys) {
-          const childId = key.slice('preview:transfer:'.length)
+          const childId = previewId(key)
           try {
             const child = await readStoredCheckpoint(separate, childId)
             if (child) read.push(child)

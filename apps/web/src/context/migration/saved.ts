@@ -7,6 +7,7 @@ import {
 import {
   createTransferStorage,
   isFinishedReview,
+  previewConsentKey,
   readStoredCheckpoint
 } from '@sozos/persist'
 import { compactFinishedImports } from '@/lib/saved-imports'
@@ -132,7 +133,7 @@ export function useSavedImports(options: {
               if (checkpoint.status !== ExecutionStatus.Completed)
                 found.push(checkpoint)
               else if (
-                await storage.hasItem(`preview-consent:${checkpoint.jobId}`)
+                await storage.hasItem(previewConsentKey(checkpoint.jobId))
               ) {
                 const states = await readPreviewStates(storage, checkpoint.plan)
                 if (

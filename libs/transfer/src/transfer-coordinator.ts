@@ -4,6 +4,7 @@ import {
   readStoredCheckpoint,
   isFinishedReview,
   parseTransferPlan,
+  reviewFinishedKey,
   writeStoredCheckpoint
 } from '@sozos/persist'
 import {
@@ -725,7 +726,7 @@ export class TransferCoordinator {
         throw new Error('Unresolved files still need review before finishing')
       held.assertHeld()
       if (held.lost.aborted) throw new Error('Transfer lease lost')
-      await this.storage.setItem(`review-finished:${reviewed.id}`, {
+      await this.storage.setItem(reviewFinishedKey(reviewed.id), {
         version: 1,
         jobId: reviewed.id
       })

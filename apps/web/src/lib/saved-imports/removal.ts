@@ -3,7 +3,12 @@ import type { Storage } from 'unstorage'
 import { messageOf, type TransferCheckpoint } from '@sozos/contracts'
 import {
   headerKey,
+  isPreviewKey,
   itemPrefix,
+  previewId,
+  previewConsentKey,
+  previewUnavailablePrefix,
+  reviewFinishedKey,
   planKey,
   readStoredCheckpoint,
   removeStoredCheckpoint
@@ -12,7 +17,12 @@ import { browserJobLease } from '@sozos/transfer'
 import { previewStorage, readPreviewStates } from '../thumbnail-jobs'
 import { nothingUnresolved, terminal } from './record'
 import { previewEvidence, previewRoots } from './previews'
-import { describeSavedImport } from './row'
+import {
+  describeSavedImport,
+  NO_REMOVAL,
+  RemovalAction,
+  type Removal
+} from './row'
 
 /**
  * The four routes a record leaves by, and the proof each one must pass first.
@@ -45,16 +55,14 @@ export async function discardUnreadableImport(
       id,
       previewEvidence(
         storage,
-        (await storage.getKeys()).filter((key) =>
-          key.startsWith('preview:transfer:')
-        )
+        (await storage.getKeys()).filter((key) => isPreviewKey(key))
       )
     )
     if (row) {
       const removal = row.removal
-      if (removal.kind !== 'discard')
+      if (removal.kind !== RemovalAction.Discard)
         throw new Error(
-          removal.kind === 'none' && removal.why === 'undescribed'
+          removal.kind === 'none' && removal.why === NO_REMOVAL.Undescribed
             ? 'This record could not be described. Reload the saved imports and try again'
             : 'This record can be read. Cancel it or forget it instead of removing it unread'
         )
@@ -74,9 +82,9 @@ export async function discardUnreadableImport(
         key === headerKey(id) ||
         key === planKey(id) ||
         key.startsWith(prefix) ||
-        key === `preview-consent:${id}` ||
-        key === `review-finished:${id}` ||
-        key.startsWith(`preview-unavailable:${id}:`)
+        key === previewConsentKey(id) ||
+        key === reviewFinishedKey(id) ||
+        key.startsWith(previewUnavailablePrefix(id))
       )
         await storage.removeItem(key)
     }
@@ -102,9 +110,9 @@ export async function removable(
   const children: string[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
   for (const key of (await storage.getKeys()).filter((entry) =>
-    entry.startsWith('preview:transfer:')
+    isPreviewKey(entry)
   )) {
-    const childId = key.slice('preview:transfer:'.length)
+    const childId = previewId(key)
     let child: TransferCheckpoint | null
     try {
       child = await readStoredCheckpoint(separate, childId)
@@ -127,7 +135,7 @@ export async function removable(
   /* oxlint-enable no-await-in-loop */
   if (
     checkpoint.plan.mechanism === 'bytes' &&
-    (await storage.hasItem(`preview-consent:${checkpoint.jobId}`))
+    (await storage.hasItem(previewConsentKey(checkpoint.jobId)))
   ) {
     const previews = await readPreviewStates(storage, checkpoint.plan)
     if (
@@ -164,10 +172,10 @@ export async function removeJournal(
   /* oxlint-enable no-await-in-loop */
   /* oxlint-disable no-await-in-loop -- one preview read per item, so an unreadable one is marked */
   for (const item of checkpoint.plan.items)
-    await storage.removeItem(`preview-unavailable:${id}:${item.id}`)
+    await storage.removeItem(previewUnavailablePrefix(id) + item.id)
   /* oxlint-enable no-await-in-loop */
-  await storage.removeItem(`preview-consent:${id}`)
-  await storage.removeItem(`review-finished:${id}`)
+  await storage.removeItem(previewConsentKey(id))
+  await storage.removeItem(reviewFinishedKey(id))
 }
 
 /** Cancel only work whose journal proves no unfinished file was ever written. */
@@ -191,9 +199,9 @@ export async function cancelSavedImport(
     const children: string[] = []
     /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
     for (const key of (await storage.getKeys()).filter((entry) =>
-      entry.startsWith('preview:transfer:')
+      isPreviewKey(entry)
     )) {
-      const childId = key.slice('preview:transfer:'.length)
+      const childId = previewId(key)
       const child = await readStoredCheckpoint(separate, childId)
       if (!child || !roots.has(child.plan.source.root)) continue
       if (!(await terminal(storage, child)) && !nothingUnresolved(child))
@@ -228,28 +236,31 @@ export async function forgetSavedImport(
   })
 }
 
+/** What each route is called while it runs, so a report reads as a sentence. */
+const DOING: Record<Removal, string> = {
+  [RemovalAction.Cancel]: 'cancelling',
+  [RemovalAction.Discard]: 'discarding',
+  [RemovalAction.Forget]: 'forgetting'
+}
+
 /** Which removal a row asked for, applied under the lease that owns it. */
 export async function removeSavedImport(
   storage: Storage,
   id: string,
-  action: 'cancel' | 'discard' | 'forget'
+  action: Removal
 ): Promise<void> {
   // Every removal in the app arrives here, so this is where a record leaving the
   // browser is written down once, with the route that took it.
-  const doing = {
-    cancel: 'cancelling',
-    discard: 'discarding',
-    forget: 'forgetting'
-  }[action]
+  const doing = DOING[action]
   try {
     switch (action) {
-      case 'cancel':
+      case RemovalAction.Cancel:
         await cancelSavedImport(storage, id)
         break
-      case 'discard':
+      case RemovalAction.Discard:
         await discardUnreadableImport(storage, id)
         break
-      case 'forget':
+      case RemovalAction.Forget:
         await forgetSavedImport(storage, id)
         break
     }

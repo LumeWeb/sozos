@@ -1,9 +1,16 @@
-import type {
-  NoRemoval,
-  SavedImportProgress,
-  SavedImportRow,
-  SavedImportRemoval
-} from './index'
+import {
+  HOLDS,
+  PROGRESS,
+  RemovalAction,
+  type NoRemoval,
+  type SavedImportProgress,
+  type Removal,
+  type SavedImportRemoval,
+  type SavedImportRow
+} from './row'
+
+export { RemovalAction } from './row'
+export type { Removal } from './row'
 
 /**
  * What a saved import's row says, and what removing it would say.
@@ -30,13 +37,17 @@ const FILES_HEADING: Record<SavedImportProgress, string> = {
 /** The heading a record earns: what it is, not what state it is in. */
 export function savedImportHeading(row: SavedImportRow): string {
   if (row.progress === null) return UNREADABLE_HEADING
-  if (row.holds === 'objects')
-    return row.progress === 'complete'
+  if (row.holds === HOLDS.Objects)
+    return row.progress === PROGRESS.Complete
       ? 'A record Sozos can’t resume'
       : 'A copy of stored objects stopped part-way'
   // A finished review that confirmed nothing leaves the import incomplete; a record
   // that lists no files at all never had anything to confirm.
-  if (row.progress === 'complete' && row.fileCount && row.confirmed === 0)
+  if (
+    row.progress === PROGRESS.Complete &&
+    row.fileCount &&
+    row.confirmed === 0
+  )
     return 'Review finished'
   return FILES_HEADING[row.progress]
 }
@@ -54,14 +65,14 @@ export function savedImportNote(row: SavedImportRow): string[] {
     return [
       // A record that reads and could not be described is not offered for removal:
       // it still holds the only account of what it copied.
-      row.removal.kind === 'discard'
+      row.removal.kind === RemovalAction.Discard
         ? 'Sozos can’t read this record, so it can’t check whether a file was left unfinished. It can be removed from this browser; nothing in Sia or your drive changes.'
         : 'Sozos could not describe this record this time. Reload the saved imports to read it again; nothing in Sia or your drive changes.',
       ...(row.reason ? [`Reason: ${row.reason}`] : [])
     ]
-  if (row.holds === 'objects')
+  if (row.holds === HOLDS.Objects)
     return [
-      row.progress === 'complete'
+      row.progress === PROGRESS.Complete
         ? 'This record points at objects the destination already holds rather than copying files, so there is nothing here to resume. It can be removed from this browser; nothing in Sia or your drive changes.'
         : 'This record points at objects the destination may not have pinned yet, and this screen cannot resume that copy. Removing the record removes the only list of what is left.'
     ]
@@ -76,8 +87,8 @@ export function savedImportNote(row: SavedImportRow): string[] {
       ]
     case 'stopped':
       return [stoppedNote(row)]
-    case 'complete':
-    case 'previews-pending':
+    case PROGRESS.Complete:
+    case PROGRESS.PreviewsPending:
       return []
   }
 }
@@ -85,7 +96,7 @@ export function savedImportNote(row: SavedImportRow): string[] {
 /** What is holding a stopped copy here, said in the terms of its own blocker. */
 function stoppedNote(row: SavedImportRow): string {
   const removal = row.removal
-  if (removal.kind === 'cancel')
+  if (removal.kind === RemovalAction.Cancel)
     return row.confirmed > 0
       ? `${row.confirmed} of ${row.fileCount ?? 0} files are already confirmed in Sia. The rest never started.`
       : 'No files here were written yet.'
@@ -103,15 +114,8 @@ function stoppedNote(row: SavedImportRow): string {
   }
 }
 
-/** Which of the three removals a row offers. */
-export enum RemovalAction {
-  Cancel = 'cancel',
-  Discard = 'discard',
-  Forget = 'forget'
-}
-
 /** Everything a row can be asked to do, resume included. */
-export type RowAction = RemovalAction | 'resume'
+export type RowAction = RemovalAction
 
 export interface RowButton {
   action: RowAction
@@ -132,7 +136,7 @@ export function rowButtons(row: SavedImportRow): RowButton[] {
     buttons.push({
       action: 'resume',
       label:
-        row.progress === 'previews-pending'
+        row.progress === PROGRESS.PreviewsPending
           ? 'Continue previews'
           : 'Continue import',
       ariaLabel: `Continue ${row.id}`
@@ -186,10 +190,7 @@ export interface RemovalCopy {
  * case has to say what is already confirmed, and forgetting is the only one that
  * costs the change hints a later import would have used.
  */
-export function removalCopy(
-  action: RemovalAction,
-  row: SavedImportRow
-): RemovalCopy {
+export function removalCopy(action: Removal, row: SavedImportRow): RemovalCopy {
   switch (action) {
     case RemovalAction.Discard:
       return discardCopy(row)
@@ -230,7 +231,7 @@ function discardCopy(row: SavedImportRow): RemovalCopy {
   return {
     title: 'Remove this record?',
     body: [
-      row.progress === 'complete'
+      row.progress === PROGRESS.Complete
         ? 'This record lists objects the destination already holds, so it holds no unfinished file to check.'
         : 'This record lists objects the destination may not have pinned. Removing it removes the only list of what is left.',
       'Nothing in Sia or your cloud drive is deleted or changed.'
