@@ -6,7 +6,7 @@ import {
   savedImportHeading,
   savedImportNote,
   RemovalAction
-} from '@/lib/saved-import-copy'
+} from '@/lib/saved-imports/copy'
 
 /**
  * One record, the states it can be in, and what each one says.

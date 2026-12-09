@@ -30,7 +30,7 @@ import {
   savedImportNote,
   type RemovalAction,
   type RowAction
-} from '@/lib/saved-import-copy'
+} from '@/lib/saved-imports/copy'
 
 /**
  * What this browser still owes somebody: the imports it has not finished, the

@@ -3,7 +3,7 @@ import type {
   SavedImportProgress,
   SavedImportRow,
   SavedImportRemoval
-} from './saved-imports'
+} from './index'
 
 /**
  * What a saved import's row says, and what removing it would say.
