@@ -22,6 +22,7 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 import {
   checkpoint,
   imageCheckpoint,
+  partlyFinished,
   previewOf,
   recording,
   referenceCheckpoint,
@@ -227,6 +228,42 @@ it('compacts a finished import into the confirmations it earned, then forgets th
     ])
     // Nothing is listed afterwards: a finished import is no longer a record.
     expect(await listSavedImports(storage)).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('re-reads a record’s own previews after it takes the lock', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('done'))
+    // Preview generation writes its journal under its own lease, so a journal can
+    // land after the pass listed the store and before the record's lock is taken. A
+    // snapshot from before the lock cannot say what is there now.
+    const late = previewOf('done', partlyFinished('done'))
+    let listings = 0
+    const counted = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key !== 'getKeys') return Reflect.get(object, key, receiver)
+        return async (...args: unknown[]) => {
+          const keys = await (
+            object.getKeys as (...a: unknown[]) => Promise<string[]>
+          )(...args)
+          listings += 1
+          if (listings === 1) {
+            await writeFixture(previewStorage(storage), late)
+            return keys
+          }
+          return keys
+        }
+      }
+    }) as typeof storage
+
+    expect(await compactFinishedImports(counted)).toEqual(['done'])
+    expect(await storage.hasItem('transfer:done')).toBe(true)
+    expect(await storage.hasItem(previewKey(late.plan.id))).toBe(true)
   } finally {
     restore()
     await storage.dispose()

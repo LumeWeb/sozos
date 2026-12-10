@@ -7,6 +7,9 @@ import {
   OUTCOME
 } from '@sozos/contracts'
 import {
+  isPreviewKey,
+  previewId,
+  previewNames,
   RECORD_PREFIX,
   recordIdOf,
   headerKey,
@@ -92,11 +95,9 @@ async function runPass(storage: Storage): Promise<string[]> {
   let cleared = 0
   let deferred = 0
   let failed = 0
-  const allKeys = await storage.getKeys()
-  const keys = allKeys.filter((key) => key.startsWith(RECORD_PREFIX))
-  // One pass reads the preview journal once: the records it judges came from the same
-  // listing, so scanning the journal again for each of them costs records × journals.
-  const index = await readPreviewIndex(storage, allKeys)
+  const keys = (await storage.getKeys()).filter((key) =>
+    key.startsWith(RECORD_PREFIX)
+  )
   /* oxlint-disable no-await-in-loop -- one job at a time: each is re-read and deleted under its own lock */
   for (const key of keys) {
     const id = recordIdOf(key)
@@ -157,7 +158,19 @@ async function runPass(storage: Storage): Promise<string[]> {
           return
         }
         if (!(await terminal(storage, checkpoint))) return
-        const check = await removable(storage, checkpoint, index)
+        // Preview generation writes under its own lease, so a journal can land after
+        // this pass listed the store and before this record's lock is taken. Evidence
+        // from before the lock cannot say what a preview holds now, so the record's
+        // own journals are read once more inside it — its own, because another
+        // record's journal says nothing about this one.
+        const now = await storage.getKeys()
+        const own = await readPreviewIndex(
+          storage,
+          now.filter(
+            (entry) => isPreviewKey(entry) && previewNames(id, previewId(entry))
+          )
+        )
+        const check = await removable(storage, checkpoint, own)
         if (!check.ok) {
           log.debug('compaction keeps {id}: {reason}', {
             id,
