@@ -10,6 +10,7 @@
  * point. A header can lag its items; it cannot lead them.
  */
 import type { Storage } from 'unstorage'
+import { RECORD_PREFIX } from './keys'
 import {
   ItemState as State,
   messageOf,
@@ -46,7 +47,7 @@ const MUTABLE_KEYS = [
 const STATUSES = Object.values(ExecutionStatus)
 /** The header key stays the only `transfer:` prefixed key, so existing
  * prefix scans (saved imports, thumbnails) keep seeing exactly one per job. */
-export const headerKey = (id: string): string => `transfer:${id}`
+export const headerKey = (id: string): string => `${RECORD_PREFIX}${id}`
 export const planKey = (id: string): string => `transfer-plan:${id}`
 export const itemPrefix = (id: string): string => `transfer-item:${id}:`
 const itemKey = (id: string, index: number): string =>

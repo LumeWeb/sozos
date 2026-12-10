@@ -13,6 +13,9 @@ export { isFinishedReview } from './finished-review'
 export {
   isPreviewKey,
   PREVIEW_PREFIX,
+  previewOwner,
+  RECORD_PREFIX,
+  recordIdOf,
   PREVIEW_ROOT_PREFIX,
   perItemPreviewRoot,
   previewConsentKey,

@@ -7,12 +7,15 @@ import {
   OUTCOME
 } from '@sozos/contracts'
 import {
+  RECORD_PREFIX,
+  recordIdOf,
   headerKey,
   readStoredCheckpoint,
   recordConfirmedCopies,
   type ConfirmedCopy
 } from '@sozos/persist'
 import { browserJobLease } from '@sozos/transfer'
+import { collectOrphanPreviews } from './orphans'
 import { readPreviewIndex } from './previews'
 import { terminal } from './record'
 import { removable, removeJournal } from './removal'
@@ -90,13 +93,13 @@ async function runPass(storage: Storage): Promise<string[]> {
   let deferred = 0
   let failed = 0
   const allKeys = await storage.getKeys()
-  const keys = allKeys.filter((key) => key.startsWith('transfer:'))
+  const keys = allKeys.filter((key) => key.startsWith(RECORD_PREFIX))
   // One pass reads the preview journal once: the records it judges came from the same
   // listing, so scanning the journal again for each of them costs records × journals.
   const index = await readPreviewIndex(storage, allKeys)
   /* oxlint-disable no-await-in-loop -- one job at a time: each is re-read and deleted under its own lock */
   for (const key of keys) {
-    const id = key.slice('transfer:'.length)
+    const id = recordIdOf(key)
     let seen: TransferCheckpoint | null
     try {
       seen = await readStoredCheckpoint(storage, id)
@@ -211,9 +214,26 @@ async function runPass(storage: Storage): Promise<string[]> {
     if (!removed) remaining.push(id)
   }
   /* oxlint-enable no-await-in-loop */
+  // A removal deletes the record before the journals it wrote, so a removal that
+  // stopped between the two leaves evidence nothing can name again. The pass that is
+  // already reading this store collects it.
+  let swept: readonly string[] = []
+  try {
+    swept = await collectOrphanPreviews(storage, await storage.getKeys())
+  } catch (error) {
+    // The records above are the pass's answer, and a store that fails this scan has
+    // not made them wrong.
+    log.debug('compaction could not collect orphaned previews: {message}', {
+      message: messageOf(error)
+    })
+  }
   log.info(
     'compaction removed {cleared} record(s), kept {kept}, deferred {deferred}, and failed on {failed}',
     { cleared, kept: remaining.length, deferred, failed }
   )
+  if (swept.length)
+    log.info('compaction collected {swept} orphaned preview journal(s)', {
+      swept: swept.length
+    })
   return remaining
 }

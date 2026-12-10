@@ -233,6 +233,28 @@ it('compacts a finished import into the confirmations it earned, then forgets th
   }
 })
 
+it('collects a preview journal whose record a removal never got back to', async () => {
+  const logs = recording()
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    // A removal deletes the record before the journals it wrote, so a removal that
+    // stopped between the two leaves evidence no listing can name again.
+    const orphan = previewOf('gone', checkpoint('gone'))
+    await writeFixture(previewStorage(storage), orphan)
+    expect(await compactFinishedImports(storage)).toEqual([])
+    expect(await storage.hasItem(previewKey(orphan.plan.id))).toBe(false)
+    logs.assertLogged({
+      category: 'sozos.persist',
+      level: 'info',
+      message: /collected 1 orphaned preview journal/
+    })
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('never compacts an unfinished import, an unreadable one, or one whose previews are unsettled', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
