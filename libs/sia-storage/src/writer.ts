@@ -458,6 +458,39 @@ export function createPackedWriter<Object extends WritableObject>(
         }
         if (!pending.length) return writes.map((_, index) => outcomes[index]!)
 
+        /**
+         * Gives up on the group before a commit point.
+         *
+         * The SDK registers an object for every `add` that returns, whatever it
+         * took, so a group that has taken a byte count it cannot account for
+         * cannot seal the rest: finalize would hand back an object no file owns,
+         * and its count would fail the whole bin.
+         */
+        const abandon = async (
+          blamed: number,
+          error: string
+        ): Promise<readonly PackedWriteResult[]> => {
+          for (const index of pending) {
+            if (outcomes[index]) continue
+            decided(index, {
+              success: false,
+              effect: 'not-committed',
+              retryable: true,
+              acknowledgedObjectIds: [],
+              error:
+                index === blamed
+                  ? error
+                  : 'Nothing was written for this file: another file in its commit did not match its reviewed size'
+            })
+          }
+          for (const [index, write] of writes.entries()) {
+            if (started.has(index)) continue
+            // oxlint-disable-next-line no-await-in-loop
+            await write.data.cancel(error).catch(() => {})
+          }
+          return writes.map((_, index) => outcomes[index]!)
+        }
+
         const payload = pending.reduce(
           (total, index) => total + writes[index]!.metadata.size,
           0
@@ -536,14 +569,8 @@ export function createPackedWriter<Object extends WritableObject>(
                 'Sia Storage stream did not completely match the reviewed size'
               // oxlint-disable-next-line no-await-in-loop
               await source.settle(mismatch).catch(() => {})
-              decided(index, {
-                success: false,
-                effect: 'not-committed',
-                retryable: true,
-                acknowledgedObjectIds: [],
-                error: mismatch
-              })
-              continue
+              // oxlint-disable-next-line no-await-in-loop
+              return abandon(index, mismatch)
             }
             addMs.set(index, since(addStart))
             carried += write.metadata.size
