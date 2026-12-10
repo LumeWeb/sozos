@@ -226,6 +226,30 @@ it('compacts a finished import into the confirmations it earned, then forgets th
   }
 })
 
+it('does not report a record another tab removed under the pass lock', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('gone'))
+    let reads = 0
+    const vanishing = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key !== 'getItem') return Reflect.get(object, key, receiver)
+        return async (itemKey: string) => {
+          if (itemKey === headerKey('gone') && reads++ > 0) return null
+          return object.getItem(itemKey)
+        }
+      }
+    })
+    const remaining = await compactFinishedImports(vanishing)
+    // It was a record when the pass listed keys and is not one when it holds the lock,
+    // so publishing it would tell a person about an import that has already left.
+    expect(remaining).toEqual([])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
 it('never compacts an unfinished import, an unreadable one, or one whose previews are unsettled', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
