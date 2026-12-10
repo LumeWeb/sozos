@@ -256,6 +256,46 @@ it('does not report a record another tab removed under the pass lock', async () 
     await storage.dispose()
   }
 })
+it('reads each preview journal once for a whole pass', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, checkpoint('first'))
+    await writeFixture(storage, checkpoint('second'))
+    for (const [id, root] of [
+      ['child-a', 'preview:first:a'],
+      ['child-b', 'preview:second:b']
+    ])
+      await writeFixture(previewStorage(storage), {
+        ...checkpoint(id!),
+        plan: {
+          ...checkpoint(id!).plan,
+          source: { ...checkpoint(id!).plan.source, root: root! }
+        }
+      })
+    const previewReads: string[] = []
+    const counted = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key !== 'getItem') return Reflect.get(object, key, receiver)
+        return async (itemKey: string) => {
+          if (itemKey.startsWith('preview:transfer:'))
+            previewReads.push(itemKey)
+          return object.getItem(itemKey)
+        }
+      }
+    })
+    await compactFinishedImports(counted)
+    // Two records, two journals, and each journal read once for the pass: a pass that
+    // rescans the journal per record costs records × journals on every mount.
+    expect(previewReads.sort()).toEqual([
+      'preview:transfer:child-a',
+      'preview:transfer:child-b'
+    ])
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
 it('never compacts an unfinished import, an unreadable one, or one whose previews are unsettled', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

@@ -112,8 +112,8 @@ async function runPass(storage: Storage): Promise<string[]> {
     try {
       finished = await terminal(storage, seen)
     } catch (error) {
-      // A record whose finishedness cannot be answered is not finished, and one
-      // failed read is no reason to end the pass and lose every record after it.
+      // A record whose finishedness cannot be answered is not finished, and one failed
+      // read is no reason to end the pass and lose every record after it.
       log.warning('compaction cannot judge {id}: {message}', {
         id,
         message: messageOf(error)
