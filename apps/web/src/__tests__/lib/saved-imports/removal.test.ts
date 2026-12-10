@@ -636,6 +636,25 @@ it('discards the preview journals a record leaves with the rest of it', async ()
   }
 })
 
+it('refuses to cancel while its own preview journal will not read', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, partlyFinished('partial'))
+    // A preview that will not read cannot prove it holds no unresolved write, so
+    // cancelling would remove the only record of what it might still be writing.
+    await storage.setItem('preview:transfer:preview:partial', { corrupt: true })
+    await expect(cancelSavedImport(storage, 'partial')).rejects.toThrow(
+      /different version/i
+    )
+    expect(await storage.hasItem('transfer:partial')).toBe(true)
+    expect(await storage.hasItem('preview:transfer:preview:partial')).toBe(true)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
 it('leaves a record whose id begins with this one’s id untouched', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

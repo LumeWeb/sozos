@@ -213,6 +213,10 @@ export async function cancelSavedImport(
         'This import already finished. Forget the local record instead of cancelling it'
       )
     const index = await readPreviewIndex(storage, await storage.getKeys())
+    // A preview that will not read cannot prove it holds no unresolved write, so it
+    // refuses this route exactly as it refuses forgetting one.
+    const unreadable = unreadablePreview(index, id)
+    if (unreadable !== null) throw new Error(unreadable)
     const children: string[] = []
     /* oxlint-disable no-await-in-loop -- one preview at a time, so an unfinished one is named before the next is asked */
     for (const preview of ownedPreviews(index, checkpoint)) {
