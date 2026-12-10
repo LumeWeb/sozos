@@ -27,7 +27,17 @@ export interface StoredPreview {
 }
 
 /**
- * Every preview record this store holds, read once, and the first read that failed.
+ * Preview evidence, read by whichever row first asks for it.
+ *
+ * A listing may hold no record that needs a preview at all — an object copy has no
+ * previews, and a copy that cannot be cancelled never asks about them — so the journal
+ * is composed on demand. It is the same read for every row, because the answer is the
+ * same and a second scan would be a second answer.
+ */
+export type PreviewIndexSource = () => Promise<PreviewIndex>
+
+/**
+ * Every preview record this store holds, read once, and every read that failed.
  *
  * The keys are listed by the caller, so a store that cannot name what it holds fails
  * before a record is described rather than leaving every row reading an empty journal.
@@ -77,6 +87,14 @@ export async function readPreviewIndex(
   }
   /* oxlint-enable no-await-in-loop */
   return { records, unreadable }
+}
+
+export function lazyPreviewIndex(
+  storage: Storage,
+  keys: readonly string[]
+): PreviewIndexSource {
+  let pending: Promise<PreviewIndex> | undefined
+  return () => (pending ??= readPreviewIndex(storage, keys))
 }
 
 /**

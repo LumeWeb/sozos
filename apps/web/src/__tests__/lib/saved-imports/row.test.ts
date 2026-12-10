@@ -292,6 +292,33 @@ it('does not treat another job with an overlapping identifier as a linked previe
   }
 })
 
+it('reads no preview journal for a listing whose rows never ask about previews', async () => {
+  const storage = await createTransferStorage('test')
+  try {
+    // An object copy has no previews, so composing the journal for its row is a read
+    // that no row can use.
+    await writeFixture(storage, referenceCheckpoint('objects'))
+    await writeFixture(
+      previewStorage(storage),
+      previewOf('objects', checkpoint('objects'))
+    )
+    const previewReads: string[] = []
+    const counted = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key !== 'getItem') return Reflect.get(object, key, receiver)
+        return async (itemKey: string) => {
+          if (itemKey.startsWith('preview:')) previewReads.push(itemKey)
+          return object.getItem(itemKey)
+        }
+      }
+    })
+    expect(await listSavedImports(counted)).toHaveLength(1)
+    expect(previewReads).toEqual([])
+  } finally {
+    await storage.dispose()
+  }
+})
+
 it('leaves an id it cannot attribute out of a record’s row', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')

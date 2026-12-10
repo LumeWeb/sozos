@@ -23,6 +23,7 @@ import { browserJobLease } from '@sozos/transfer'
 import { previewStorage, readPreviewStates } from '../thumbnail-jobs'
 import { nothingUnresolved, terminal } from './record'
 import {
+  lazyPreviewIndex,
   ownedPreviews,
   readPreviewIndex,
   unreadablePreview,
@@ -64,7 +65,7 @@ export async function discardUnreadableImport(
     const row = await describeSavedImport(
       storage,
       id,
-      await readPreviewIndex(storage, await storage.getKeys())
+      lazyPreviewIndex(storage, await storage.getKeys())
     )
     if (row) {
       const removal = row.removal

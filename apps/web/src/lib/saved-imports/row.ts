@@ -7,7 +7,7 @@ import {
   type TransferCheckpoint
 } from '@sozos/contracts'
 import { itemOutcome } from '@sozos/transfer'
-import { previewConsentKey } from '@sozos/persist'
+import { previewConsentKey, RECORD_PREFIX, recordIdOf } from '@sozos/persist'
 import { PreviewStatus, readPreviewStates } from '../thumbnail-jobs'
 import {
   nothingUnresolved,
@@ -16,10 +16,10 @@ import {
   type SavedImportRead
 } from './record'
 import {
+  lazyPreviewIndex,
   ownedPreviews,
-  readPreviewIndex,
   unreadablePreview,
-  type PreviewIndex
+  type PreviewIndexSource
 } from './previews'
 
 /** What this browser holds, and what it did with it. */
@@ -188,17 +188,18 @@ function progressOf(
 async function fileRow(
   storage: Storage,
   checkpoint: TransferCheckpoint & { plan: ByteTransferPlan },
-  index: PreviewIndex
+  previews: PreviewIndexSource
 ): Promise<SavedImportRow> {
   const id = checkpoint.jobId
   const done = await terminal(storage, checkpoint)
   let progress = progressOf(checkpoint, done)
   const previewConsent = done && (await storage.hasItem(previewConsentKey(id)))
-  const children = ownedPreviews(index, checkpoint)
   let canCancel = !done
   let why: NoRemoval = NO_REMOVAL.UnresolvedFile
   if (canCancel && !nothingUnresolved(checkpoint)) canCancel = false
   if (canCancel) {
+    const index = await previews()
+    const children = ownedPreviews(index, checkpoint)
     const unsafe = await Promise.all(
       children.map(
         async (child) =>
@@ -215,6 +216,8 @@ async function fileRow(
     }
   }
   if (done) {
+    const index = await previews()
+    const children = ownedPreviews(index, checkpoint)
     if (unreadablePreview(index, id) !== null)
       progress = PROGRESS.PreviewsUnresolved
     else if (
@@ -236,8 +239,8 @@ async function fileRow(
   }
   if (progress === PROGRESS.Complete && previewConsent) {
     try {
-      const previews = await readPreviewStates(storage, checkpoint.plan)
-      const values = Object.values(previews).flatMap((sizes) =>
+      const states = await readPreviewStates(storage, checkpoint.plan)
+      const values = Object.values(states).flatMap((sizes) =>
         Object.values(sizes)
       )
       if (values.includes(PreviewStatus.NeedsChecking))
@@ -325,7 +328,7 @@ function removalFor(state: Judgement): SavedImportRemoval {
 export async function describeSavedImport(
   storage: Storage,
   id: string,
-  index: PreviewIndex
+  previews: PreviewIndexSource
 ): Promise<SavedImportRow | null> {
   let read: SavedImportRead
   try {
@@ -366,7 +369,7 @@ export async function describeSavedImport(
     return objectRow(id, finished)
   }
   try {
-    return await fileRow(storage, read.checkpoint, index)
+    return await fileRow(storage, read.checkpoint, previews)
   } catch (error) {
     // The record read, so what it holds is knowable; the row that describes it is
     // not. The list is read again on the next visit, so this is a state a reload
@@ -387,16 +390,14 @@ export async function listSavedImports(
   storage: Storage
 ): Promise<SavedImportRow[]> {
   const allKeys = await storage.getKeys()
-  const keys = allKeys.filter((key) => key.startsWith('transfer:'))
-  const index = await readPreviewIndex(storage, allKeys)
+  const keys = allKeys.filter((key) => key.startsWith(RECORD_PREFIX))
+  // One read for the whole listing, and only if a row needs it: the same answer for
+  // every row means a second scan would be a second answer.
+  const previews = lazyPreviewIndex(storage, allKeys)
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
   for (const key of keys) {
-    const row = await describeSavedImport(
-      storage,
-      key.slice('transfer:'.length),
-      index
-    )
+    const row = await describeSavedImport(storage, recordIdOf(key), previews)
     // A record that left between the key list and its own read is not an import
     // this browser holds, so it gets no row.
     if (row) rows.push(row)
