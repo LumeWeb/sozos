@@ -105,7 +105,20 @@ async function runPass(storage: Storage): Promise<string[]> {
       log.debug('compaction found {id} gone before it judged it', { id })
       continue
     }
-    if (!(await terminal(storage, seen))) {
+    let finished: boolean
+    try {
+      finished = await terminal(storage, seen)
+    } catch (error) {
+      // A record whose finishedness cannot be answered is not finished, and one
+      // failed read is no reason to end the pass and lose every record after it.
+      log.warning('compaction cannot judge {id}: {message}', {
+        id,
+        message: messageOf(error)
+      })
+      remaining.push(id)
+      continue
+    }
+    if (!finished) {
       log.debug('compaction keeps {id}: it is not a finished copy', {
         id,
         status: seen.status,

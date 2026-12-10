@@ -5,7 +5,12 @@ import {
   createTransferStorage,
   headerKey
 } from '@sozos/persist'
-import { ItemState } from '@sozos/contracts'
+import {
+  ExecutionStatus,
+  ItemState,
+  NOT_COMMITTED,
+  OUTCOME
+} from '@sozos/contracts'
 import { browserJobLease } from '@sozos/transfer'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
 import { compactFinishedImports, listSavedImports } from '@/lib/saved-imports'
@@ -146,6 +151,48 @@ it('never compacts an unfinished import, an unreadable one, or one whose preview
   }
 })
 
+it('keeps the pass going when a record cannot say whether it finished', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    // A record whose finishedness needs the review marker: a completed header needs no
+    // read, so only this shape reaches the marker the store is about to refuse.
+    const unmarked = checkpoint('failing')
+    unmarked.status = ExecutionStatus.Paused
+    unmarked.progress.completedCount = 0
+    unmarked.progress.skippedCount = 1
+    unmarked.progress.bytesTransferred = 0
+    unmarked.lastCompletedIndex = -1
+    unmarked.plan.items[0]!.state = ItemState.Skipped
+    unmarked.plan.items[0]!.outcome = {
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.collisionSkipped
+    }
+    await writeFixture(storage, unmarked)
+    await storage.setItem('review-finished:failing', {
+      version: 1,
+      jobId: 'failing'
+    })
+    await writeFixture(storage, checkpoint('passing'))
+    const failing = new Proxy(storage, {
+      get(object, key, receiver) {
+        if (key !== 'getItem') return Reflect.get(object, key, receiver)
+        return async (itemKey: string) => {
+          if (itemKey === 'review-finished:failing')
+            throw new Error('the store went away')
+          return object.getItem(itemKey)
+        }
+      }
+    })
+    const remaining = await compactFinishedImports(failing)
+    // The record that could not be judged stays listed; the one after it is compacted.
+    expect(remaining).toEqual(['failing'])
+    expect(await storage.hasItem('transfer:passing')).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
 it('leaves a finished import untouched while another tab holds its lease', async () => {
   const restore = installTestLocks()
   const storage = await createTransferStorage('test')
