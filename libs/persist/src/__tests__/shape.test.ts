@@ -21,6 +21,13 @@ it('refuses the preview prefix on its own', () => {
   expect(planId('preview:')).toBe(false)
 })
 
+it('refuses a preview id whose owner segment is empty', () => {
+  // No record is named by such a key, so a journal stored under it would be read and
+  // judged by nothing.
+  expect(planId('preview::item')).toBe(false)
+  expect(planId('preview::item:64')).toBe(false)
+})
+
 it('refuses what is not an id at all', () => {
   expect(planId('')).toBe(false)
   expect(planId(undefined)).toBe(false)

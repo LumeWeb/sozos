@@ -5,6 +5,8 @@
  * Both layers use these functions, so the checkpoint parser and the split record
  * reader accept the same values.
  */
+import { PREVIEW_ROOT_PREFIX } from './keys'
+
 export function text(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
 }
@@ -23,9 +25,10 @@ export function count(value: unknown): value is number {
  * preview's own plan is named by that root, so a separator is allowed only under it.
  */
 export function planId(value: unknown): value is string {
-  return (
-    text(value) &&
-    (value.startsWith('preview:') ? value.length > 'preview:'.length : true) &&
-    (value.startsWith('preview:') || !value.includes(':'))
-  )
+  if (!text(value)) return false
+  if (!value.startsWith(PREVIEW_ROOT_PREFIX)) return !value.includes(':')
+  // The first segment after the preview root names the record, so an empty one names
+  // nothing and no record would ever judge the journal stored under it.
+  const [, owner = ''] = value.split(':')
+  return owner.length > 0
 }
