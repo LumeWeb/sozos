@@ -272,7 +272,31 @@ it('adopts a preview journal stored under a job id', async () => {
       dirty: plan.items.map((_item: unknown, index: number) => index)
     })
     await removeStoredCheckpoint(previews, root)
-    await runImmediateThumbnails(f.storage, f.committed, f.source, f.target)
+    const ops: string[] = []
+    const watched = new Proxy(f.storage, {
+      get(target, prop, receiver) {
+        if (prop === 'removeItem')
+          return async (key: string) => {
+            ops.push(`remove ${key}`)
+            return target.removeItem(key)
+          }
+        if (prop === 'setItem')
+          return async (key: string, value: never) => {
+            ops.push(`set ${key}`)
+            return target.setItem(key, value)
+          }
+        return Reflect.get(target, prop, receiver)
+      }
+    })
+    await runImmediateThumbnails(watched, f.committed, f.source, f.target)
+    // The old record is gone before the new one exists, so an interruption between the
+    // two leaves no journal rather than two a reader cannot choose between.
+    const removal = ops.indexOf(`remove preview:transfer:${legacyId}`)
+    const firstWrite = ops.findIndex((op) =>
+      op.startsWith('set preview:transfer')
+    )
+    expect(removal).toBeGreaterThanOrEqual(0)
+    expect(firstWrite).toBeGreaterThan(removal)
     // The key names the record its previews describe, and the job id it carried is gone.
     expect(await readStoredCheckpoint(previews, root)).toBeTruthy()
     expect(await readStoredCheckpoint(previews, legacyId)).toBeNull()

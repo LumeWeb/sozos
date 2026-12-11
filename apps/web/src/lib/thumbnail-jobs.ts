@@ -127,6 +127,10 @@ async function journalUnderRoot(
   }
   if (found.plan.id === root) return found
   const plan = { ...found.plan, id: root }
+  // The old record goes first: an interruption then leaves no journal, which the next
+  // run rebuilds, rather than two journals for one root, which no reader can choose
+  // between and which blocks the import it belongs to.
+  await removeStoredCheckpoint(storage, found.plan.id)
   await writeStoredCheckpoint(storage, {
     plan,
     status: found.status,
@@ -134,9 +138,7 @@ async function journalUnderRoot(
     dirty: plan.items.map((_item, index) => index),
     savedAt: found.savedAt
   })
-  const moved = { ...found, jobId: root, plan }
-  await removeStoredCheckpoint(storage, found.plan.id)
-  return moved
+  return { ...found, jobId: root, plan }
 }
 
 /** What one preview's last record says it is, in the order the answers settle. */
