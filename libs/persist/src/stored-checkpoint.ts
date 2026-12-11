@@ -257,11 +257,11 @@ export async function readStoredCheckpoint(
       const index = Number(key.slice(prefix.length))
       if (!Number.isSafeInteger(index) || index < 0)
         throw unreadable('Invalid saved import entry')
-      const record = await storage.getItem<unknown>(key)
+      const storedEntry = await storage.getItem<unknown>(key)
       // A plan names every entry it has, and an entry with no record yet is an entry
       // that has not started, not one whose outcome was lost.
-      if (record === null || record === undefined) return null
-      return [index, parseItemRecord(record)] as const
+      if (storedEntry === null || storedEntry === undefined) return null
+      return [index, parseItemRecord(storedEntry)] as const
     })
   )
   const mutations = new Map<number, Record<string, unknown>>(
