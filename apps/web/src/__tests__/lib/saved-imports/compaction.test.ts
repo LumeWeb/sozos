@@ -74,8 +74,9 @@ it('does not publish a record another pass removed while this one read', async (
   expect(removed).toBe(true)
   expect(remaining).toEqual([])
   // Nothing was judged under the lock, so nothing is published: the pass writes no
-  // copy history for a record it never saw.
-  expect(after.filter((key) => !key.startsWith('transfer'))).toEqual([])
+  // copy history for a record it never saw, and it leaves no record behind either.
+  expect(after.filter((key) => key.startsWith('confirmed:'))).toEqual([])
+  expect(after).not.toContain(headerKey('job_a'))
   // A record that left mid-pass is named once, so a report shows why the list and
   // the store disagreed rather than leaving the next reader to guess.
   logs.assertLogged({
