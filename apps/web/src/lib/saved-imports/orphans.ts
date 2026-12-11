@@ -2,6 +2,7 @@ import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import {
   isPreviewKey,
+  PREVIEW_PREFIX,
   previewId,
   previewOwner,
   RECORD_PREFIX,
@@ -37,6 +38,11 @@ export async function collectOrphanPreviews(
       .filter((key) => key.startsWith(RECORD_PREFIX))
       .map((key) => key.slice(RECORD_PREFIX.length))
   )
+  // The journals' own keys, in the namespace the removal sees, so a sweep of many
+  // journals costs one listing rather than one per journal.
+  const previewKeys = keys
+    .filter(isPreviewKey)
+    .map((key) => key.slice(PREVIEW_PREFIX.length))
   const collected: string[] = []
   /* oxlint-disable no-await-in-loop -- one journal at a time: each removal waits for the lease of the record it names */
   for (const key of keys.filter(isPreviewKey)) {
@@ -48,7 +54,11 @@ export async function collectOrphanPreviews(
       // run that holds it may be about to list one, so its evidence stays.
       await browserJobLease.withExclusive(owner, async (held) => {
         held.assertHeld()
-        await removeStoredCheckpoint(previewStorage(storage), stored)
+        await removeStoredCheckpoint(
+          previewStorage(storage),
+          stored,
+          previewKeys
+        )
         collected.push(owner)
         log.info('removed a preview journal {id} whose record is gone', {
           id: stored

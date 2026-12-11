@@ -95,3 +95,30 @@ it('leaves a journal that names no record at all', async () => {
     await storage.dispose()
   }
 })
+
+it('lists the store once for a sweep of many journals', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    for (const id of ['gone-a', 'gone-b', 'gone-c'])
+      await writeFixture(previewStorage(storage), previewOf(id, checkpoint(id)))
+    const keys = await storage.getKeys()
+    let listings = 0
+    const counted = new Proxy(storage, {
+      get(target, prop, receiver) {
+        if (prop !== 'getKeys') return Reflect.get(target, prop, receiver)
+        return async (...args: Parameters<typeof target.getKeys>) => {
+          listings += 1
+          return target.getKeys(...args)
+        }
+      }
+    })
+    expect(await collectOrphanPreviews(counted, keys)).toHaveLength(3)
+    // The keys a removal needs come from the sweep's own listing, not from one per
+    // journal.
+    expect(listings).toBe(0)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})

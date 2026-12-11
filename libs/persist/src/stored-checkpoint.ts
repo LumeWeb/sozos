@@ -288,14 +288,17 @@ export async function readStoredCheckpoint(
 
 export async function removeStoredCheckpoint(
   storage: Storage,
-  id: string
+  id: string,
+  // The keys the caller already listed, in the same storage's own namespace. A sweep
+  // removing many records then reads the store once instead of once per record.
+  keys?: readonly string[]
 ): Promise<void> {
   // The file list goes first, then the item records, and the header last. Stopping
   // part way then leaves a record that refuses to load rather than one whose
   // remaining items compose as unstarted work, and the removal can run again.
   const prefix = itemPrefix(id)
   await storage.removeItem(planKey(id))
-  for (const key of await storage.getKeys())
+  for (const key of keys ?? (await storage.getKeys()))
     if (key.startsWith(prefix)) await storage.removeItem(key)
   await storage.removeItem(headerKey(id))
 }
