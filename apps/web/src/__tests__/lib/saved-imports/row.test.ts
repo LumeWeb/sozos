@@ -389,7 +389,16 @@ it('explains why a record cannot be read and lets it be removed, but only while 
     ).rejects.toThrow(/can be read/)
     expect(await readStoredCheckpoint(storage, 'readable')).toBeTruthy()
 
+    await writeFixture(
+      previewStorage(storage),
+      previewOf('broken', checkpoint('broken'))
+    )
     await readable.discardUnreadableImport(storage, 'broken')
+    // The record's preview journal is reachable only through its own key, so discarding
+    // the record leaves none of it behind.
+    expect(
+      (await storage.getKeys()).filter((key) => key.startsWith('preview:'))
+    ).toEqual([])
     expect(await storage.hasItem('transfer:broken')).toBe(false)
     expect(await storage.hasItem('transfer-plan:broken')).toBe(false)
     expect((await listSavedImports(storage)).map((row) => row.id)).toEqual([

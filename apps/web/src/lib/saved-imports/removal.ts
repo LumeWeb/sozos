@@ -6,6 +6,7 @@ import {
   PlanMechanism
 } from '@sozos/contracts'
 import {
+  PREVIEW_ROOT_PREFIX,
   headerKey,
   isPreviewKey,
   itemPrefix,
@@ -83,8 +84,9 @@ export async function discardUnreadableImport(
       })
     held.assertHeld()
     const prefix = itemPrefix(id)
+    const keys = await storage.getKeys()
     /* oxlint-disable no-await-in-loop -- one store read per key: the rows are built from each answer in turn */
-    for (const key of await storage.getKeys()) {
+    for (const key of keys) {
       if (
         key === headerKey(id) ||
         key === planKey(id) ||
@@ -95,8 +97,24 @@ export async function discardUnreadableImport(
         // A preview journal this record wrote is read on every listing and every
         // pass, and nothing else will ever name the key again.
         (isPreviewKey(key) && previewNames(id, previewId(key)))
-      )
-        await storage.removeItem(key)
+      ) {
+        {
+          await storage.removeItem(key)
+          // A preview journal's file list and item records are reachable only through
+          // its own key, which names the record it describes, so the whole journal goes
+          // with it: left behind, no other route can ever name those keys again. They
+          // are taken from the keys this pass already listed, so a removal does not
+          // rescan the store once per journal.
+          if (isPreviewKey(key)) {
+            const owner = previewId(key)
+            const plan = `${PREVIEW_ROOT_PREFIX}${planKey(owner)}`
+            const items = `${PREVIEW_ROOT_PREFIX}${itemPrefix(owner)}`
+            for (const other of keys)
+              if (other === plan || other.startsWith(items))
+                await storage.removeItem(other)
+          }
+        }
+      }
     }
     /* oxlint-enable no-await-in-loop */
   })
