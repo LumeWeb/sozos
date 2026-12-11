@@ -305,6 +305,11 @@ it('adopts a preview journal stored under a job id', async () => {
     expect(adopted?.plan.items.map((row) => row.id)).toEqual(
       bytes.items.map((row) => row.id)
     )
+    // A moved journal keeps the records it wrote, not the blank entries of the plan
+    // it names.
+    expect(adopted?.plan.items.every((row) => row.receipt?.metadataId)).toBe(
+      true
+    )
     expect(await readStoredCheckpoint(previews, legacyId)).toBeNull()
   } finally {
     await f.close()
