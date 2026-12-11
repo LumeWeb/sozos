@@ -328,11 +328,12 @@ function removalFor(state: Judgement): SavedImportRemoval {
 export async function describeSavedImport(
   storage: Storage,
   id: string,
-  previews: PreviewIndexSource
+  previews: PreviewIndexSource,
+  keys?: readonly string[]
 ): Promise<SavedImportRow | null> {
   let read: SavedImportRead
   try {
-    read = await readSavedImport(storage, id)
+    read = await readSavedImport(storage, id, keys)
   } catch (error) {
     log.warning('saved import {id} cannot be read: {message}', {
       id,
@@ -397,7 +398,12 @@ export async function listSavedImports(
   const rows: SavedImportRow[] = []
   /* oxlint-disable no-await-in-loop -- one saved import at a time: each row is several reads, and the list is built in key order */
   for (const key of keys) {
-    const row = await describeSavedImport(storage, recordIdOf(key), previews)
+    const row = await describeSavedImport(
+      storage,
+      recordIdOf(key),
+      previews,
+      allKeys
+    )
     // A record that left between the key list and its own read is not an import
     // this browser holds, so it gets no row.
     if (row) rows.push(row)

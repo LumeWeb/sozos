@@ -35,9 +35,10 @@ export type SavedImportRead =
 
 export async function readSavedImport(
   storage: Storage,
-  id: string
+  id: string,
+  keys?: readonly string[]
 ): Promise<SavedImportRead> {
-  const checkpoint = await readStoredCheckpoint(storage, id)
+  const checkpoint = await readStoredCheckpoint(storage, id, keys)
   if (!checkpoint) return { kind: 'gone' }
   const plan = checkpoint.plan
   // The other mechanism points at objects the destination already holds. The

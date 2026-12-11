@@ -205,7 +205,11 @@ function progressFor(plan: TransferPlan): TransferProgress {
  * Returns null only when nothing is stored for this job. */
 export async function readStoredCheckpoint(
   storage: Storage,
-  id: string
+  id: string,
+  // The keys the caller already listed. A listing that reads many records then reads
+  // the store once, while the disagreement between a store and its plan is still
+  // caught, which deriving the entry keys from the plan would miss.
+  keys?: readonly string[]
 ): Promise<TransferCheckpoint | null> {
   const header = await storage.getItem<unknown>(headerKey(id))
   if (header === null) return null
@@ -238,7 +242,7 @@ export async function readStoredCheckpoint(
   const plan = structuredClone(stored) as TransferPlan
 
   const prefix = itemPrefix(id)
-  const itemKeys = (await storage.getKeys()).filter((key) =>
+  const itemKeys = (keys ?? (await storage.getKeys())).filter((key) =>
     key.startsWith(prefix)
   )
   // All in flight together: a resumable job can carry thousands of items, and one
