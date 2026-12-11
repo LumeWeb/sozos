@@ -242,23 +242,31 @@ export async function readStoredCheckpoint(
   const plan = structuredClone(stored) as TransferPlan
 
   const prefix = itemPrefix(id)
-  const itemKeys = (keys ?? (await storage.getKeys())).filter((key) =>
-    key.startsWith(prefix)
+  const itemKeys = new Set(
+    (keys ?? (await storage.getKeys())).filter((key) => key.startsWith(prefix))
   )
+  // The plan says how many entries this record has, so an entry written after the
+  // caller listed the store is still read: a snapshot alone would compose a plan from
+  // entries that have since been written, and the record would read as inconsistent.
+  for (let index = 0; index < plan.items.length; index += 1)
+    itemKeys.add(itemKey(id, index))
   // All in flight together: a resumable job can carry thousands of items, and one
   // await per record turns that into one IndexedDB round trip per item.
   const entries = await Promise.all(
-    itemKeys.map(async (key) => {
+    [...itemKeys].map(async (key) => {
       const index = Number(key.slice(prefix.length))
       if (!Number.isSafeInteger(index) || index < 0)
         throw unreadable('Invalid saved import entry')
-      return [
-        index,
-        parseItemRecord(await storage.getItem<unknown>(key))
-      ] as const
+      const record = await storage.getItem<unknown>(key)
+      // A plan names every entry it has, and an entry with no record yet is an entry
+      // that has not started, not one whose outcome was lost.
+      if (record === null || record === undefined) return null
+      return [index, parseItemRecord(record)] as const
     })
   )
-  const mutations = new Map<number, Record<string, unknown>>(entries)
+  const mutations = new Map<number, Record<string, unknown>>(
+    entries.filter((entry) => entry !== null)
+  )
 
   const items = plan.items.map((item, index) => {
     const mutation = mutations.get(index)

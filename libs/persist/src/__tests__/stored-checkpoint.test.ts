@@ -134,6 +134,36 @@ it('treats a missing item record as not started rather than as a lost outcome', 
   expect(loaded?.plan.items[0]?.outcome).toBeUndefined()
 })
 
+it('reads an entry written after the caller listed the store', async () => {
+  const target = await storage()
+  const reviewed = plan()
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Running,
+    plan: reviewed,
+    writePlan: true
+  })
+  const listed = await target.getKeys()
+  // A run commits its entry after the caller listed the store, so a reader that
+  // trusted the snapshot would compose the plan from an entry that no longer holds.
+  const committed = {
+    ...reviewed,
+    items: [
+      {
+        ...reviewed.items[0]!,
+        state: ItemState.Completed,
+        outcome: { kind: OUTCOME.committed }
+      }
+    ]
+  } as TransferPlan
+  await writeStoredCheckpoint(target, {
+    status: ExecutionStatus.Completed,
+    plan: committed,
+    dirty: [0]
+  })
+  const loaded = await readStoredCheckpoint(target, 'job', listed)
+  expect(loaded?.plan.items[0]?.state).toBe(ItemState.Completed)
+})
+
 it('returns null only when nothing at all is stored for the job', async () => {
   const target = await storage()
   expect(await readStoredCheckpoint(target, 'job')).toBeNull()
