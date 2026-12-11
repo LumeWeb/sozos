@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DestinationAccount } from '@sozos/contracts'
 import type { SiaStorageWriter } from '@sozos/sia-storage'
-import { messageOf, ItemState } from '@sozos/contracts'
+import { messageOf } from '@sozos/contracts'
 
 /**
  * What the account the session is bound to can hold.
@@ -16,11 +16,24 @@ export type DestinationSpace =
   | { state: 'ready'; account: DestinationAccount }
   | { state: 'failed'; message: string; account?: DestinationAccount }
 
+/**
+ * The states one reading of an account can be in.
+ *
+ * Its own set: an item's lifecycle state spells four of these five words differently
+ * and means something else by them, so a reading never borrows one of them.
+ */
+const SPACE_STATE = {
+  Idle: 'idle',
+  Checking: 'checking',
+  Ready: 'ready',
+  Failed: 'failed'
+} as const
+
 /** There is no account to read, which is the state before there is a session. */
-const IDLE: DestinationSpace = { state: 'idle' }
+const IDLE: DestinationSpace = { state: SPACE_STATE.Idle }
 
 /** Asked, and not answered yet. */
-const CHECKING: DestinationSpace = { state: 'checking' }
+const CHECKING: DestinationSpace = { state: SPACE_STATE.Checking }
 
 /**
  * The last figures the account answered, if it ever did.
@@ -61,7 +74,7 @@ export function useDestinationAccount(
   // for are what make it a different one, so a render for another reason returns
   // the same value rather than a copy of it.
   const checking = useMemo<DestinationSpace>(
-    () => (held ? { state: 'checking', account: held } : CHECKING),
+    () => (held ? { state: SPACE_STATE.Checking, account: held } : CHECKING),
     [held]
   )
 
@@ -81,7 +94,7 @@ export function useDestinationAccount(
               answered?.state === 'ready' &&
               sameAccount(answered.account, account)
                 ? answered
-                : { state: 'ready', account }
+                : { state: SPACE_STATE.Ready, account }
           }
         })
       },
@@ -95,7 +108,7 @@ export function useDestinationAccount(
           const answered = mine?.space
           const last = mine ? accountOf(mine.space) : null
           if (
-            answered?.state === ItemState.Failed &&
+            answered?.state === SPACE_STATE.Failed &&
             answered.message === message &&
             (answered.account ?? null) === last
           )
@@ -105,7 +118,7 @@ export function useDestinationAccount(
             writer,
             version,
             space: {
-              state: ItemState.Failed,
+              state: SPACE_STATE.Failed,
               message,
               ...(last ? { account: last } : {})
             }
