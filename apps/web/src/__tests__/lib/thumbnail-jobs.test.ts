@@ -12,7 +12,12 @@ import type {
 import { createPackedWriter, SiaStorageWriter } from '@sozos/sia-storage'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
-import { readStoredCheckpoint, writeStoredCheckpoint } from '@sozos/persist'
+import {
+  previewKey,
+  previewRoot,
+  readStoredCheckpoint,
+  writeStoredCheckpoint
+} from '@sozos/persist'
 import {
   previewStorage,
   runImmediateThumbnails,
@@ -203,6 +208,20 @@ async function setup() {
     }
   }
 }
+
+it('stores a preview journal under the root its previews describe', async () => {
+  const f = await setup()
+  try {
+    await runImmediateThumbnails(f.storage, f.committed, f.source, f.target)
+    // A journal that will not read names nothing, so the key it is stored under has to
+    // name the import its previews belong to.
+    expect(
+      await f.storage.hasItem(previewKey(previewRoot(f.committed.id)))
+    ).toBe(true)
+  } finally {
+    await f.close()
+  }
+})
 
 it('puts both preview sizes of one original in a single derivative commit', async () => {
   const f = await setup()

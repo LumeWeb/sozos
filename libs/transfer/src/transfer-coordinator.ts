@@ -1270,7 +1270,10 @@ export class TransferCoordinator {
       file: FileResource,
       preparedAt: number
     ) => Promise<PlannedFileMetadata>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    // The id the record is stored under. A caller that must find the record again by a
+    // name it already knows supplies it; everything else lets the job name itself.
+    id = `job_${crypto.randomUUID()}`
   ): Promise<ByteTransferPlan> {
     if (
       typeof reader.describe !== 'function' ||
@@ -1304,7 +1307,7 @@ export class TransferCoordinator {
       }))
     )
     return (await this.#create({
-      id: `job_${crypto.randomUUID()}`,
+      id,
       source,
       destination,
       mechanism: PlanMechanism.Bytes,

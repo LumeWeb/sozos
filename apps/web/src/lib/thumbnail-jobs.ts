@@ -388,7 +388,9 @@ async function runImmediateThumbnailsLocked(
   const byFileId = new Map(planned.map((row) => [row.file.id, row]))
   const files = planned.map((row) => row.file)
   try {
-    await browserJobLease.withExclusive(root, async () => {
+    // The run takes the lease named by the plan id it stores under, which is this root;
+    // admission is held under its own name so the two are not the same lock.
+    await browserJobLease.withExclusive(`preview:${root}`, async () => {
       // Generated when the packer asks, from the measured copy when it is still
       // cached: the download happens once per original, not once per commit.
       const derivativesFor = async (itemId: string) => {
@@ -526,7 +528,11 @@ async function runImmediateThumbnailsLocked(
             updatedAt: file.modifiedTime!,
             typeBasis: 'reported',
             timeBasis: 'source'
-          })
+          }),
+          undefined,
+          // Stored under the root its previews describe, so a journal that will not
+          // read still names the import it belongs to.
+          root
         ))
       if (transfer.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview checkpoint')
