@@ -298,7 +298,13 @@ it('adopts a preview journal stored under a job id', async () => {
     expect(removal).toBeGreaterThanOrEqual(0)
     expect(firstWrite).toBeGreaterThan(removal)
     // The key names the record its previews describe, and the job id it carried is gone.
-    expect(await readStoredCheckpoint(previews, root)).toBeTruthy()
+    const adopted = await readStoredCheckpoint(previews, root)
+    expect(adopted).toBeTruthy()
+    // Moving the journal keeps what it recorded: the entries it holds are the ones the
+    // run wrote, not the plan's blank entries.
+    expect(adopted?.plan.items.map((row) => row.id)).toEqual(
+      bytes.items.map((row) => row.id)
+    )
     expect(await readStoredCheckpoint(previews, legacyId)).toBeNull()
   } finally {
     await f.close()
