@@ -206,6 +206,35 @@ it('owns a preview journal whose key carries a generated job id', async () => {
   }
 })
 
+it('owns a preview journal an older build wrote one item at a time', async () => {
+  const storage = await createTransferStorage('test')
+  try {
+    const partial = partlyFinished('partial')
+    await writeFixture(storage, partial)
+    const preview = previewStoredAs('partial', partial, 'job_71c2')
+    preview.plan.source.root = 'preview:partial:item:64'
+    preview.status = ExecutionStatus.NeedsReconciliation
+    preview.progress = {
+      ...preview.progress,
+      completedCount: 0,
+      failedCount: 0,
+      unknownCount: 1,
+      bytesTransferred: 0
+    }
+    preview.lastCompletedIndex = -1
+    preview.plan.items[0]!.state = ItemState.Failed
+    preview.plan.items[0]!.outcome = { kind: OUTCOME.unknown }
+    await writeFixture(previewStorage(storage), preview)
+    // The per-item and per-size roots an older build wrote are still this record's,
+    // so an unsettled one keeps it from leaving.
+    expect((await listSavedImports(storage))[0]).toMatchObject({
+      removal: { kind: 'none', why: 'preview-checking' }
+    })
+  } finally {
+    await storage.dispose()
+  }
+})
+
 it('reads each preview record once for a whole listing', async () => {
   const storage = await createTransferStorage('test')
   try {
