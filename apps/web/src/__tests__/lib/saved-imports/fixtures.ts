@@ -72,6 +72,21 @@ export function previewOf(
   return child
 }
 
+/**
+ * A preview journal as the build writes one: its plan carries a generated job id, and
+ * only its source root names the record its previews describe.
+ */
+export function previewStoredAs(
+  ownerId: string,
+  record: TransferCheckpoint,
+  jobId: string
+): ByteCheckpoint {
+  const preview = previewOf(ownerId, record)
+  preview.jobId = jobId
+  preview.plan.id = jobId
+  return preview
+}
+
 type ByteCheckpoint = TransferCheckpoint & { plan: ByteTransferPlan }
 
 export function checkpoint(id: string): ByteCheckpoint {

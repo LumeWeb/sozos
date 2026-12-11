@@ -90,9 +90,15 @@ export function ownedPreviews(
   index: PreviewIndex,
   checkpoint: TransferCheckpoint
 ): readonly StoredPreview[] {
-  return index.records.filter((record) =>
-    previewNames(checkpoint.plan.id, record.id)
-  )
+  const recordId = checkpoint.plan.id
+  const root = `preview:${recordId}`
+  return index.records.filter((record) => {
+    // The journal names the record it describes in its own source root; the key it is
+    // stored under carries a generated job id, so the root is what decides ownership.
+    const named = record.checkpoint.plan.source.root
+    if (named === root || named.startsWith(`${root}:`)) return true
+    return previewNames(recordId, record.id)
+  })
 }
 
 /**
