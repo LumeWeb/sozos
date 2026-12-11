@@ -2,7 +2,7 @@ import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import {
   isPreviewKey,
-  PREVIEW_PREFIX,
+  PREVIEW_ROOT_PREFIX,
   previewId,
   previewOwner,
   RECORD_PREFIX,
@@ -40,9 +40,11 @@ export async function collectOrphanPreviews(
   )
   // The journals' own keys, in the namespace the removal sees, so a sweep of many
   // journals costs one listing rather than one per journal.
+  // Every key in the preview namespace, so a journal's file list and item records are
+  // in the list a removal searches rather than only its header.
   const previewKeys = keys
-    .filter(isPreviewKey)
-    .map((key) => key.slice(PREVIEW_PREFIX.length))
+    .filter((key) => key.startsWith(PREVIEW_ROOT_PREFIX))
+    .map((key) => key.slice(PREVIEW_ROOT_PREFIX.length))
   const collected: string[] = []
   /* oxlint-disable no-await-in-loop -- one journal at a time: each removal waits for the lease of the record it names */
   for (const key of keys.filter(isPreviewKey)) {

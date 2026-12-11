@@ -115,8 +115,11 @@ it('lists the store once for a sweep of many journals', async () => {
     })
     expect(await collectOrphanPreviews(counted, keys)).toHaveLength(3)
     // The keys a removal needs come from the sweep's own listing, not from one per
-    // journal.
+    // journal, and the removal reaches the journals' file lists and item records.
     expect(listings).toBe(0)
+    expect(
+      (await storage.getKeys()).filter((key) => key.startsWith('preview:'))
+    ).toEqual([])
   } finally {
     restore()
     await storage.dispose()
