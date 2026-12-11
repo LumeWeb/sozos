@@ -23,7 +23,9 @@ import {
   previewRoot,
   previewSizeRoot,
   previewUnavailablePrefix,
-  readStoredCheckpoint
+  readStoredCheckpoint,
+  removeStoredCheckpoint,
+  writeStoredCheckpoint
 } from '@sozos/persist'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import type { Storage } from 'unstorage'
@@ -100,6 +102,41 @@ async function checkpointFor(storage: Storage, root: string) {
       'More than one saved preview was found. Check your Sia app before trying again.'
     )
   return matches[0]
+}
+
+/**
+ * The preview journal for a root, stored under that root.
+ *
+ * An earlier build keyed a preview journal by the job id it invented, which no
+ * key-based reader can attribute, and a journal can sit under this root's key while
+ * describing another record. A journal that names this root is moved to it, and one
+ * that names a different root is dropped, so what is left under the key is this
+ * record's own record.
+ */
+async function journalUnderRoot(
+  storage: Storage,
+  root: string
+): Promise<TransferCheckpoint | undefined> {
+  const found =
+    (await checkpointFor(storage, root)) ??
+    (await readStoredCheckpoint(storage, root))
+  if (!found) return undefined
+  if (found.plan.source.root !== root) {
+    await removeStoredCheckpoint(storage, found.plan.id)
+    return undefined
+  }
+  if (found.plan.id === root) return found
+  const plan = { ...found.plan, id: root }
+  await writeStoredCheckpoint(storage, {
+    plan,
+    status: found.status,
+    writePlan: true,
+    dirty: plan.items.map((_item, index) => index),
+    savedAt: found.savedAt
+  })
+  const moved = { ...found, jobId: root, plan }
+  await removeStoredCheckpoint(storage, found.plan.id)
+  return moved
 }
 
 /** What one preview's last record says it is, in the order the answers settle. */
@@ -506,7 +543,7 @@ async function runImmediateThumbnailsLocked(
             }
           : {})
       }
-      const existing = await checkpointFor(separate, root)
+      const existing = await journalUnderRoot(separate, root)
       if (existing && existing.plan.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview intent')
       const engine = new TransferCoordinator(separate, browserJobLease, {

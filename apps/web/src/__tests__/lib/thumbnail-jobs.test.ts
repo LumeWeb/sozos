@@ -1,4 +1,9 @@
-import { PlanMechanism } from '@sozos/contracts'
+import {
+  ExecutionStatus,
+  ItemState,
+  PlanMechanism,
+  type TransferPlan
+} from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Storage } from 'unstorage'
 import { createStorage } from 'unstorage'
@@ -7,6 +12,8 @@ import type { CloudProvider } from '@sozos/cloud'
 import type {
   EndpointBinding,
   FileResource,
+  ByteTransferPlan,
+  FileTransferItem,
   TransferCheckpoint
 } from '@sozos/contracts'
 import { createPackedWriter, SiaStorageWriter } from '@sozos/sia-storage'
@@ -16,6 +23,7 @@ import {
   previewKey,
   previewRoot,
   readStoredCheckpoint,
+  removeStoredCheckpoint,
   writeStoredCheckpoint
 } from '@sozos/persist'
 import {
@@ -218,6 +226,86 @@ it('stores a preview journal under the root its previews describe', async () => 
     expect(
       await f.storage.hasItem(previewKey(previewRoot(f.committed.id)))
     ).toBe(true)
+  } finally {
+    await f.close()
+  }
+})
+
+/** An entry with its write still to run: no outcome, and no receipt it earned. */
+function unsettled(item: FileTransferItem): FileTransferItem {
+  const {
+    outcome: _outcome,
+    receipt: _receipt,
+    objectId: _objectId,
+    acknowledgedObjectIds: _acknowledged,
+    attemptId: _attempt,
+    error: _error,
+    retryable: _retryable,
+    ...row
+  } = item
+  return { ...row, state: ItemState.Pending, retryCount: 0 }
+}
+
+it('adopts a preview journal stored under a job id', async () => {
+  const f = await setup()
+  try {
+    await runImmediateThumbnails(f.storage, f.committed, f.source, f.target)
+    const previews = previewStorage(f.storage)
+    const root = previewRoot(f.committed.id)
+    const stored = await readStoredCheckpoint(previews, root)
+    if (!stored) throw new Error('preview journal missing')
+    const legacyId = 'job_0f1e'
+    const bytes = stored.plan as ByteTransferPlan
+    const plan: TransferPlan = {
+      ...bytes,
+      id: legacyId,
+      // One entry still to write: a run only inspects a journal with work left, and
+      // what an unsettled entry carries is its state, not the receipt it earned.
+      items: bytes.items.map((item, index) =>
+        index === 0 ? unsettled(item) : item
+      )
+    }
+    await writeStoredCheckpoint(previews, {
+      plan,
+      status: ExecutionStatus.Running,
+      writePlan: true,
+      dirty: plan.items.map((_item: unknown, index: number) => index)
+    })
+    await removeStoredCheckpoint(previews, root)
+    await runImmediateThumbnails(f.storage, f.committed, f.source, f.target)
+    // The key names the record its previews describe, and the job id it carried is gone.
+    expect(await readStoredCheckpoint(previews, root)).toBeTruthy()
+    expect(await readStoredCheckpoint(previews, legacyId)).toBeNull()
+  } finally {
+    await f.close()
+  }
+})
+
+it('drops a journal under its key that describes another record', async () => {
+  const f = await setup()
+  try {
+    const root = previewRoot(f.committed.id)
+    const plan = {
+      ...f.committed,
+      id: root,
+      source: { ...f.committed.source, root: 'preview:another-record' }
+    }
+    await writeStoredCheckpoint(previewStorage(f.storage), {
+      plan,
+      status: ExecutionStatus.Completed,
+      writePlan: true,
+      dirty: plan.items.map((_item: unknown, index: number) => index)
+    })
+    const states = await runImmediateThumbnails(
+      f.storage,
+      f.committed,
+      f.source,
+      f.target
+    )
+    expect(states[f.committed.items[0]!.id]).toEqual({
+      64: 'confirmed',
+      512: 'confirmed'
+    })
   } finally {
     await f.close()
   }
