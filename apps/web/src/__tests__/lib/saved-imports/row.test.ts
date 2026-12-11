@@ -393,7 +393,22 @@ it('explains why a record cannot be read and lets it be removed, but only while 
       previewStorage(storage),
       previewOf('broken', checkpoint('broken'))
     )
-    await readable.discardUnreadableImport(storage, 'broken')
+    const removed: string[] = []
+    const watched = new Proxy(storage, {
+      get(target, prop, receiver) {
+        if (prop !== 'removeItem') return Reflect.get(target, prop, receiver)
+        return async (key: string) => {
+          removed.push(key)
+          return target.removeItem(key)
+        }
+      }
+    })
+    await readable.discardUnreadableImport(watched, 'broken')
+    // Contents first: an interrupted removal leaves a journal that refuses to load
+    // rather than keys no reader can reach.
+    expect(
+      removed.indexOf('preview:transfer-plan:preview:broken')
+    ).toBeLessThan(removed.indexOf('preview:transfer:preview:broken'))
     // The record's preview journal is reachable only through its own key, so discarding
     // the record leaves none of it behind.
     expect(

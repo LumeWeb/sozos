@@ -99,12 +99,12 @@ export async function discardUnreadableImport(
         (isPreviewKey(key) && previewNames(id, previewId(key)))
       ) {
         {
-          await storage.removeItem(key)
           // A preview journal's file list and item records are reachable only through
           // its own key, which names the record it describes, so the whole journal goes
-          // with it: left behind, no other route can ever name those keys again. They
-          // are taken from the keys this pass already listed, so a removal does not
-          // rescan the store once per journal.
+          // with it, contents first: a removal that stops halfway then leaves a journal
+          // that refuses to load rather than keys nothing can name. They come from the
+          // keys this pass already listed, so a removal does not rescan the store once
+          // per journal.
           if (isPreviewKey(key)) {
             const owner = previewId(key)
             const plan = `${PREVIEW_ROOT_PREFIX}${planKey(owner)}`
@@ -113,6 +113,7 @@ export async function discardUnreadableImport(
               if (other === plan || other.startsWith(items))
                 await storage.removeItem(other)
           }
+          await storage.removeItem(key)
         }
       }
     }
