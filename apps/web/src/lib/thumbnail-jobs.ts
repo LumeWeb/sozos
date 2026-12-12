@@ -19,6 +19,7 @@ import {
   type SiaStorageWriter
 } from '@sozos/sia-storage'
 import {
+  PREVIEW_ROOT_PREFIX,
   perItemPreviewRoot,
   previewRoot,
   previewSizeRoot,
@@ -49,7 +50,7 @@ export type PreviewStates = Record<
   string,
   Partial<Record<PreviewSize, PreviewStatus>>
 >
-const prefix = 'preview:'
+const prefix = PREVIEW_ROOT_PREFIX
 
 /** Isolate synthetic derivative checkpoints from normal cloud-resume discovery. */
 /** The same records under the preview prefix; exported for tests that seed previews. */
@@ -429,7 +430,7 @@ async function runImmediateThumbnailsLocked(
   try {
     // The run takes the lease named by the plan id it stores under, which is this root;
     // admission is held under its own name so the two are not the same lock.
-    await browserJobLease.withExclusive(`preview:${root}`, async () => {
+    await browserJobLease.withExclusive(previewRoot(root), async () => {
       // Generated when the packer asks, from the measured copy when it is still
       // cached: the download happens once per original, not once per commit.
       const derivativesFor = async (itemId: string) => {

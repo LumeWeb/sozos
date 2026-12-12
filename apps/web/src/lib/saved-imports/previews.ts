@@ -5,6 +5,7 @@ import {
   isPreviewKey,
   previewId,
   previewNames,
+  previewRoot,
   readStoredCheckpoint
 } from '@sozos/persist'
 import { previewStorage } from '../thumbnail-jobs'
@@ -89,7 +90,7 @@ export function ownedPreviews(
   checkpoint: TransferCheckpoint
 ): readonly StoredPreview[] {
   const recordId = checkpoint.plan.id
-  const root = `preview:${recordId}`
+  const root = previewRoot(recordId)
   return index.records.filter((record) => {
     // The journal names the record it describes in its own source root; the key it is
     // stored under carries a generated job id, so the root is what decides ownership.
