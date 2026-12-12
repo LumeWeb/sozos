@@ -61,3 +61,21 @@ it('reads only the keys that name a preview', async () => {
     await storage.dispose()
   }
 })
+
+it('names a preview record it cannot read, instead of reading it as absent', async () => {
+  const storage = await createTransferStorage('test')
+  try {
+    const previews = previewStorage(storage)
+    await writeFixture(previews, checkpoint('broken'))
+    // A header that is not a saved import is a record this browser holds and cannot
+    // describe, so a row says why rather than showing no preview evidence at all.
+    await previews.setItem('transfer:broken', 'not a saved import')
+
+    const index = await readPreviewIndex(storage, await storage.getKeys())
+
+    expect(index.records).toHaveLength(0)
+    expect(index.unreadableReason).toBeTypeOf('string')
+  } finally {
+    await storage.dispose()
+  }
+})
