@@ -293,10 +293,11 @@ export class SiaStorageWriter implements FileWriter {
           return { metadata: { ...metadata, updatedAt: latest } }
         } catch (error) {
           // Nothing above writes, and a refused observation never ran at all.
-          if (isAdmissionRejected(error))
+          if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
             return {
-              refused:
-                'Sia was busy with another operation, so this file was not replaced.'
+              refused: isAdmissionRejected(error)
+                ? 'Sia was busy with another operation, so this file was not replaced.'
+                : 'The device did not report how many writes it can run at once, so this file was not replaced.'
             }
           throw error
         }
@@ -673,7 +674,7 @@ export class SiaStorageWriter implements FileWriter {
         )
       } catch (error) {
         // Refused before anything was written: each item is its own truth.
-        if (!isAdmissionRejected(error)) {
+        if (!isAdmissionRejected(error) && !isRailLimitUnreadable(error)) {
           // Everything else happened inside one commit, and a commit that fails
           // after its first byte cannot say which files arrived. Reporting that
           // as N independent results would hide the block from the caller, so
@@ -859,14 +860,15 @@ export class SiaStorageWriter implements FileWriter {
           : {})
       }
     } catch (error) {
-      if (isAdmissionRejected(error))
+      if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
         return {
           success: false,
           effect: 'not-committed',
           retryable: true,
           path,
-          error:
-            'Sia was busy with another operation, so no preview was written.'
+          error: isAdmissionRejected(error)
+            ? 'Sia was busy with another operation, so no preview was written.'
+            : 'The device did not report how many writes it can run at once, so no preview was written.'
         }
       return {
         success: false,
