@@ -1,0 +1,24 @@
+{
+  "name": "@sozos/local-files",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@logtape/logtape": "catalog:",
+    "@sozos/cloud": "workspace:*",
+    "@sozos/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@logtape/testing": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

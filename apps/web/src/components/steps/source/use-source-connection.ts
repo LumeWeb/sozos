@@ -7,6 +7,7 @@ import {
   type SignInRequest
 } from '@sozos/cloud'
 import { messageOf, type AuthSession } from '@sozos/contracts'
+import type { LocalTree } from '@sozos/local-files'
 import { useMigration } from '@/context'
 import { cloudRegistry } from '@/plugins'
 import { buildHost } from '@/lib/build-host'
@@ -276,6 +277,20 @@ export function useSourceConnection() {
     setSignIn({ provider: plugin.name, request, error: null })
   }
 
+  /**
+   * Starts the drive the pick was asked for, and hands it what was picked.
+   *
+   * The tree travels as the drive's configuration, so `create` builds a provider
+   * that already holds the files: nothing is read from disk twice, and a reload has
+   * nothing stored to restore.
+   */
+  function answerPick(tree: LocalTree) {
+    const pending = signIn
+    if (!pending) return
+    setSignIn(null)
+    void connect(pending.provider, { tree })
+  }
+
   function closeForm() {
     connectionAttempt.current++
     popupAbort.current?.abort()
@@ -345,10 +360,17 @@ export function useSourceConnection() {
       openForm(plugin, request)
       return
     }
+    // A drive that connects to something on this machine is answered by pointing at
+    // it: there is nothing to sign into, so the answer is the pick itself.
+    if (request.kind === SignInKind.Pick && !credentials) {
+      openForm(plugin, request)
+      return
+    }
     // A permission screen is read once per page load, and only after the build
     // has said it can open one at all.
     if (
       request.kind !== SignInKind.Prompt &&
+      request.kind !== SignInKind.Pick &&
       request.consent &&
       !consented.current.has(name)
     ) {
@@ -405,8 +427,11 @@ export function useSourceConnection() {
       }
       openSource({ provider, auth: session })
       // Only a drive that signs in without being told anything can sign in
-      // again from storage; a form's values are never kept.
-      if (request.kind !== SignInKind.Prompt) saveDriveSession(name, session)
+      // again from storage; a form's values are never kept. A drive that connects
+      // by picking has no session to keep either: what it holds belongs to this
+      // tab, so a reload asks for the pick again rather than restoring half of it.
+      if (request.kind !== SignInKind.Prompt && !plugin.ephemeral)
+        saveDriveSession(name, session)
       setExpiredProvider(null)
       setSignIn(null)
       logConnectionSucceeded(name)
@@ -501,6 +526,7 @@ export function useSourceConnection() {
     disconnect,
     closeForm,
     answerSignIn,
+    answerPick,
     acceptConsent,
     resume,
     leave

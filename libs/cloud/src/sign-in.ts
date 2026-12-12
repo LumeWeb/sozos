@@ -16,7 +16,13 @@ export enum SignInKind {
    */
   Redirect = 'redirect',
   /** The drive needs values typed into a form this app draws. */
-  Prompt = 'prompt'
+  Prompt = 'prompt',
+  /**
+   * The drive has no account: it connects to something this machine holds, which
+   * the person points at. Nothing is stored and nothing is restored, because the
+   * pointed-at thing belongs to the tab.
+   */
+  Pick = 'pick'
 }
 
 /** What an input accepts, which is also the `type` the browser validates. */
@@ -70,11 +76,32 @@ export interface SignInConsent {
   submitLabel: string
 }
 
+/**
+ * What a person points at, for a drive that connects by picking rather than
+ * signing in.
+ *
+ * The app draws the control from this declaration, so it names no provider: a
+ * folder on this machine and a folder in a cloud service arrive the same way.
+ */
+export interface PickRequest {
+  /** What the control accepts. A pick of `both` offers two controls. */
+  targets: 'files' | 'folders' | 'both'
+  /** Whether more than one thing may be picked at once. */
+  multiple: boolean
+  /** The `accept` value an input takes, for a pick narrowed to a file type. */
+  accept?: string
+  /** The words on the button. */
+  label: string
+  /** One sentence about what happens to what is picked. */
+  description: string
+}
+
 /** The one thing a drive's sign-in can be. */
 export type SignInRequest =
   | { kind: SignInKind.Popup; consent?: SignInConsent }
   | { kind: SignInKind.Redirect; consent?: SignInConsent }
   | { kind: SignInKind.Prompt; prompt: SignInPrompt }
+  | { kind: SignInKind.Pick; pick: PickRequest }
 
 /**
  * What the app tells a drive about the build it runs in.

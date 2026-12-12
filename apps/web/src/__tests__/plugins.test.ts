@@ -8,7 +8,7 @@ import { nextcloudPlugin } from '@sozos/nextcloud'
 import { koofrPlugin } from '@sozos/koofr'
 
 describe('plugins', () => {
-  it('cloudRegistry.listProviders() returns all 5 cloud providers', () => {
+  it('cloudRegistry.listProviders() returns every drive this build knows', () => {
     registerAllPlugins()
     const providers = cloudRegistry.listProviders()
     expect(providers).toContain('google-drive')
@@ -16,7 +16,8 @@ describe('plugins', () => {
     expect(providers).toContain('onedrive')
     expect(providers).toContain('nextcloud')
     expect(providers).toContain('koofr')
-    expect(providers).toHaveLength(5)
+    expect(providers).toContain('local-files')
+    expect(providers).toHaveLength(6)
   })
 
   it('storageApplications has sia-storage key', () => {
@@ -60,7 +61,7 @@ describe('plugins', () => {
     registerAllPlugins()
     registerAllPlugins()
     const providers = cloudRegistry.listProviders()
-    expect(providers).toHaveLength(5)
+    expect(providers).toHaveLength(6)
     expect(storageApplications.size).toBe(1)
   })
 })

@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { MAX_DEPTH, MAX_FILES, pickedPath, walk, type EntryLike } from '../walk'
+
+/**
+ * A directory that answers in pages, the way a browser's reader does: it hands back
+ * at most `pageSize` entries per call and an empty page at the end, never a short
+ * one by way of a terminator.
+ */
+function directory(
+  fullPath: string,
+  children: EntryLike[],
+  pageSize = 100
+): EntryLike {
+  return {
+    name: fullPath.slice(fullPath.lastIndexOf('/') + 1),
+    fullPath,
+    isDirectory: true,
+    isFile: false,
+    file: () => {
+      throw new Error('a directory has no bytes')
+    },
+    createReader: () => {
+      let at = 0
+      return {
+        readEntries(ok) {
+          const page = children.slice(at, at + pageSize)
+          at += page.length
+          ok(page)
+        }
+      }
+    }
+  }
+}
+
+function file(fullPath: string, bytes = 'x'): EntryLike {
+  return {
+    name: fullPath.slice(fullPath.lastIndexOf('/') + 1),
+    fullPath,
+    isDirectory: false,
+    isFile: true,
+    file: (ok) =>
+      ok(new File([bytes], fullPath.slice(fullPath.lastIndexOf('/') + 1))),
+    createReader: () => {
+      throw new Error('a file is not a directory')
+    }
+  }
+}
+
+describe('walking what was dropped', () => {
+  it('reads every page of a directory, not just the first', async () => {
+    const children = Array.from({ length: 250 }, (_, index) =>
+      file(`/Many/f${index}.txt`)
+    )
+    const walked = await walk([directory('/Many', children)], () => {})
+    expect(walked.files).toHaveLength(250)
+    expect(walked.files.map((entry) => entry.path)).toContain('/Many/f249.txt')
+  })
+
+  it('stops at a folder that leads back to one it already read', async () => {
+    const loop = directory('/Loop', [])
+    const inner: EntryLike = {
+      ...directory('/Loop/Again', [loop]),
+      fullPath: '/Loop/Again'
+    }
+    ;(loop as { createReader: () => unknown }).createReader = () => {
+      let sent = false
+      return {
+        readEntries(ok: (entries: EntryLike[]) => void) {
+          ok(sent ? [] : [inner])
+          sent = true
+        }
+      }
+    }
+    const walked = await walk([loop], () => {})
+    expect(walked.skipped.map((entry) => entry.path)).toEqual(['/Loop'])
+  })
+
+  it('reports a folder it gave up on rather than descending without end', async () => {
+    let deepest = file('/Deep/0.txt')
+    for (let depth = MAX_DEPTH + 2; depth > 0; depth--)
+      deepest = directory(`/Deep${'/x'.repeat(depth)}`, [deepest])
+    const walked = await walk([deepest], () => {})
+    expect(walked.skipped.length).toBeGreaterThan(0)
+    expect(walked.skipped[0]?.reason).toMatch(/too deep/)
+  })
+
+  it('reports the files it left behind when the pick is larger than it admits', async () => {
+    const children = Array.from({ length: MAX_FILES + 5 }, (_, index) =>
+      file(`/Many/f${index}.txt`)
+    )
+    const walked = await walk([directory('/Many', children, 500)], () => {})
+    expect(walked.files).toHaveLength(MAX_FILES)
+    expect(walked.skipped).toContainEqual(
+      expect.objectContaining({
+        path: '/Many',
+        reason: expect.stringMatching(/too many/)
+      })
+    )
+  })
+
+  it('names a picked file for where it sat in the chosen folder', () => {
+    const nested = new File(['x'], 'a.txt')
+    Object.defineProperty(nested, 'webkitRelativePath', {
+      value: 'Photos/2024/a.txt'
+    })
+    expect(pickedPath(nested)).toBe('/Photos/2024/a.txt')
+    const single = new File(['x'], 'loose.txt')
+    Object.defineProperty(single, 'webkitRelativePath', { value: '' })
+    expect(pickedPath(single)).toBe('/loose.txt')
+  })
+})

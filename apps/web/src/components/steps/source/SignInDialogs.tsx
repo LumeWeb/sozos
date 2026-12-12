@@ -1,4 +1,5 @@
 import { SignInKind } from '@sozos/cloud'
+import { PickSource } from './PickSource'
 import { SignInConsentDialog } from './SignInConsentDialog'
 import { SignInPromptDialog } from './SignInPromptDialog'
 import type { SourceConnection } from './use-source-connection'
@@ -28,12 +29,21 @@ export function SignInDialogs({
         onSubmit={connection.answerSignIn}
       />
     )
-  if (!ask.request.consent) return null
+  if (ask.request.kind === SignInKind.Pick)
+    return (
+      <PickSource
+        request={ask.request.pick}
+        onPicked={connection.answerPick}
+        onCancel={connection.closeForm}
+      />
+    )
+  const consent = ask.request.consent
+  if (!consent) return null
   return (
     <SignInConsentDialog
       open
       onClose={connection.closeForm}
-      consent={ask.request.consent}
+      consent={consent}
       onContinue={connection.acceptConsent}
     />
   )
