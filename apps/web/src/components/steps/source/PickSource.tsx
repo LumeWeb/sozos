@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { PickRequest } from '@sozos/cloud'
 import type { LocalTree } from '@sozos/local-files'
 import { Button } from '@/components/ui/button'
@@ -32,6 +32,14 @@ export function PickSource({
   const [problem, setProblem] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [held, setHeld] = useState<LocalTree | null>(null)
+  /**
+   * The selection as of the last add, not as of the last render.
+   *
+   * Two picks can finish before the screen redraws, and a merge that read the
+   * rendered value would answer both against the same tree: the later answer would
+   * replace the earlier one and its files would be copied by nobody.
+   */
+  const added = useRef<LocalTree | null>(null)
 
   /**
    * Adds a pick to what is held, or says why it could not be added.
@@ -43,7 +51,9 @@ export function PickSource({
   function add(tree: LocalTree) {
     setProblem(null)
     try {
-      setHeld(mergeSelection(held, tree))
+      const merged = mergeSelection(added.current, tree)
+      added.current = merged
+      setHeld(merged)
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }

@@ -154,3 +154,20 @@ it('names a path two picks both claim, and keeps the one it had', async () => {
   ])
   expect(onPicked.mock.calls[0]![0].files.get('/Photos/a.txt')?.size).toBe(5)
 })
+
+it('keeps both of two picks made before the screen could redraw', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource request={request} onPicked={onPicked} onCancel={vi.fn()} />
+  )
+  // Two drops in one task: nothing has re-rendered between them, so each add reads
+  // whatever the control held when the first one started.
+  dropOn(zone(), [picked('Photos/a.txt')])
+  dropOn(zone(), [picked('Photos/b.txt')])
+  await expect.element(page.getByText('2 files ready')).toBeVisible()
+  await page.getByRole('button', { name: 'Copy these 2 files' }).click()
+  expect([...onPicked.mock.calls[0]![0].files.keys()].sort()).toEqual([
+    '/Photos/a.txt',
+    '/Photos/b.txt'
+  ])
+})
