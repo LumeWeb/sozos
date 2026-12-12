@@ -52,22 +52,29 @@ export function treeOfInput(files: readonly File[]): LocalTree {
   return treeOfPicked(files)
 }
 
-/** Opens one native picker and resolves what it produced, or nothing when dismissed. */
+/**
+ * Opens one native picker and resolves what it produced.
+ *
+ * A dismissed picker and a folder that holds nothing are different answers: a
+ * dismissal fires `cancel` and resolves null, while a pick of an empty folder fires
+ * `change` with no files. Only the second is something the person did.
+ */
 export function openPicker(
   request: PickRequest,
   folders: boolean
-): Promise<File[]> {
+): Promise<File[] | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
     if (folders) input.webkitdirectory = true
     else if (request.accept) input.accept = request.accept
     input.multiple = request.multiple
-    // A dismissed picker fires no event in some browsers and a cancel in others, so
-    // the element's own change is the only answer relied on.
     input.addEventListener('change', () => resolve([...(input.files ?? [])]), {
       once: true
     })
+    // A browser that reports a dismissal says so; one that does not leaves the
+    // promise unresolved, which is why nothing else depends on an answer arriving.
+    input.addEventListener('cancel', () => resolve(null), { once: true })
     input.click()
   })
 }

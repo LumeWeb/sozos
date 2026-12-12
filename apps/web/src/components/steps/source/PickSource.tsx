@@ -15,11 +15,14 @@ import { ERROR_CLASS, HELP_CLASS } from './sign-in-form'
 export function PickSource({
   request,
   onPicked,
-  onCancel
+  onCancel,
+  pick = openPicker
 }: {
   request: PickRequest
   onPicked: (tree: LocalTree) => void
   onCancel: () => void
+  /** The native picker, so a screen can be driven without one. */
+  pick?: (request: PickRequest, folders: boolean) => Promise<File[] | null>
 }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -27,9 +30,15 @@ export function PickSource({
   async function choose(folders: boolean) {
     setProblem(null)
     try {
-      const files = await openPicker(request, folders)
-      // A dismissed picker answers with nothing, and that is not a failure.
-      if (files.length > 0) onPicked(treeOfInput(files))
+      const files = await pick(request, folders)
+      // A dismissal is not a failure: nothing was chosen and nothing is said.
+      if (files === null) return
+      // A picker that answered with no files chose a folder that holds none.
+      if (files.length === 0) {
+        setProblem('Nothing that can be copied was in that pick.')
+        return
+      }
+      onPicked(treeOfInput(files))
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }

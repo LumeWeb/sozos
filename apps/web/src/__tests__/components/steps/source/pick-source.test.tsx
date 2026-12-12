@@ -75,3 +75,34 @@ it('refuses a drop that carried nothing, instead of connecting an empty drive', 
   await expect.element(page.getByRole('alert')).toBeVisible()
   expect(onPicked).not.toHaveBeenCalled()
 })
+
+it('says so when a picked folder held nothing', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => []}
+    />
+  )
+  ;(document.querySelectorAll('button')[0] as HTMLButtonElement).click()
+  await expect.element(page.getByRole('alert')).toBeVisible()
+  expect(onPicked).not.toHaveBeenCalled()
+})
+
+it('says nothing when the picker was dismissed', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => null}
+    />
+  )
+  ;(document.querySelectorAll('button')[0] as HTMLButtonElement).click()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(page.getByRole('alert').elements()).toHaveLength(0)
+  expect(onPicked).not.toHaveBeenCalled()
+})
