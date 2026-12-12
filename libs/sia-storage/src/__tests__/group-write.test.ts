@@ -58,6 +58,8 @@ function packer(
       data: ReadableStream<Uint8Array>
     ) => Promise<number | bigint>
     finalize?: (added: number) => Promise<Object[]>
+    cancel?: () => void
+    free?: () => void
   } = {}
 ) {
   const added: number[] = []
@@ -85,7 +87,9 @@ function packer(
       async finalize() {
         if (options.finalize) return options.finalize(added.length)
         return objects.slice(0, added.length)
-      }
+      },
+      ...(options.cancel ? { cancel: options.cancel } : {}),
+      ...(options.free ? { free: options.free } : {})
     }
   })
   return { uploadPacked, added, objects, uploadsStarted }
@@ -375,9 +379,94 @@ it('refuses a short read instead of committing a truncated object', async () => 
   expect(results[0]).toMatchObject({
     success: false,
     effect: 'not-committed',
-    retryable: true,
+    // The short stream is this file's own, so a retry hands the writer the same bytes
+    // and fails the count after the upload is sealed.
+    retryable: false,
     error: expect.stringContaining('reviewed size')
   })
+})
+
+it('refuses the group when one source is short, instead of sealing an object nobody owns', async () => {
+  // The SDK registers an object for every add that returns, so committing the
+  // rest of this group would seal a second object beside the two files that
+  // matched: nobody can pin it, and the count check would fail the whole bin.
+  const finalize = vi.fn(async () => sdk.objects)
+  const cancel = vi.fn()
+  const free = vi.fn()
+  const sdk = packer({ cancel, finalize, free })
+  const publish = vi.fn(async () => {})
+  const pin = vi.fn(async () => {})
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: publish,
+    pinObject: pin
+  })
+  const results = await writer.writeGroup!(
+    [1, 2, 3].map((n) => ({
+      // The middle file is reviewed at 2 KB and ends at 1 KB.
+      data: source(bytes(n === 2 ? 1_000 : 2_000, n)),
+      metadata: metadata(`${n}.jpg`, 2_000)
+    })),
+    options
+  )
+  expect(finalize).not.toHaveBeenCalled()
+  expect(pin).not.toHaveBeenCalled()
+  expect(publish).not.toHaveBeenCalled()
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(free).toHaveBeenCalledTimes(1)
+  expect(results[1]).toMatchObject({
+    success: false,
+    effect: 'not-committed',
+    // Retrying the short file writes the same bytes again, so its own count check
+    // fails after the upload is sealed: the object would exist with no owner.
+    retryable: false,
+    acknowledgedObjectIds: [],
+    error: expect.stringContaining('reviewed size')
+  })
+  // The other two never reached a commit either, so retrying them writes nothing twice.
+  for (const index of [0, 2])
+    expect(results[index]).toMatchObject({
+      success: false,
+      effect: 'not-committed',
+      retryable: true,
+      acknowledgedObjectIds: []
+    })
+})
+
+it('refuses the group when the port takes a different count than the stream produced', async () => {
+  const finalize = vi.fn(async () => sdk.objects)
+  const pins = vi.fn(async () => {})
+  const sdk = packer({
+    // The port consumes the whole stream and then reports a count that is not
+    // what it read, as a mis-marshalled worker reply would.
+    add: async (index, data) => {
+      await consume(data)
+      return index === 1 ? 1_500 : 2_000
+    },
+    finalize
+  })
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: pins
+  })
+  const results = await writer.writeGroup!(
+    [1, 2, 3].map((n) => ({
+      data: source(bytes(2_000, n)),
+      metadata: metadata(`${n}.jpg`, 2_000)
+    })),
+    options
+  )
+  expect(finalize).not.toHaveBeenCalled()
+  expect(pins).not.toHaveBeenCalled()
+  expect(results.map((result) => result.success)).toEqual([false, false, false])
+  // The port took a different count than the stream produced, and that is the blamed
+  // file's own fault, so it is not retryable while the files beside it are.
+  for (const result of results)
+    expect(result).toMatchObject({
+      effect: 'not-committed',
+      error: expect.stringContaining('reviewed size')
+    })
 })
 
 it('cancels sources it never reached when the group fails', async () => {
