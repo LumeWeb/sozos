@@ -111,6 +111,20 @@ it('keeps two reviewed files that share a path apart, so neither takes the other
   expect(groups[0]!.items.map((item) => item.id)).toEqual(['first', 'second'])
 })
 
+it('keeps a repeated path apart from a real path spelled like its copy', () => {
+  // A duplicate download is named `/a (1)`, which is exactly what a suffix on a
+  // repeated path would spell. Every reviewed item must still be planned once.
+  const plan = [
+    { id: 'first', path: '/a', size: 10 },
+    { id: 'second', path: '/a', size: 20 },
+    { id: 'named', path: '/a (1)', size: 30 }
+  ]
+  const groups = planWriteGroups(plan, { maxBytes: 100, maxItems: 10 })
+  const planned = groups.flatMap((group) => group.items.map((item) => item.id))
+  expect([...planned].sort()).toEqual(['first', 'named', 'second'])
+  expect(groups.reduce((total, group) => total + group.bytes, 0)).toBe(60)
+})
+
 it('plans nothing for nothing', () => {
   expect(planWriteGroups([], { maxBytes: slab, maxItems: 256 })).toEqual([])
 })

@@ -88,11 +88,14 @@ export function planWriteGroups(
   limits: GroupingLimits
 ): WriteGroup[] {
   const byKey = new Map<string, GroupableItem>()
-  const seen = new Map<string, number>()
-  const plannable = items.map((item) => {
-    const occurrence = seen.get(item.path) ?? 0
-    seen.set(item.path, occurrence + 1)
-    const key = occurrence === 0 ? item.path : `${item.path} (${occurrence})`
+  const plannable = items.map((item, index) => {
+    // The packer keys its groups by the string it is given, and it breaks a size
+    // tie on that same string. A reviewed path cannot be the whole key: two files
+    // may share one, and a duplicate download is named `/a (1)`, which is what a
+    // suffix on `/a` would spell. A NUL cannot appear in a path, so appending the
+    // position to the path keeps every key unique while the path still decides the
+    // order — the same groups a resumed run would have packed.
+    const key = `${item.path}\u0000${index}`
     byKey.set(key, item)
     return { id: key, size: item.size }
   })
