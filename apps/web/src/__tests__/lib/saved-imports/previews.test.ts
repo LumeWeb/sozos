@@ -11,32 +11,36 @@ it('claims a preview journal written under any of the shapes an older build used
   try {
     const record = checkpoint('list')
     const item = record.plan.items[0]!
-    const sibling = checkpoint('other')
+    const sibling = checkpoint('sibling')
     sibling.plan.source.root = 'preview:other'
     await writeFixture(previewStorage(storage), sibling)
-    for (const id of [
-      record.plan.id,
-      `${record.plan.id}:${item.id}`,
-      `${record.plan.id}:${item.id}:64`,
-      `${record.plan.id}:${item.id}:512`
-    ]) {
+    // The stored id and the root it names are separate: a build names the root by the
+    // record it belongs to, while the key carries whatever id that build generated.
+    const roots = [
+      `preview:${record.plan.id}`,
+      `preview:${record.plan.id}:${item.id}`,
+      `preview:${record.plan.id}:${item.id}:64`,
+      `preview:${record.plan.id}:${item.id}:512`
+    ]
+    for (const [index, root] of roots.entries()) {
+      const id = `journal-${index}`
       const journal = checkpoint(id)
-      journal.plan.source.root = `preview:${id}`
+      journal.plan.source.root = root
       await writeFixture(previewStorage(storage), journal)
-      const index = await readPreviewIndex(storage, await storage.getKeys())
+      const previews = await readPreviewIndex(storage, await storage.getKeys())
       // A build that wrote one preview per import, per item, or per item and size left
       // evidence this record still owns, so a removal and a compaction reach it.
-      expect(ownedPreviews(index, record).map((stored) => stored.id)).toContain(
-        id
-      )
+      expect(
+        ownedPreviews(previews, record).map((stored) => stored.id)
+      ).toContain(id)
       // Ownership is not containment: another plan's journal is not this record's, so
       // a removal that acted on it would delete evidence for a different import.
       expect(
-        ownedPreviews(index, record).map((stored) => stored.id)
-      ).not.toContain('other')
-      // A journal whose id carries an item or size segment is refused as an entry by
-      // the id grammar, so only the import-shaped journal is expected to read.
-      if (!id.includes(':')) expect(index.unreadableReason).toBeNull()
+        ownedPreviews(previews, record).map((stored) => stored.id)
+      ).not.toContain('sibling')
+      // Every journal written here reads, so an unreadable record cannot be hiding
+      // behind this pass.
+      expect(previews.unreadableReason).toBeNull()
     }
   } finally {
     await storage.dispose()
