@@ -22,6 +22,7 @@ export {
   missingVariable,
   SignInFieldKind,
   SignInKind,
+  type PickRequest,
   type PluginConfiguration,
   type PluginHost,
   type SignInConsent,

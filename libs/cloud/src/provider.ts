@@ -81,6 +81,14 @@ export interface CloudProvider extends FileReader {
 
 export interface CloudProviderPlugin {
   name: string
+  /**
+   * True when this drive's session belongs to the tab that picked it.
+   *
+   * A drive with no credential has nothing to store and nothing to restore, so the
+   * app writes no session and asks for the pick again on a reload. Without this the
+   * app would keep a session for a provider that can never re-enter one.
+   */
+  readonly ephemeral?: boolean
   /** The name a person reads. A drive with two names reads as two services. */
   label: string
   /**

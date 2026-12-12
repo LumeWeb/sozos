@@ -349,6 +349,7 @@ export function useSourceConnection() {
     // has said it can open one at all.
     if (
       request.kind !== SignInKind.Prompt &&
+      request.kind !== SignInKind.Pick &&
       request.consent &&
       !consented.current.has(name)
     ) {

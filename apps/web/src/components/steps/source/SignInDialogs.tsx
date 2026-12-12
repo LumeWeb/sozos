@@ -28,12 +28,16 @@ export function SignInDialogs({
         onSubmit={connection.answerSignIn}
       />
     )
-  if (!ask.request.consent) return null
+  // A pick has no permission screen: what it connects to is on this machine, and
+  // the control says so itself.
+  if (ask.request.kind === SignInKind.Pick) return null
+  const consent = ask.request.consent
+  if (!consent) return null
   return (
     <SignInConsentDialog
       open
       onClose={connection.closeForm}
-      consent={ask.request.consent}
+      consent={consent}
       onContinue={connection.acceptConsent}
     />
   )
