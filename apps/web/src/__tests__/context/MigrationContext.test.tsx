@@ -10,7 +10,9 @@ import {
   Placement,
   SelectionKind,
   type ByteSize,
-  type TransferCheckpoint
+  type TransferCheckpoint,
+  OUTCOME,
+  NOT_COMMITTED
 } from '@sozos/contracts'
 import type { Storage } from 'unstorage'
 import { Button } from '@/components/ui/button'
@@ -179,7 +181,10 @@ it('removes a finished all-skipped review and leaves nothing behind', async () =
       id: 'item-1',
       state: ItemState.Skipped,
       retryCount: 0,
-      outcome: { kind: 'known-not-committed', reason: 'collision-skipped' },
+      outcome: {
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.collisionSkipped
+      },
       selection: {
         kind: SelectionKind.File,
         file: {

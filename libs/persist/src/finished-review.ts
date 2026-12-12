@@ -5,6 +5,7 @@ import {
   NOT_COMMITTED
 } from '@sozos/contracts'
 import type { Storage } from 'unstorage'
+import { reviewFinishedKey } from './keys'
 
 /**
  * Whether a review was finished and every file either landed or was skipped as a
@@ -19,7 +20,7 @@ export async function isFinishedReview(
   checkpoint: TransferCheckpoint
 ): Promise<boolean> {
   const marker: unknown = await storage.getItem(
-    `review-finished:${checkpoint.jobId}`
+    reviewFinishedKey(checkpoint.jobId)
   )
   if (!marker || typeof marker !== 'object' || Array.isArray(marker))
     return false

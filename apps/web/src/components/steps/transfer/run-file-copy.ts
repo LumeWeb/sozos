@@ -1,4 +1,4 @@
-import { ItemState, NOT_COMMITTED } from '@sozos/contracts'
+import { ItemState, NOT_COMMITTED, OUTCOME } from '@sozos/contracts'
 import type { FileTransferItem } from '@sozos/contracts'
 import type { itemOutcome } from '@sozos/transfer'
 import { formatBytes } from '@/lib/utils'
@@ -65,7 +65,7 @@ export function fileLabel(
   pausing: boolean
 ): string {
   const conflict: ConflictAction | undefined = item.selection.conflict?.action
-  if (outcome === 'committed') {
+  if (outcome === OUTCOME.committed) {
     if (conflict === 'overwrite-current')
       return item.error
         ? FILE_ROW_COPY.replacedStillThere
@@ -73,13 +73,13 @@ export function fileLabel(
     if (conflict === 'add-version') return FILE_ROW_COPY.versionConfirmed
     return FILE_ROW_COPY.committed
   }
-  if (outcome === 'unknown')
+  if (outcome === OUTCOME.unknown)
     return conflict === 'overwrite-current'
       ? FILE_ROW_COPY.overwriteUncertain
       : FILE_ROW_COPY.mayHaveArrived
-  if (outcome === 'known-not-committed') {
+  if (outcome === OUTCOME.knownNotCommitted) {
     const reason =
-      item.outcome?.kind === 'known-not-committed'
+      item.outcome?.kind === OUTCOME.knownNotCommitted
         ? item.outcome.reason
         : undefined
     return reason === NOT_COMMITTED.freshReviewRequired

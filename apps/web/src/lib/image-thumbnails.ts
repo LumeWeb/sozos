@@ -1,3 +1,8 @@
+/** The two widths a preview is made at, and the only two there are. */
+export const PREVIEW_SIZES = [64, 512] as const
+/** One of those widths, named so a map key and a loop cannot disagree. */
+export type PreviewSize = (typeof PREVIEW_SIZES)[number]
+
 /** Browser-only derivative generation with a byte limit. An original is left as it is. */
 const INPUT_LIMIT = 20 * 1024 * 1024
 const PIXEL_LIMIT = 16 * 1024 * 1024
@@ -108,9 +113,9 @@ export async function generateImageThumbnails(
       original.width * original.height > PIXEL_LIMIT
     )
       throw new Error('Decoded image dimensions exceed the thumbnail budget')
-    const result = new Map<64 | 512, Uint8Array>()
+    const result = new Map<PreviewSize, Uint8Array>()
     /* oxlint-disable no-await-in-loop -- one decode and one encode at a time: two sizes at once double the peak memory for a single preview */
-    for (const size of [64, 512] as const) {
+    for (const size of PREVIEW_SIZES) {
       const scale = Math.min(
         1,
         size / Math.max(original.width, original.height)

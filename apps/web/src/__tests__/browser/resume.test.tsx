@@ -211,7 +211,7 @@ for (const withOutput of [false, true])
     const metadataFor = (id: string) =>
       new Uint8Array(
         encodeFileMetadata({
-          kind: 'file',
+          kind: SelectionKind.File,
           id,
           name: `${id}.bin`,
           directory: '/Photos',
@@ -404,7 +404,7 @@ for (const withOutput of [false, true])
       const checkpoint = await readStoredCheckpoint(read, 'browser-resume')
       expect(checkpoint?.plan.items[0]?.objectId).toBe(completed.id)
       expect(checkpoint?.plan.items[2]).toMatchObject({
-        state: 'failed',
+        state: ItemState.Failed,
         retryable: false
       })
       expect(checkpoint?.plan.items[3]?.acknowledgedObjectIds).toEqual([

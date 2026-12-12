@@ -10,6 +10,23 @@ export {
   parseTransferPlan
 } from './checkpoint'
 export { isFinishedReview } from './finished-review'
+export {
+  isPreviewKey,
+  PREVIEW_PREFIX,
+  previewOwner,
+  RECORD_PREFIX,
+  recordIdOf,
+  PREVIEW_ROOT_PREFIX,
+  perItemPreviewRoot,
+  previewConsentKey,
+  previewId,
+  previewKey,
+  previewNames,
+  previewRoot,
+  previewSizeRoot,
+  previewUnavailablePrefix,
+  reviewFinishedKey
+} from './keys'
 export { createTransferStorage } from './storage'
 export {
   headerKey,

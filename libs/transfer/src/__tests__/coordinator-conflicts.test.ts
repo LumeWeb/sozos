@@ -2,7 +2,12 @@
 // engine refuses to do with that decision when the source has moved on.
 import { readStoredCheckpoint } from '@sozos/persist'
 import { fixture } from './test-fixture'
-import { NOT_COMMITTED } from '@sozos/contracts'
+import {
+  NOT_COMMITTED,
+  ItemState,
+  SelectionKind,
+  OUTCOME
+} from '@sozos/contracts'
 import type { ByteTransferPlan } from '@sozos/contracts'
 import { expect, it, vi } from 'vitest'
 
@@ -34,10 +39,12 @@ it('persists bulk choices for 25 conflicts beyond one review screen without tran
   const paths = f.plan.items.map((item) => item.selection.file.path)
   const skipped = await f.engine.setCollisionSkips(f.plan, paths)
   expect(skipped.items).toHaveLength(25)
-  expect(skipped.items.every((item) => item.state === 'skipped')).toBe(true)
+  expect(skipped.items.every((item) => item.state === ItemState.Skipped)).toBe(
+    true
+  )
   expect(
     (await readStoredCheckpoint(f.storage, f.plan.id))?.plan.items.every(
-      (item) => item.state === 'skipped'
+      (item) => item.state === ItemState.Skipped
     )
   ).toBe(true)
   const restored = await f.engine.setCollisionSkips(skipped, [])
@@ -65,7 +72,7 @@ it('persists bulk choices for 25 conflicts beyond one review screen without tran
   expect(
     (await readStoredCheckpoint(f.storage, f.plan.id))?.plan.items.every(
       (item) =>
-        item.selection.kind === 'file' &&
+        item.selection.kind === SelectionKind.File &&
         item.selection.conflict?.action === 'overwrite-current'
     )
   ).toBe(true)
@@ -78,7 +85,7 @@ it('persists selective collision skips and never reads or writes skipped files',
   const f = await fixture(2)
   const reviewed = await f.engine.setCollisionSkips(f.plan, ['/a0'])
   expect(reviewed.items[0]?.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.collisionSkipped
   })
   expect(
@@ -190,7 +197,7 @@ it('blocks a changed version stack before reading source bytes and requires anot
   ])
   const first = await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(first[0]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(f.source.readFile).not.toHaveBeenCalled()
@@ -232,7 +239,9 @@ it('saves multiple reviewed overwrites without touching skipped files or startin
   // before the review changed.
   const published = (index: number) => {
     const selection = f.engine.getSnapshot()!.plan.items[index]!.selection
-    return selection.kind === 'file' ? selection.conflict : undefined
+    return selection.kind === SelectionKind.File
+      ? selection.conflict
+      : undefined
   }
   expect(published(0)?.action).toBe('overwrite-current')
   const cleared = await f.engine.setCollisionOverwrites(reviewed, f.target, [])
@@ -283,7 +292,7 @@ it('records a confirmed overwrite upload before removing only the reviewed curre
     { path: '/a0', observedId: 'current' }
   ])
   const results = await f.engine.executeBytes(reviewed, f.source, f.target)
-  expect(results[0]?.item.outcome).toEqual({ kind: 'committed' })
+  expect(results[0]?.item.outcome).toEqual({ kind: OUTCOME.committed })
   expect(remove).toHaveBeenCalledExactlyOnceWith('current')
   expect(f.target.writeFile).not.toHaveBeenCalled()
 })
@@ -306,7 +315,7 @@ it('requires fresh review when the current object changes before an overwrite re
   ])
   const [result] = await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(result?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(f.source.readFile).not.toHaveBeenCalled()
@@ -351,7 +360,7 @@ it('does not retry an overwrite if removal has an uncertain outcome', async () =
     { path: '/a0', observedId: 'current' }
   ])
   const [result] = await f.engine.executeBytes(reviewed, f.source, f.target)
-  expect(result?.item.outcome).toEqual({ kind: 'unknown' })
+  expect(result?.item.outcome).toEqual({ kind: OUTCOME.unknown })
   expect(result?.item.objectId).toBe('replacement')
   await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(uploadThenRemoveCurrent).toHaveBeenCalledTimes(1)
@@ -381,7 +390,7 @@ it('does not confuse distinct opaque version ID arrays that share a joined strin
   ])
   const results = await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(results[0]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(f.source.readFile).not.toHaveBeenCalled()
@@ -406,7 +415,7 @@ it('does not retry an uncertain version addition or convert it to a fresh choice
     { path: '/a0', observedIds: ['old-object'] }
   ])
   const results = await f.engine.executeBytes(reviewed, f.source, f.target)
-  expect(results[0]?.item.outcome).toEqual({ kind: 'unknown' })
+  expect(results[0]?.item.outcome).toEqual({ kind: OUTCOME.unknown })
   expect(results[0]?.item.retryable).toBe(false)
   await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(addVersion).toHaveBeenCalledOnce()
@@ -609,7 +618,7 @@ it('requires fresh review when the replacement target changes before reading sou
   ])
   const results = await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(results[0]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(f.source.readFile).not.toHaveBeenCalled()
@@ -656,7 +665,7 @@ it('never retries a replacement whose write outcome is uncertain', async () => {
     { path: '/a0', observedId: 'old-object' }
   ])
   const results = await f.engine.executeBytes(reviewed, f.source, f.target)
-  expect(results[0]?.item.outcome).toEqual({ kind: 'unknown' })
+  expect(results[0]?.item.outcome).toEqual({ kind: OUTCOME.unknown })
   expect(results[0]?.item.retryable).toBe(false)
   expect(replacement.replaceIfCurrent).toHaveBeenCalledOnce()
   await f.engine.executeBytes(reviewed, f.source, f.target)
@@ -689,7 +698,7 @@ it('does not retry a known-not-committed conditional replacement without fresh r
   ])
   const results = await f.engine.executeBytes(reviewed, f.source, f.target)
   expect(results[0]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.destinationRejected
   })
   expect(results[0]?.item.retryable).toBe(false)
@@ -704,7 +713,7 @@ it('can explicitly skip a pre-write conflict on resume without retrying it', asy
   await f.engine.executeBytes(f.plan, f.source, f.target)
   const saved = await readStoredCheckpoint(f.storage, f.plan.id)
   expect(saved?.plan.items[0]?.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   const reviewed = await f.engine.setCollisionSkips(
@@ -715,7 +724,7 @@ it('can explicitly skip a pre-write conflict on resume without retrying it', asy
   expect(
     (await readStoredCheckpoint(f.storage, f.plan.id))?.plan.items[0]?.outcome
   ).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.collisionSkipped
   })
   await f.engine.executeBytes(reviewed, f.source, f.target)
@@ -748,7 +757,7 @@ it('rechecks each destination path before reading bytes and blocks newly observe
   expect(f.source.readFile).toHaveBeenCalledTimes(1)
   expect(f.target.writeFile).toHaveBeenCalledTimes(1)
   expect(results[1]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(results[1]?.item.error).toMatch(/already exists|destination/i)
@@ -767,9 +776,9 @@ it('never treats a later empty inventory as proof an uncertain write can be retr
     effect: 'unknown'
   })
   const first = await f.engine.executeBytes(f.plan, f.source, f.target)
-  expect(first[0]?.item.outcome).toEqual({ kind: 'unknown' })
+  expect(first[0]?.item.outcome).toEqual({ kind: OUTCOME.unknown })
   const second = await f.engine.executeBytes(f.plan, f.source, f.target)
-  expect(second[0]?.item.outcome).toEqual({ kind: 'unknown' })
+  expect(second[0]?.item.outcome).toEqual({ kind: OUTCOME.unknown })
   expect(f.target.writeFile).toHaveBeenCalledTimes(1)
   expect(inspect).toHaveBeenCalledTimes(1)
 })
@@ -781,7 +790,7 @@ it('does not begin a write when destination inventory fails', async () => {
   })
   const result = await f.engine.executeBytes(f.plan, f.source, f.target)
   expect(result[0]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(f.source.readFile).not.toHaveBeenCalled()

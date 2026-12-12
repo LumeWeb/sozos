@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import { expect, it } from 'vitest'
 import type { Span } from '@sozos/contracts'
 import { traceFor } from '../trace'
@@ -18,9 +19,9 @@ function span(over: Partial<Span> & Pick<Span, 'name'>): Span {
 }
 
 it('states an interval as one event with both ends in microseconds', () => {
-  const { traceEvents } = traceFor([span({ name: 'commit' })])
+  const { traceEvents } = traceFor([span({ name: STAGE.commit })])
   expect(traceEvents.find((event) => event.ph === 'X')).toEqual({
-    name: 'commit',
+    name: STAGE.commit,
     cat: 'sozos',
     ph: 'X',
     // The run's first moment is the origin of the file, so one span starts at zero.
@@ -40,11 +41,11 @@ it('states an interval as one event with both ends in microseconds', () => {
 
 it('draws the page and the worker on tracks of their own, each named', () => {
   const { traceEvents } = traceFor([
-    span({ name: 'file' }),
-    span({ name: 'slab-handoff', thread: 'worker' })
+    span({ name: STAGE.file }),
+    span({ name: STAGE.slabHandoff, thread: 'worker' })
   ])
-  const page = traceEvents.find((event) => event.name === 'file')!
-  const worker = traceEvents.find((event) => event.name === 'slab-handoff')!
+  const page = traceEvents.find((event) => event.name === STAGE.file)!
+  const worker = traceEvents.find((event) => event.name === STAGE.slabHandoff)!
   expect(page.tid).not.toBe(worker.tid)
   expect(traceEvents).toContainEqual(
     expect.objectContaining({
@@ -58,7 +59,7 @@ it('draws the page and the worker on tracks of their own, each named', () => {
 
 it('carries the payload of a span so a reader can see what moved', () => {
   const { traceEvents } = traceFor([
-    span({ name: 'commit', bytes: 4_096, labels: { retries: 2 } })
+    span({ name: STAGE.commit, bytes: 4_096, labels: { retries: 2 } })
   ])
   expect(traceEvents.at(-1)?.args).toMatchObject({ bytes: 4_096, retries: 2 })
 })
@@ -67,19 +68,19 @@ it('states every event from the run’s first moment, on either track', () => {
   const { traceEvents } = traceFor([
     // Both are wall-clock spans, and one was measured behind the worker.
     span({
-      name: 'file',
+      name: STAGE.file,
       startedAt: 1_750_000_000_000,
       endedAt: 1_750_000_000_050
     }),
     span({
-      name: 'commit',
+      name: STAGE.commit,
       thread: 'worker',
       startedAt: 1_750_000_000_020,
       endedAt: 1_750_000_000_040
     })
   ])
-  const page = traceEvents.find((event) => event.name === 'file')!
-  const worker = traceEvents.find((event) => event.name === 'commit')!
+  const page = traceEvents.find((event) => event.name === STAGE.file)!
+  const worker = traceEvents.find((event) => event.name === STAGE.commit)!
   // The file begins at zero, so a viewer draws a fifty-millisecond run and the
   // worker's commit sits where it ran inside it.
   expect(page.ts).toBe(0)
@@ -93,7 +94,7 @@ it('builds a trace of a large run without exceeding what a call may carry', () =
   // limit, which a large file tree passes.
   const spans = Array.from({ length: 200_000 }, (_, index) =>
     span({
-      name: 'commit',
+      name: STAGE.commit,
       startedAt: 1_000_000 + index,
       endedAt: 1_000_001 + index
     })

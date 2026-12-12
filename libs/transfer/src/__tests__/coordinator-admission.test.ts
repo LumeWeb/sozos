@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { DropboxProvider } from '@sozos/dropbox'
 import { TransferCoordinator, type JobLease } from '@sozos/transfer'
 import { createTransferStorage, readStoredCheckpoint } from '@sozos/persist'
-import { NOT_COMMITTED } from '@sozos/contracts'
+import { NOT_COMMITTED, OUTCOME } from '@sozos/contracts'
 import type { FileWriter } from '@sozos/contracts'
 const approved = [
   'files.metadata.read',
@@ -251,7 +251,7 @@ for (const resumed of [false, true])
         success: false,
         item: {
           outcome: {
-            kind: 'known-not-committed',
+            kind: OUTCOME.knownNotCommitted,
             reason: NOT_COMMITTED.freshReviewRequired
           }
         }

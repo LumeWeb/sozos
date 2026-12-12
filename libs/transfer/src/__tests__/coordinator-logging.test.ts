@@ -2,7 +2,7 @@
 // person reads on the screen.
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
-import { NOT_COMMITTED } from '@sozos/contracts'
+import { NOT_COMMITTED, OUTCOME, ExecutionStatus } from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fixture } from './test-fixture'
 
@@ -34,7 +34,7 @@ it('records which file stopped the run and which decision it could not make', as
   const results = await f.engine.executeBytes(f.plan, f.source, f.target)
 
   expect(results[0]?.item.outcome).toEqual({
-    kind: 'known-not-committed',
+    kind: OUTCOME.knownNotCommitted,
     reason: NOT_COMMITTED.freshReviewRequired
   })
   // Why it stopped, then what the run had done by then.
@@ -73,7 +73,7 @@ it('records one line for a finished run, with what it did', async () => {
     level: 'info',
     properties: {
       plan: f.plan.id,
-      status: 'completed',
+      status: ExecutionStatus.Completed,
       committed: 2,
       failed: 0,
       total: 2
@@ -88,7 +88,7 @@ it('records a completed import that could not be recorded as completed', async (
   vi.spyOn(f.storage, 'setItem').mockImplementation(async (key, value) => {
     if (
       String(key).startsWith('transfer:') &&
-      (value as { status?: string }).status === 'completed'
+      (value as { status?: string }).status === ExecutionStatus.Completed
     )
       throw new Error('quota exceeded')
     return write(key, value)

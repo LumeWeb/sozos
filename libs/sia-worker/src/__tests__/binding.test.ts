@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import { expect, it, vi } from 'vitest'
 import { createSiaPackedWriter } from '../binding'
 
@@ -72,7 +73,7 @@ it('inspects existing file versions only through the bound destination account',
             metadata: new TextEncoder().encode(
               JSON.stringify({
                 version: 1,
-                kind: 'file',
+                kind: SelectionKind.File,
                 id: 'file-1',
                 name: 'a.mp4',
                 directory: '/Photos',
@@ -118,7 +119,7 @@ it('chooses the app-visible version by metadata ID when modification times tie',
       metadata: new TextEncoder().encode(
         JSON.stringify({
           version: 1,
-          kind: 'file',
+          kind: SelectionKind.File,
           id: metadataId,
           name: 'a.mp4',
           directory: '/Photos',
@@ -184,7 +185,7 @@ it('asks the destination again after deleting through it', async () => {
           metadata: new TextEncoder().encode(
             JSON.stringify({
               version: 1,
-              kind: 'file',
+              kind: SelectionKind.File,
               id: 'file-1',
               name: 'a.mp4',
               directory: '/Photos',
@@ -230,7 +231,7 @@ it('finds existing metadata through Sia folder normalization without downloading
           metadata: new TextEncoder().encode(
             JSON.stringify({
               version: 1,
-              kind: 'file',
+              kind: SelectionKind.File,
               id: 'file-1',
               name: 'a.mp4',
               directory: '/Photos',

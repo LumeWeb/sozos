@@ -1,6 +1,11 @@
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ItemState, SelectionKind } from '@sozos/contracts'
+import {
+  ItemState,
+  SelectionKind,
+  PlanMechanism,
+  Placement
+} from '@sozos/contracts'
 import type { ByteTransferPlan } from '@sozos/contracts'
 import { START_REFUSALS } from '@/context/migration/start-refusal'
 import { ReviewDialog } from '@/components/steps/review/ReviewDialog'
@@ -115,8 +120,8 @@ function plan(): ByteTransferPlan {
     itemCount: 1,
     createdAt: 1,
     updatedAt: 1,
-    mechanism: 'bytes',
-    placement: 'preserve-path',
+    mechanism: PlanMechanism.Bytes,
+    placement: Placement.PreservePath,
     source: binding,
     destination: { ...binding, adapter: 'target' }
   } as unknown as ByteTransferPlan

@@ -7,17 +7,35 @@ import {
   type FileWriter,
   type GroupedWrite,
   type TransferCheckpoint,
-  type TransferItem
+  type TransferItem,
+  OUTCOME,
+  ItemState,
+  SelectionKind,
+  PlanMechanism
 } from '@sozos/contracts'
 import type { CloudProvider } from '@sozos/cloud'
 import {
   SIA_OPTIMAL_DATA_BYTES,
   type SiaStorageWriter
 } from '@sozos/sia-storage'
-import { readStoredCheckpoint } from '@sozos/persist'
+import {
+  PREVIEW_ROOT_PREFIX,
+  perItemPreviewRoot,
+  previewRoot,
+  previewSizeRoot,
+  previewUnavailablePrefix,
+  readStoredCheckpoint,
+  removeStoredCheckpoint,
+  writeStoredCheckpoint
+} from '@sozos/persist'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import type { Storage } from 'unstorage'
-import { generateImageThumbnails, readBoundedImage } from './image-thumbnails'
+import {
+  generateImageThumbnails,
+  PREVIEW_SIZES,
+  readBoundedImage,
+  type PreviewSize
+} from './image-thumbnails'
 
 /** What a preview's last record says became of it. */
 export enum PreviewStatus {
@@ -26,15 +44,13 @@ export enum PreviewStatus {
   Unavailable = 'unavailable',
   Waiting = 'waiting'
 }
-/** The two widths a preview is made at, and the only two there are. */
-export const PREVIEW_SIZES = [64, 512] as const
-/** One of those widths, named so a map key and a loop cannot disagree. */
-export type PreviewSize = (typeof PREVIEW_SIZES)[number]
+/** The widths a preview is made at, named where they are encoded. */
+export { PREVIEW_SIZES, type PreviewSize }
 export type PreviewStates = Record<
   string,
   Partial<Record<PreviewSize, PreviewStatus>>
 >
-const prefix = 'preview:'
+const prefix = PREVIEW_ROOT_PREFIX
 
 /** Isolate synthetic derivative checkpoints from normal cloud-resume discovery. */
 /** The same records under the preview prefix; exported for tests that seed previews. */
@@ -68,23 +84,6 @@ export function previewStorage(storage: Storage): Storage {
  * a block is 40 MiB whether or not it is full. A preview travels in the same commit as
  * the copy it describes. Two hundred photos otherwise cost four hundred blocks.
  */
-function previewRoot(plan: ByteTransferPlan) {
-  return `preview:${plan.id}`
-}
-
-/** Where a single original's previews lived once both sizes shared a commit. */
-function perItemPreviewRoot(plan: ByteTransferPlan, itemId: string) {
-  return `preview:${plan.id}:${itemId}`
-}
-
-/** Where a single size lived when every preview was its own commit. */
-function legacyPreviewRoot(
-  plan: ByteTransferPlan,
-  itemId: string,
-  size: PreviewSize
-) {
-  return `preview:${plan.id}:${itemId}:${size}`
-}
 
 async function checkpointFor(storage: Storage, root: string) {
   const matches: TransferCheckpoint[] = []
@@ -106,15 +105,55 @@ async function checkpointFor(storage: Storage, root: string) {
   return matches[0]
 }
 
+/**
+ * The preview journal for a root, stored under that root.
+ *
+ * An earlier build keyed a preview journal by the job id it invented, which no
+ * key-based reader can attribute, and a journal can sit under this root's key while
+ * describing another record. A journal that names this root is moved to it, and one
+ * that names a different root is dropped, so what is left under the key is this
+ * record's own record.
+ */
+async function journalUnderRoot(
+  storage: Storage,
+  root: string
+): Promise<TransferCheckpoint | undefined> {
+  const found =
+    (await checkpointFor(storage, root)) ??
+    (await readStoredCheckpoint(storage, root))
+  if (!found) return undefined
+  if (found.plan.source.root !== root) {
+    await removeStoredCheckpoint(storage, found.plan.id)
+    return undefined
+  }
+  if (found.plan.id === root) return found
+  const plan = { ...found.plan, id: root }
+  // The old record goes first: an interruption then leaves no journal, which the next
+  // run rebuilds, rather than two journals for one root, which no reader can choose
+  // between and which blocks the import it belongs to.
+  await removeStoredCheckpoint(storage, found.plan.id)
+  await writeStoredCheckpoint(storage, {
+    plan,
+    status: found.status,
+    writePlan: true,
+    dirty: plan.items.map((_item, index) => index),
+    savedAt: found.savedAt
+  })
+  return { ...found, jobId: root, plan }
+}
+
 /** What one preview's last record says it is, in the order the answers settle. */
 function previewState(
   row: TransferItem | undefined,
   unavailable: boolean
 ): PreviewStatus {
-  if (row?.outcome?.kind === 'committed') return PreviewStatus.Confirmed
-  if (row?.outcome?.kind === 'unknown' || row?.state === 'in_progress')
+  if (row?.outcome?.kind === OUTCOME.committed) return PreviewStatus.Confirmed
+  if (
+    row?.outcome?.kind === OUTCOME.unknown ||
+    row?.state === ItemState.InProgress
+  )
     return PreviewStatus.NeedsChecking
-  if (row?.outcome?.kind === 'known-not-committed' || unavailable)
+  if (row?.outcome?.kind === OUTCOME.knownNotCommitted || unavailable)
     return PreviewStatus.Unavailable
   return PreviewStatus.Waiting
 }
@@ -141,7 +180,10 @@ export async function readPreviewStates(
       const root = checkpoint.plan.source.root
       // The import-wide commit is `preview:<id>`; older shapes keep the item
       // (and size) as further segments, and both are still read.
-      if (root !== previewRoot(plan) && !root.startsWith(`preview:${plan.id}:`))
+      if (
+        root !== previewRoot(plan.id) &&
+        !root.startsWith(`${previewRoot(plan.id)}:`)
+      )
         continue
       if (index.has(root))
         throw new Error(
@@ -159,7 +201,7 @@ export async function readPreviewStates(
       !['image/png', 'image/jpeg'].includes(item.selection.output.type) ||
       item.selection.output.typeBasis !== 'signature' ||
       item.selection.file.size > 20 * 1024 * 1024 ||
-      item.outcome?.kind !== 'committed'
+      item.outcome?.kind !== OUTCOME.committed
     )
       continue
     result[item.id] = {}
@@ -171,9 +213,9 @@ export async function readPreviewStates(
       continue
     }
     const unavailable = await storage.hasItem(
-      `preview-unavailable:${plan.id}:${item.id}`
+      previewUnavailablePrefix(plan.id) + item.id
     )
-    const checkpoint = (await previews()).get(previewRoot(plan))
+    const checkpoint = (await previews()).get(previewRoot(plan.id))
     /* oxlint-disable no-await-in-loop -- the two sizes share one decoded original, so they are encoded in turn */
     for (const size of PREVIEW_SIZES) {
       // Older records still describe that preview, so they are read. The
@@ -181,17 +223,17 @@ export async function readPreviewStates(
       const row =
         checkpoint?.plan.items.find(
           (candidate) =>
-            candidate.selection.kind === 'file' &&
+            candidate.selection.kind === SelectionKind.File &&
             candidate.selection.file.id === `${item.id}:${size}`
         ) ??
         (await previews())
-          .get(perItemPreviewRoot(plan, item.id))
+          .get(perItemPreviewRoot(plan.id, item.id))
           ?.plan.items.find(
             (candidate) =>
-              candidate.selection.kind === 'file' &&
+              candidate.selection.kind === SelectionKind.File &&
               candidate.selection.file.id === `${item.id}:${size}`
           ) ??
-        (await previews()).get(legacyPreviewRoot(plan, item.id, size))?.plan
+        (await previews()).get(previewSizeRoot(plan.id, item.id, size))?.plan
           .items[0]
       result[item.id]![size] = previewState(row, unavailable)
     }
@@ -289,7 +331,7 @@ async function runImmediateThumbnailsLocked(
   onChange?: (states: PreviewStates) => void
 ): Promise<PreviewStates> {
   const saved = await readStoredCheckpoint(storage, plan.id)
-  if (!saved || saved.plan.mechanism !== 'bytes')
+  if (!saved || saved.plan.mechanism !== PlanMechanism.Bytes)
     throw new Error(
       'Can’t make previews from this saved import. Check your files in the Sia app before trying again.'
     )
@@ -330,8 +372,8 @@ async function runImmediateThumbnailsLocked(
       !known ||
       !item.receipt ||
       !item.selection.output ||
-      item.selection.kind !== 'file' ||
-      item.outcome?.kind !== 'committed'
+      item.selection.kind !== SelectionKind.File ||
+      item.outcome?.kind !== OUTCOME.committed
     )
       continue
     const waiting = PREVIEW_SIZES.filter((size) => known[size] === 'waiting')
@@ -370,7 +412,7 @@ async function runImmediateThumbnailsLocked(
       }
     } catch (cause) {
       // One unreadable original must not cost the rest of the import its previews.
-      await storage.setItem(`preview-unavailable:${originals.id}:${item.id}`, {
+      await storage.setItem(previewUnavailablePrefix(originals.id) + item.id, {
         reason: messageOf(cause)
       })
       /* oxlint-enable no-await-in-loop */
@@ -382,11 +424,13 @@ async function runImmediateThumbnailsLocked(
   }
   if (!planned.length) return states
 
-  const root = previewRoot(originals)
+  const root = previewRoot(originals.id)
   const byFileId = new Map(planned.map((row) => [row.file.id, row]))
   const files = planned.map((row) => row.file)
   try {
-    await browserJobLease.withExclusive(root, async () => {
+    // The run takes the lease named by the plan id it stores under, which is this root;
+    // admission is held under its own name so the two are not the same lock.
+    await browserJobLease.withExclusive(previewRoot(root), async () => {
       // Generated when the packer asks, from the measured copy when it is still
       // cached: the download happens once per original, not once per commit.
       const derivativesFor = async (itemId: string) => {
@@ -395,7 +439,7 @@ async function runImmediateThumbnailsLocked(
         const item = itemById.get(itemId)
         if (
           !item ||
-          item.selection.kind !== 'file' ||
+          item.selection.kind !== SelectionKind.File ||
           !item.receipt ||
           !item.selection.output
         )
@@ -502,8 +546,8 @@ async function runImmediateThumbnailsLocked(
             }
           : {})
       }
-      const existing = await checkpointFor(separate, root)
-      if (existing && existing.plan.mechanism !== 'bytes')
+      const existing = await journalUnderRoot(separate, root)
+      if (existing && existing.plan.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview intent')
       const engine = new TransferCoordinator(separate, browserJobLease, {
         grouping: { maxBytes: SIA_OPTIMAL_DATA_BYTES * 4, maxItems: 1024 }
@@ -524,18 +568,23 @@ async function runImmediateThumbnailsLocked(
             updatedAt: file.modifiedTime!,
             typeBasis: 'reported',
             timeBasis: 'source'
-          })
+          }),
+          undefined,
+          // Stored under the root its previews describe, so a journal that will not
+          // read still names the import it belongs to.
+          root
         ))
-      if (transfer.mechanism !== 'bytes')
+      if (transfer.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview checkpoint')
       for (const row of transfer.items)
-        if (row.selection.kind === 'file')
+        if (row.selection.kind === SelectionKind.File)
           itemIdToFileId.set(row.id, row.selection.file.id)
       // Unknown writes and changed derivative bytes are rejected by the shared coordinator.
       if (
         existing?.plan.items.some(
           (row) =>
-            row.outcome?.kind === 'unknown' || row.state === 'in_progress'
+            row.outcome?.kind === OUTCOME.unknown ||
+            row.state === ItemState.InProgress
         )
       )
         return
@@ -545,12 +594,12 @@ async function runImmediateThumbnailsLocked(
     const checkpoint = await checkpointFor(separate, root)
     if (
       !checkpoint ||
-      checkpoint.plan.items.some((row) => row.state === 'pending')
+      checkpoint.plan.items.some((row) => row.state === ItemState.Pending)
     ) {
       const affected = new Set(planned.map((row) => row.itemId))
       /* oxlint-disable no-await-in-loop -- one record per affected preview, so each receipt is written before the next read */
       for (const itemId of affected)
-        await storage.setItem(`preview-unavailable:${originals.id}:${itemId}`, {
+        await storage.setItem(previewUnavailablePrefix(originals.id) + itemId, {
           reason: messageOf(cause)
         })
       /* oxlint-enable no-await-in-loop */

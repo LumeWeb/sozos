@@ -7,7 +7,8 @@ import {
   type ByteTransferPlan,
   type FileResource,
   type FileTransferItem,
-  NOT_COMMITTED
+  NOT_COMMITTED,
+  OUTCOME
 } from '@sozos/contracts'
 import { ReviewItemRows } from '@/components/steps/review/ReviewItemRows'
 import { ROWS_PER_PAGE } from '@/components/steps/review/review-rows'
@@ -98,7 +99,7 @@ it('says what happened to each row of a saved import', async () => {
         item(done, ItemState.Completed),
         item(skipped, ItemState.Skipped, {
           outcome: {
-            kind: 'known-not-committed',
+            kind: OUTCOME.knownNotCommitted,
             reason: NOT_COMMITTED.collisionSkipped
           }
         }),
@@ -146,7 +147,7 @@ it('reads pending, then uncertain, then skipped, then done', async () => {
         item(done, ItemState.Completed),
         item(skipped, ItemState.Skipped, {
           outcome: {
-            kind: 'known-not-committed',
+            kind: OUTCOME.knownNotCommitted,
             reason: NOT_COMMITTED.collisionSkipped
           }
         }),

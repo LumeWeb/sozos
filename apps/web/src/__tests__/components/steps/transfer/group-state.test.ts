@@ -4,7 +4,9 @@ import {
   SelectionKind,
   type FileResource,
   type ItemOutcome,
-  type TransferItem
+  type TransferItem,
+  OUTCOME,
+  NOT_COMMITTED
 } from '@sozos/contracts'
 import {
   GROUP_TONE,
@@ -48,8 +50,8 @@ const idle = { isExecuting: false, sending: false }
 it('calls a group confirmed when every file landed', () => {
   const readings = groupState(
     [
-      item('a', ItemState.Completed, { kind: 'committed' }),
-      item('b', ItemState.Completed, { kind: 'committed' })
+      item('a', ItemState.Completed, { kind: OUTCOME.committed }),
+      item('b', ItemState.Completed, { kind: OUTCOME.committed })
     ],
     idle
   )
@@ -66,8 +68,8 @@ it('calls a group confirmed when every file landed', () => {
 it('counts the files whose write nobody can account for', () => {
   const readings = groupState(
     [
-      item('a', ItemState.Failed, { kind: 'unknown' }),
-      item('b', ItemState.Completed, { kind: 'committed' })
+      item('a', ItemState.Failed, { kind: OUTCOME.unknown }),
+      item('b', ItemState.Completed, { kind: OUTCOME.committed })
     ],
     idle
   )
@@ -78,8 +80,8 @@ it('counts the files whose write nobody can account for', () => {
 it('agrees with more than one file needing a look', () => {
   const readings = groupState(
     [
-      item('a', ItemState.Failed, { kind: 'unknown' }),
-      item('b', ItemState.Failed, { kind: 'unknown' })
+      item('a', ItemState.Failed, { kind: OUTCOME.unknown }),
+      item('b', ItemState.Failed, { kind: OUTCOME.unknown })
     ],
     idle
   )
@@ -105,10 +107,10 @@ it('says a group that nothing has touched is waiting to start', () => {
 it('counts what landed when the group is part-way through', () => {
   const readings = groupState(
     [
-      item('a', ItemState.Completed, { kind: 'committed' }),
+      item('a', ItemState.Completed, { kind: OUTCOME.committed }),
       item('b', ItemState.Skipped, {
-        kind: 'known-not-committed',
-        reason: 'collision-skipped'
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.collisionSkipped
       })
     ],
     idle

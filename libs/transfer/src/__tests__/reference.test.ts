@@ -1,3 +1,4 @@
+import { SelectionKind, ExecutionStatus, OUTCOME } from '@sozos/contracts'
 import { it, expect, vi } from 'vitest'
 import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
@@ -53,7 +54,7 @@ async function fixture(count = 1) {
       expect(
         cp!.plan.items.find(
           (i) =>
-            i.selection.kind === 'object' &&
+            i.selection.kind === SelectionKind.Object &&
             i.selection.object.objectId === source.objectId
         )?.attemptId
       ).toBeTruthy()
@@ -77,7 +78,7 @@ it('uses the shared leased ledger for explicit reference route with zero payload
   const results = await f.coordinator.executeReference(f.plan, f.client)
   expect(results[0]).toMatchObject({ success: true, objectId: 'object-0' })
   expect(f.coordinator.getSnapshot()).toMatchObject({
-    status: 'completed',
+    status: ExecutionStatus.Completed,
     durable: true,
     progress: { bytesTransferred: 0, completedCount: 1 }
   })
@@ -101,7 +102,7 @@ it('quarantines lost pin reply and never automatically replays after reload', as
   vi.mocked(f.client.copy).mockRejectedValue(new Error('lost reply'))
   await f.coordinator.executeReference(f.plan, f.client)
   expect(f.coordinator.getSnapshot()).toMatchObject({
-    status: 'needs-reconciliation'
+    status: ExecutionStatus.NeedsReconciliation
   })
   await f.coordinator.executeReference(f.plan, f.client)
   expect(f.client.copy).toHaveBeenCalledTimes(1)
@@ -113,7 +114,8 @@ it('stops further copies when an outcome cannot be persisted', async () => {
     async (key, value, opts) => {
       if (
         key === recordKey(f.plan.id) &&
-        (value as { outcome?: { kind?: string } }).outcome?.kind === 'committed'
+        (value as { outcome?: { kind?: string } }).outcome?.kind ===
+          OUTCOME.committed
       )
         throw new Error('disk failed')
       return original(key, value, opts)
@@ -125,7 +127,7 @@ it('stops further copies when an outcome cannot be persisted', async () => {
   expect(f.client.copy).toHaveBeenCalledTimes(1)
   expect(f.coordinator.getSnapshot()).toMatchObject({
     durable: false,
-    status: 'needs-reconciliation'
+    status: ExecutionStatus.NeedsReconciliation
   })
 })
 it('fresh source changes reject before effect', async () => {
@@ -167,7 +169,7 @@ it('reference interruption preserves unattempted next items and acknowledged IDs
   await f.coordinator.executeReference(f.plan, f.client)
   expect(f.client.copy).toHaveBeenCalledTimes(1)
   expect(f.coordinator.getSnapshot()).toMatchObject({
-    status: 'interrupted',
+    status: ExecutionStatus.Interrupted,
     progress: { completedCount: 1, pendingCount: 1, bytesTransferred: 0 }
   })
   expect(f.coordinator.getSnapshot()!.plan.items[0]!.objectId).toBe('object-0')
@@ -199,7 +201,7 @@ it('defaults to preserving metadata and isolates reviewed intent from a mutating
   await f.coordinator.executeReference(plan, f.client)
   const item = f.coordinator.getSnapshot()!.plan.items[0]!
   expect(item.selection).toEqual({
-    kind: 'object',
+    kind: SelectionKind.Object,
     object: { objectId: 'object-default', size: 0, metadata: [255, 0] },
     policy: { conflict: 'allow-native-upsert', metadata: { kind: 'preserve' } }
   })

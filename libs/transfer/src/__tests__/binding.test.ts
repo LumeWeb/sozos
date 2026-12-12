@@ -1,3 +1,4 @@
+import { OUTCOME } from '@sozos/contracts'
 import { createTestLease } from './test-lease'
 import { expect, it, vi } from 'vitest'
 import { createStorage } from 'unstorage'
@@ -178,7 +179,7 @@ it('checks identity again before pending work, not just at run admission', async
   expect((await engine.executeBytes(plan, source, target))[0]).toMatchObject({
     success: false,
     error: expect.stringContaining('source or destination changed'),
-    item: { outcome: { kind: 'known-not-committed' } }
+    item: { outcome: { kind: OUTCOME.knownNotCommitted } }
   })
   expect(source.readFile).not.toHaveBeenCalled()
 })

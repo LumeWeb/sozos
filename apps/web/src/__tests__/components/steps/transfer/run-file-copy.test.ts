@@ -4,7 +4,9 @@ import {
   ItemState,
   SelectionKind,
   type FileResource,
-  type FileTransferItem
+  type FileTransferItem,
+  OUTCOME,
+  NOT_COMMITTED
 } from '@sozos/contracts'
 import { PREVIEW_SIZES } from '@/lib/thumbnail-jobs'
 import {
@@ -103,14 +105,20 @@ it('says an unconfirmed copy may have arrived', () => {
 
 it('sends a file back to review when the destination asked for it', () => {
   const needsReview = item(ItemState.Failed, {
-    outcome: { kind: 'known-not-committed', reason: 'fresh-review-required' }
+    outcome: {
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.freshReviewRequired
+    }
   })
   expect(fileLabel(needsReview, 'known-not-committed', false)).toBe(
     FILE_ROW_COPY.reviewAgain
   )
   // Any other refusal is a plain "not written".
   const skipped = item(ItemState.Skipped, {
-    outcome: { kind: 'known-not-committed', reason: 'collision-skipped' }
+    outcome: {
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.collisionSkipped
+    }
   })
   expect(fileLabel(skipped, 'known-not-committed', false)).toBe(
     FILE_ROW_COPY.notWritten

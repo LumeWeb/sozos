@@ -1,3 +1,4 @@
+import { STAGE } from '@sozos/contracts'
 import { afterEach, expect, it } from 'vitest'
 import { calibrateCase } from '../testing'
 
@@ -24,7 +25,7 @@ it('names the destination when the destination is what is capped', async () => {
   // The commit took the second a two-megabyte payload needs at two megabytes a
   // second, so the case states the cap rather than a duration that implies one.
   expect(
-    report.stages.find((s) => s.name === 'commit')!.seconds
+    report.stages.find((s) => s.name === STAGE.commit)!.seconds
   ).toBeGreaterThan(0.8)
 }, 15_000)
 
@@ -56,7 +57,7 @@ it('counts the attempts a file cost, so a retried read is visible in the report'
     commitSeconds: 0.01,
     retries: 3
   })
-  const file = report.stages.find((stage) => stage.name === 'file')
+  const file = report.stages.find((stage) => stage.name === STAGE.file)
   expect(file?.retries).toBe(3)
   // A file span covers the whole pipeline and never names itself the limiter.
   expect(report.verdict.limiter).not.toBe('file')

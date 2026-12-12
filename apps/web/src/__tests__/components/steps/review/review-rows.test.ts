@@ -3,7 +3,9 @@ import {
   ItemState,
   SelectionKind,
   type ByteTransferPlan,
-  type FileResource
+  type FileResource,
+  OUTCOME,
+  NOT_COMMITTED
 } from '@sozos/contracts'
 import {
   Attention,
@@ -58,12 +60,12 @@ it('orders attention pending, unknown, skipped, done', () => {
     Attention.Done
   ])
   const pending = item('/a.txt', ItemState.Pending)
-  const unknown = item('/b.txt', ItemState.Failed, { kind: 'unknown' })
+  const unknown = item('/b.txt', ItemState.Failed, { kind: OUTCOME.unknown })
   const skipped = item('/c.txt', ItemState.Skipped, {
-    kind: 'known-not-committed',
-    reason: 'collision-skipped'
+    kind: OUTCOME.knownNotCommitted,
+    reason: NOT_COMMITTED.collisionSkipped
   })
-  const done = item('/d.txt', ItemState.Completed, { kind: 'committed' })
+  const done = item('/d.txt', ItemState.Completed, { kind: OUTCOME.committed })
   expect([done, skipped, unknown, pending].map(rank)).toEqual([3, 2, 1, 0])
 })
 
@@ -76,17 +78,20 @@ it('names each state in the words the screen uses', () => {
   const cases: [PlanItem, string][] = [
     [item('/a.txt', ItemState.Pending), 'Pending review'],
     [
-      item('/b.txt', ItemState.Failed, { kind: 'unknown' }),
+      item('/b.txt', ItemState.Failed, { kind: OUTCOME.unknown }),
       'A copy needs checking'
     ],
     [
       item('/c.txt', ItemState.Skipped, {
-        kind: 'known-not-committed',
-        reason: 'collision-skipped'
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.collisionSkipped
       }),
       'Skipped (no write)'
     ],
-    [item('/d.txt', ItemState.Completed, { kind: 'committed' }), 'Completed']
+    [
+      item('/d.txt', ItemState.Completed, { kind: OUTCOME.committed }),
+      'Completed'
+    ]
   ]
   expect(cases.map(([member]) => rowState(member))).toEqual(
     cases.map(([, words]) => words)
@@ -98,8 +103,8 @@ it('does not call a write nobody can retry completed', () => {
   // landed and not retryable. Its state is failed, so the row is not done, and the
   // totals count it as one that needs checking.
   const refused = item('/a.txt', ItemState.Failed, {
-    kind: 'known-not-committed',
-    reason: 'fresh-review-required'
+    kind: OUTCOME.knownNotCommitted,
+    reason: NOT_COMMITTED.freshReviewRequired
   })
   expect(attentionOf(refused)).toBe(Attention.Unknown)
   expect(rowState(refused)).toBe('A copy needs checking')
@@ -109,7 +114,7 @@ it('puts what needs an answer first, whatever order it was handed', () => {
   const page = reviewRows(
     [file('/done.txt'), file('/todo.txt')],
     planOf([
-      item('/done.txt', ItemState.Completed, { kind: 'committed' }),
+      item('/done.txt', ItemState.Completed, { kind: OUTCOME.committed }),
       item('/todo.txt', ItemState.Pending)
     ]),
     0

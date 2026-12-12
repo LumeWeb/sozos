@@ -1,4 +1,4 @@
-import { ItemState, type TransferItem } from '@sozos/contracts'
+import { ItemState, type TransferItem, OUTCOME } from '@sozos/contracts'
 import { itemOutcome } from '@sozos/transfer'
 
 /**
@@ -53,16 +53,17 @@ export function countRun(
   const outcomes = items.map((item) => outcomeOf(item, isExecuting))
   const live = items.map((item) => liveWrite(item, isExecuting))
   return {
-    confirmed: outcomes.filter((outcome) => outcome === 'committed').length,
+    confirmed: outcomes.filter((outcome) => outcome === OUTCOME.committed)
+      .length,
     importing: live.filter(Boolean).length,
-    unknown: outcomes.filter((outcome) => outcome === 'unknown').length,
+    unknown: outcomes.filter((outcome) => outcome === OUTCOME.unknown).length,
     pending: items.filter((item) => item.state === ItemState.Pending).length,
     stillCopying: items.filter(
       (item) =>
         item.state === ItemState.InProgress && item.outcome === undefined
     ).length,
     notCommitted: outcomes.filter(
-      (outcome) => outcome === 'known-not-committed'
+      (outcome) => outcome === OUTCOME.knownNotCommitted
     ).length
   }
 }
@@ -285,8 +286,12 @@ export function groupState(
   }
 ): GroupReadings {
   const outcomes = members.map((member) => outcomeOf(member, facts.isExecuting))
-  const confirmed = outcomes.filter((outcome) => outcome === 'committed').length
-  const unknown = outcomes.filter((outcome) => outcome === 'unknown').length
+  const confirmed = outcomes.filter(
+    (outcome) => outcome === OUTCOME.committed
+  ).length
+  const unknown = outcomes.filter(
+    (outcome) => outcome === OUTCOME.unknown
+  ).length
   const active = members.some((member) => member.state === ItemState.InProgress)
   const waiting =
     !active &&

@@ -10,6 +10,7 @@
  * point. A header can lag its items; it cannot lead them.
  */
 import type { Storage } from 'unstorage'
+import { RECORD_PREFIX } from './keys'
 import {
   ItemState as State,
   messageOf,
@@ -17,7 +18,8 @@ import {
   OUTCOME,
   type TransferCheckpoint,
   type TransferPlan,
-  type TransferProgress
+  type TransferProgress,
+  SelectionKind
 } from '@sozos/contracts'
 import {
   CHECKPOINT_VERSION,
@@ -45,7 +47,7 @@ const MUTABLE_KEYS = [
 const STATUSES = Object.values(ExecutionStatus)
 /** The header key stays the only `transfer:` prefixed key, so existing
  * prefix scans (saved imports, thumbnails) keep seeing exactly one per job. */
-export const headerKey = (id: string): string => `transfer:${id}`
+export const headerKey = (id: string): string => `${RECORD_PREFIX}${id}`
 export const planKey = (id: string): string => `transfer-plan:${id}`
 export const itemPrefix = (id: string): string => `transfer-item:${id}:`
 const itemKey = (id: string, index: number): string =>
@@ -188,7 +190,10 @@ function progressFor(plan: TransferPlan): TransferProgress {
     ).length,
     bytesTransferred: committed.reduce(
       (total, item) =>
-        total + (item.selection.kind === 'file' ? item.selection.file.size : 0),
+        total +
+        (item.selection.kind === SelectionKind.File
+          ? item.selection.file.size
+          : 0),
       0
     ),
     totalBytes: plan.totalSize,
@@ -200,7 +205,11 @@ function progressFor(plan: TransferPlan): TransferProgress {
  * Returns null only when nothing is stored for this job. */
 export async function readStoredCheckpoint(
   storage: Storage,
-  id: string
+  id: string,
+  // The keys the caller already listed. A listing that reads many records then reads
+  // the store once, while the disagreement between a store and its plan is still
+  // caught, which deriving the entry keys from the plan would miss.
+  keys?: readonly string[]
 ): Promise<TransferCheckpoint | null> {
   const header = await storage.getItem<unknown>(headerKey(id))
   if (header === null) return null
@@ -233,23 +242,31 @@ export async function readStoredCheckpoint(
   const plan = structuredClone(stored) as TransferPlan
 
   const prefix = itemPrefix(id)
-  const itemKeys = (await storage.getKeys()).filter((key) =>
-    key.startsWith(prefix)
+  const itemKeys = new Set(
+    (keys ?? (await storage.getKeys())).filter((key) => key.startsWith(prefix))
   )
+  // The plan says how many entries this record has, so an entry written after the
+  // caller listed the store is still read: a snapshot alone would compose a plan from
+  // entries that have since been written, and the record would read as inconsistent.
+  for (let index = 0; index < plan.items.length; index += 1)
+    itemKeys.add(itemKey(id, index))
   // All in flight together: a resumable job can carry thousands of items, and one
   // await per record turns that into one IndexedDB round trip per item.
   const entries = await Promise.all(
-    itemKeys.map(async (key) => {
+    [...itemKeys].map(async (key) => {
       const index = Number(key.slice(prefix.length))
       if (!Number.isSafeInteger(index) || index < 0)
         throw unreadable('Invalid saved import entry')
-      return [
-        index,
-        parseItemRecord(await storage.getItem<unknown>(key))
-      ] as const
+      const storedEntry = await storage.getItem<unknown>(key)
+      // A plan names every entry it has, and an entry with no record yet is an entry
+      // that has not started, not one whose outcome was lost.
+      if (storedEntry === null || storedEntry === undefined) return null
+      return [index, parseItemRecord(storedEntry)] as const
     })
   )
-  const mutations = new Map<number, Record<string, unknown>>(entries)
+  const mutations = new Map<number, Record<string, unknown>>(
+    entries.filter((entry) => entry !== null)
+  )
 
   const items = plan.items.map((item, index) => {
     const mutation = mutations.get(index)
@@ -283,14 +300,17 @@ export async function readStoredCheckpoint(
 
 export async function removeStoredCheckpoint(
   storage: Storage,
-  id: string
+  id: string,
+  // The keys the caller already listed, in the same storage's own namespace. A sweep
+  // removing many records then reads the store once instead of once per record.
+  keys?: readonly string[]
 ): Promise<void> {
   // The file list goes first, then the item records, and the header last. Stopping
   // part way then leaves a record that refuses to load rather than one whose
   // remaining items compose as unstarted work, and the removal can run again.
   const prefix = itemPrefix(id)
   await storage.removeItem(planKey(id))
-  for (const key of await storage.getKeys())
+  for (const key of keys ?? (await storage.getKeys()))
     if (key.startsWith(prefix)) await storage.removeItem(key)
   await storage.removeItem(headerKey(id))
 }

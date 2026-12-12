@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { ItemState, PlanMechanism, SelectionKind } from '@sozos/contracts'
+import {
+  ItemState,
+  PlanMechanism,
+  SelectionKind,
+  OUTCOME,
+  Placement
+} from '@sozos/contracts'
 import { parseTransferCheckpoint, parseTransferPlan } from '../checkpoint'
 import { checkpoint, plan, referencePlan } from './fixtures'
 
@@ -29,6 +35,25 @@ describe('a reviewed plan', () => {
     expect(() =>
       parseTransferCheckpoint({ ...checkpoint(), state: 'reviewing' }, 'job')
     ).toThrow('Invalid saved import')
+  })
+
+  it('refuses a record id that would be read as another record’s preview', () => {
+    // A preview is stored as `preview:<record>[:<item>[:<size>]]` and read by its
+    // first segment, so an id with a separator in it could be attributed to another
+    // record — or be skipped by the record that owns it.
+    expect(() => parseTransferPlan(plan({ id: 'job:two' }))).toThrow(
+      'Invalid transfer intent'
+    )
+    expect(() => parseTransferPlan(referencePlan({ id: 'job:two' }))).toThrow(
+      'Invalid transfer intent'
+    )
+    // A preview's own plan is named by that root, which carries a separator.
+    expect(parseTransferPlan(plan({ id: 'preview:job_a:item:64' })).id).toBe(
+      'preview:job_a:item:64'
+    )
+    expect(() => parseTransferPlan(plan({ id: 'preview:' }))).toThrow(
+      'Invalid transfer intent'
+    )
   })
 
   it('refuses a summary that disagrees with its items', () => {
@@ -96,7 +121,7 @@ describe('a reviewed plan', () => {
           receipt,
           state: ItemState.Completed,
           objectId: 'o',
-          outcome: { kind: 'committed' }
+          outcome: { kind: OUTCOME.committed }
         })
       )
     ).toThrow('Invalid transfer intent')
@@ -111,7 +136,7 @@ describe('a reviewed plan', () => {
           ...base.items[0]!,
           state: ItemState.Completed,
           objectId: 'o',
-          outcome: { kind: 'committed' },
+          outcome: { kind: OUTCOME.committed },
           receipt: { metadataId: 'm', contentHash: `sha256:${'a'.repeat(64)}` },
           selection: {
             ...base.items[0]!.selection,
@@ -208,7 +233,7 @@ describe('a saved checkpoint', () => {
       parseTransferPlan(
         withItem({
           state: ItemState.Failed,
-          outcome: { kind: 'unknown' },
+          outcome: { kind: OUTCOME.unknown },
           retryable: true
         })
       )
@@ -295,7 +320,7 @@ describe('a reference copy', () => {
     expect(() =>
       parseTransferPlan({
         ...referencePlan(),
-        placement: 'preserve-path'
+        placement: Placement.PreservePath
       } as never)
     ).toThrow('Invalid transfer intent')
   })
@@ -303,7 +328,7 @@ describe('a reference copy', () => {
   it('refuses a reference item carrying a receipt, which is a byte write', () => {
     const candidate = written()
     candidate.items[0]!.state = ItemState.Completed
-    candidate.items[0]!.outcome = { kind: 'committed' }
+    candidate.items[0]!.outcome = { kind: OUTCOME.committed }
     candidate.items[0]!.objectId = 'object'
     candidate.items[0]!.receipt = {
       metadataId: 'm',
@@ -341,7 +366,7 @@ it('accepts import-time metadata from a source that reported no usable date', ()
     ]
   } as unknown as ReturnType<typeof plan>)
   const selection = parsed.items[0]!.selection
-  expect(selection.kind === 'file' ? selection.output?.timeBasis : null).toBe(
-    'import-time'
-  )
+  expect(
+    selection.kind === SelectionKind.File ? selection.output?.timeBasis : null
+  ).toBe('import-time')
 })

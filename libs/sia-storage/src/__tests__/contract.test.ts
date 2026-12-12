@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import { createHash } from 'node:crypto'
 import { sha256 } from '@noble/hashes/sha256'
 import { describe, expect, it, vi } from 'vitest'
@@ -356,7 +357,13 @@ describe('independent consumer negative controls', () => {
     const check = (hash: string, size = 5) =>
       decodeFileMetadata(
         new TextEncoder().encode(
-          JSON.stringify({ ...draft(), hash, size, kind: 'file', version: 1 })
+          JSON.stringify({
+            ...draft(),
+            hash,
+            size,
+            kind: SelectionKind.File,
+            version: 1
+          })
         ).buffer
       )
     expect(hasCompleteFileMetadata(check(''))).toBe(false)

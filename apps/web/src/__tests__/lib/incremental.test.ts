@@ -10,7 +10,8 @@ import {
   ItemState,
   Placement,
   PlanMechanism,
-  SelectionKind
+  SelectionKind,
+  OUTCOME
 } from '@sozos/contracts'
 import type { ByteSize, FileResource, FileWriter } from '@sozos/contracts'
 import { History } from '@/lib/incremental'
@@ -414,7 +415,7 @@ it('answers the file check from a finished import that kept only its confirmatio
           {
             id: 'item',
             state: ItemState.Completed,
-            outcome: { kind: 'committed' },
+            outcome: { kind: OUTCOME.committed },
             retryCount: 0,
             selection: { kind: SelectionKind.File, file: reviewed }
           }

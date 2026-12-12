@@ -1,3 +1,9 @@
+import {
+  ExecutionStatus,
+  ItemState,
+  PlanMechanism,
+  type TransferPlan
+} from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Storage } from 'unstorage'
 import { createStorage } from 'unstorage'
@@ -6,12 +12,20 @@ import type { CloudProvider } from '@sozos/cloud'
 import type {
   EndpointBinding,
   FileResource,
+  ByteTransferPlan,
+  FileTransferItem,
   TransferCheckpoint
 } from '@sozos/contracts'
 import { createPackedWriter, SiaStorageWriter } from '@sozos/sia-storage'
 import { TransferCoordinator, browserJobLease } from '@sozos/transfer'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
-import { readStoredCheckpoint, writeStoredCheckpoint } from '@sozos/persist'
+import {
+  previewKey,
+  previewRoot,
+  readStoredCheckpoint,
+  removeStoredCheckpoint,
+  writeStoredCheckpoint
+} from '@sozos/persist'
 import {
   previewStorage,
   runImmediateThumbnails,
@@ -175,7 +189,7 @@ async function setup() {
   if (!results[0]?.success)
     throw new Error(`Original fixture failed: ${JSON.stringify(results[0])}`)
   const committed = await readStoredCheckpoint(storage, plan.id)
-  if (!committed || committed.plan.mechanism !== 'bytes')
+  if (!committed || committed.plan.mechanism !== PlanMechanism.Bytes)
     throw new Error('Original was not durable')
   return {
     storage,
@@ -202,6 +216,143 @@ async function setup() {
     }
   }
 }
+
+it('stores a preview journal under the root its previews describe', async () => {
+  const f = await setup()
+  try {
+    await runImmediateThumbnails(f.storage, f.committed, f.source, f.target)
+    // A journal that will not read names nothing, so the key it is stored under has to
+    // name the import its previews belong to.
+    expect(
+      await f.storage.hasItem(previewKey(previewRoot(f.committed.id)))
+    ).toBe(true)
+  } finally {
+    await f.close()
+  }
+})
+
+/** An entry with its write still to run: no outcome, and no receipt it earned. */
+function unsettled(item: FileTransferItem): FileTransferItem {
+  const {
+    outcome: _outcome,
+    receipt: _receipt,
+    objectId: _objectId,
+    acknowledgedObjectIds: _acknowledged,
+    attemptId: _attempt,
+    error: _error,
+    retryable: _retryable,
+    ...row
+  } = item
+  return { ...row, state: ItemState.Pending, retryCount: 0 }
+}
+
+it('adopts a preview journal stored under a job id', async () => {
+  const f = await setup()
+  try {
+    await runImmediateThumbnails(f.storage, f.committed, f.source, f.target)
+    const previews = previewStorage(f.storage)
+    const root = previewRoot(f.committed.id)
+    const stored = await readStoredCheckpoint(previews, root)
+    if (!stored) throw new Error('preview journal missing')
+    const legacyId = 'job_0f1e'
+    const bytes = stored.plan as ByteTransferPlan
+    const plan: TransferPlan = {
+      ...bytes,
+      id: legacyId,
+      // One entry still to write: a run only inspects a journal with work left, and
+      // what an unsettled entry carries is its state, not the receipt it earned.
+      items: bytes.items.map((item, index) =>
+        index === 0 ? unsettled(item) : item
+      )
+    }
+    await writeStoredCheckpoint(previews, {
+      plan,
+      status: ExecutionStatus.Running,
+      writePlan: true,
+      dirty: plan.items.map((_item: unknown, index: number) => index)
+    })
+    await removeStoredCheckpoint(previews, root)
+    const ops: string[] = []
+    const watched = new Proxy(f.storage, {
+      get(target, prop, receiver) {
+        if (prop === 'removeItem')
+          return async (key: string) => {
+            ops.push(`remove ${key}`)
+            return target.removeItem(key)
+          }
+        if (prop === 'setItem')
+          return async (key: string, value: never) => {
+            ops.push(`set ${key}`)
+            return target.setItem(key, value)
+          }
+        return Reflect.get(target, prop, receiver)
+      }
+    })
+    await runImmediateThumbnails(watched, f.committed, f.source, f.target)
+    // The old record is gone before the new one exists, so an interruption between the
+    // two leaves no journal rather than two a reader cannot choose between.
+    const removal = ops.indexOf(`remove preview:transfer:${legacyId}`)
+    const firstWrite = ops.findIndex((op) =>
+      op.startsWith('set preview:transfer')
+    )
+    expect(removal).toBeGreaterThanOrEqual(0)
+    expect(firstWrite).toBeGreaterThan(removal)
+    // The key names the record its previews describe, and the job id it carried is gone.
+    const adopted = await readStoredCheckpoint(previews, root)
+    expect(adopted).toBeTruthy()
+    // Moving the journal keeps what it recorded: the entries it holds are the ones the
+    // run wrote, not the plan's blank entries.
+    expect(adopted?.plan.items.map((row) => row.id)).toEqual(
+      bytes.items.map((row) => row.id)
+    )
+    // A moved journal keeps the records it wrote, not the blank entries of the plan
+    // it names.
+    expect(adopted?.plan.items.every((row) => row.receipt?.metadataId)).toBe(
+      true
+    )
+    expect(await readStoredCheckpoint(previews, legacyId)).toBeNull()
+  } finally {
+    await f.close()
+  }
+})
+
+it('drops a journal under its key that describes another record', async () => {
+  const f = await setup()
+  try {
+    const root = previewRoot(f.committed.id)
+    const plan = {
+      ...f.committed,
+      id: root,
+      source: { ...f.committed.source, root: 'preview:another-record' },
+      // An entry that names the other record, so the test can tell whose entry survived.
+      items: f.committed.items.map((row) => ({ ...row, id: 'foreign-item' }))
+    }
+    await writeStoredCheckpoint(previewStorage(f.storage), {
+      plan,
+      status: ExecutionStatus.Completed,
+      writePlan: true,
+      dirty: plan.items.map((_item: unknown, index: number) => index)
+    })
+    const states = await runImmediateThumbnails(
+      f.storage,
+      f.committed,
+      f.source,
+      f.target
+    )
+    expect(states[f.committed.items[0]!.id]).toEqual({
+      64: 'confirmed',
+      512: 'confirmed'
+    })
+    // The record under its key described someone else, so none of its entries were
+    // adopted: the import's own previews are what is stored afterwards.
+    const stored = await readStoredCheckpoint(previewStorage(f.storage), root)
+    expect(stored?.plan.items.map((row) => row.id)).not.toContain(
+      'foreign-item'
+    )
+  } finally {
+    await f.close()
+  }
+})
 
 it('puts both preview sizes of one original in a single derivative commit', async () => {
   const f = await setup()
@@ -273,7 +424,7 @@ it('makes previews for a committed original in a reviewed-collision checkpoint',
   const f = await setup()
   try {
     const saved = await readStoredCheckpoint(f.storage, f.committed.id)
-    if (!saved || saved.plan.mechanism !== 'bytes')
+    if (!saved || saved.plan.mechanism !== PlanMechanism.Bytes)
       throw new Error('Missing reviewed checkpoint')
     saved.plan.items[0]!.selection.conflict = {
       action: 'add-version',
@@ -322,7 +473,7 @@ it('labels a committed original without a destination metadata receipt as having
   const f = await setup()
   try {
     const saved = await readStoredCheckpoint(f.storage, f.committed.id)
-    if (!saved || saved.plan.mechanism !== 'bytes')
+    if (!saved || saved.plan.mechanism !== PlanMechanism.Bytes)
       throw new Error('Missing original')
     delete saved.plan.items[0]!.receipt
     await rewriteCheckpoint(f.storage, saved)

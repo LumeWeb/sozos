@@ -8,7 +8,9 @@ import {
   type FileResource,
   type FileTransferItem,
   type ItemOutcome,
-  type ObservedDestinationFile
+  type ObservedDestinationFile,
+  OUTCOME,
+  NOT_COMMITTED
 } from '@sozos/contracts'
 import { reviewFacts } from '@/components/steps/review/review-facts'
 
@@ -71,8 +73,8 @@ const held = (id: string): ObservedDestinationFile =>
   ({ id: `held-${id}`, path: `/${id}` }) as ObservedDestinationFile
 
 const skipped: ItemOutcome = {
-  kind: 'known-not-committed',
-  reason: 'collision-skipped'
+  kind: OUTCOME.knownNotCommitted,
+  reason: NOT_COMMITTED.collisionSkipped
 }
 
 it('has nothing to say before a plan exists', () => {
@@ -104,7 +106,7 @@ it('turns a path the destination holds into a conflict', () => {
 it('counts what a resume has left, and what already landed', () => {
   const facts = reviewFacts(
     plan([
-      item('done', ItemState.Completed, { kind: 'committed' }),
+      item('done', ItemState.Completed, { kind: OUTCOME.committed }),
       item('gone', ItemState.Skipped, skipped),
       item('left')
     ]),
@@ -133,8 +135,8 @@ it('does not count an item skipped for another reason as settled work', () => {
     plan([
       item('done', ItemState.Completed),
       item('blocked', ItemState.Skipped, {
-        kind: 'known-not-committed',
-        reason: 'fresh-review-required'
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.freshReviewRequired
       })
     ]),
     []

@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import type {
   DestinationAccount,
   ObservedDestinationFile,
@@ -66,7 +67,7 @@ function stepsOf(
   const byId = new Map(shareableItems.map((item) => [item.id, item] as const))
   const groups = planWriteGroups(
     shareableItems.flatMap((item) =>
-      item.selection.kind === 'file'
+      item.selection.kind === SelectionKind.File
         ? [
             {
               id: item.id,
@@ -104,7 +105,10 @@ function stepsOf(
 function blocksOf(step: Step): number {
   const bytes = step.items.reduce(
     (total, item) =>
-      total + (item.selection.kind === 'file' ? item.selection.file.size : 0),
+      total +
+      (item.selection.kind === SelectionKind.File
+        ? item.selection.file.size
+        : 0),
     0
   )
   if (!(bytes > 0)) return 1
@@ -147,7 +151,7 @@ function inFlightPeak(
 
 function freedBlocks(item: TransferItem, sizes: Map<string, number>): number {
   const selection = item.selection
-  if (selection.kind !== 'file') return 0
+  if (selection.kind !== SelectionKind.File) return 0
   const size = sizes.get(selection.file.path)
   if (size === undefined || !(size > 0)) return 0
   return Math.floor(size / SIA_OPTIMAL_DATA_BYTES)

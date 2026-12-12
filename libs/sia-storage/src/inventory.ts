@@ -1,3 +1,4 @@
+import { SelectionKind } from '@sozos/contracts'
 import { getLogger } from '@logtape/logtape'
 export type SiaInventoryCursor = { id: string; after: Date }
 export type SiaEventSummary = {
@@ -59,7 +60,7 @@ function readVersion(
   if (value.kind === 'thumb') return null
   if (
     value.version !== 1 ||
-    value.kind !== 'file' ||
+    value.kind !== SelectionKind.File ||
     typeof value.id !== 'string' ||
     !value.id ||
     typeof value.name !== 'string' ||

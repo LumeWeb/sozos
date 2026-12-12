@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { DEFAULT_INDEXER_URL, delay } from '@sozos/contracts'
+import { DEFAULT_INDEXER_URL, delay, SelectionKind } from '@sozos/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createMockSia,
@@ -870,7 +870,7 @@ describe('SiaStorageWriter', () => {
         })
         expect(encoded).toMatchObject({
           version: 1,
-          kind: 'file',
+          kind: SelectionKind.File,
           name: 'photo.bin',
           directory: 'Photos/Vacation',
           size: 5,
@@ -1017,7 +1017,7 @@ describe('encodeFileMetadata', () => {
     )
     expect(record).toMatchObject({
       version: 1,
-      kind: 'file',
+      kind: SelectionKind.File,
       name: 'photo.bin',
       size: 5,
       tags: [],

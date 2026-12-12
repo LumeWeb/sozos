@@ -5,8 +5,9 @@ import {
   rowButtons,
   savedImportHeading,
   savedImportNote,
-  RemovalAction
-} from '@/lib/saved-import-copy'
+  RemovalAction,
+  type Removal
+} from '@/lib/saved-imports/copy'
 
 /**
  * One record, the states it can be in, and what each one says.
@@ -228,7 +229,7 @@ it('offers only the actions the record allows, resume first', () => {
 })
 
 it('says what each removal would cost before it happens', () => {
-  const actions: RemovalAction[] = [
+  const actions: Removal[] = [
     RemovalAction.Cancel,
     RemovalAction.Discard,
     RemovalAction.Forget
