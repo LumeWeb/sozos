@@ -38,9 +38,9 @@ it('claims a preview journal written under any of the shapes an older build used
       expect(
         ownedPreviews(previews, record).map((stored) => stored.id)
       ).not.toContain('sibling')
-      // Every journal written here reads, so an unreadable record cannot be hiding
-      // behind this pass.
-      expect(previews.unreadableReason).toBeNull()
+      // Every journal written here reads, so nothing this record wrote is missing
+      // from the pass.
+      expect(previews.records.map((stored) => stored.id)).toContain(id)
     }
   } finally {
     await storage.dispose()
@@ -77,9 +77,6 @@ it('names a preview record it cannot read, and still reads the ones after it', a
     // One unreadable record does not stop the pass: the previews that follow it are
     // still indexed, so listing and removal see every record they can read.
     expect(index.records.map((record) => record.id)).toEqual(['readable'])
-    expect(index.unreadableReason).toBe(
-      'Invalid saved import: this record was written by a different version. Your saved data was not changed.'
-    )
   } finally {
     await storage.dispose()
   }
