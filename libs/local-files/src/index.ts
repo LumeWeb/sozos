@@ -18,6 +18,7 @@ import {
 import { addFile, addFolder, emptyTree, type LocalTree } from './tree'
 import {
   foldersOf,
+  MAX_FILES,
   pickedPath,
   walk,
   type EntryLike,
@@ -241,12 +242,22 @@ function parentOf(path: string): string {
   return cut <= 0 ? '/' : path.slice(0, cut)
 }
 
-/** The folders a picked file list implies, without the root itself. */
+/**
+ * The folders a picked file list implies, without the root itself.
+ *
+ * A file input reports the whole folder at once, so the list is bounded here the
+ * way a drop is bounded by the walk: a pick past the cap reads what it can and says
+ * how much it left, rather than freezing the page on a folder nobody meant to copy.
+ */
 export function treeOfPicked(files: readonly PickedFile[]): LocalTree {
   const tree = emptyTree()
-  for (const file of files) {
+  for (const file of files.slice(0, MAX_FILES)) {
     addFile(tree, pickedPath(file), file)
   }
+  if (files.length > MAX_FILES)
+    log.warn('left {count} picked files out of the tree, past the cap', {
+      count: files.length - MAX_FILES
+    })
   for (const folder of foldersOf(
     [...tree.files.keys()].map((path) => ({ path }))
   ))

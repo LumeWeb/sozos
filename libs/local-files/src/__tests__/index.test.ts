@@ -5,6 +5,7 @@ import {
   localFilesPlugin,
   treeOfPicked
 } from '../index'
+import { MAX_FILES } from '../walk'
 import type { ResourceEntry } from '@sozos/contracts'
 
 function picked(relative: string, bytes = 'hello', time = 1_700_000_000_000) {
@@ -120,6 +121,27 @@ describe('a source on this computer', () => {
   it('names the root as the parent of a file that sits at the top', async () => {
     const reader = new LocalFilesReader(treeOfPicked([picked('loose.txt')]))
     expect((await reader.getMetadata('/loose.txt')).parentId).toBe('root')
+  })
+
+  it('reads only what the pick admits, and says how much it left', () => {
+    const files = Array.from({ length: MAX_FILES + 3 }, (_, index) => {
+      const file = {
+        name: `f${index}.txt`,
+        size: 1,
+        lastModified: 1,
+        type: '',
+        stream: () => new ReadableStream(),
+        slice: () => new Blob()
+      }
+      Object.defineProperty(file, 'webkitRelativePath', {
+        value: `Many/f${index}.txt`
+      })
+      return file as unknown as File
+    })
+    const tree = treeOfPicked(files)
+    expect(tree.files.size).toBe(MAX_FILES)
+    expect(tree.files.has('/Many/f0.txt')).toBe(true)
+    expect(tree.files.has(`/Many/f${MAX_FILES + 2}.txt`)).toBe(false)
   })
 
   it('declares a pick, and stores nothing between reloads', () => {
