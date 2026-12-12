@@ -15,6 +15,7 @@
   "dependencies": {
     "@logtape/logtape": "catalog:",
     "@noble/hashes": "catalog:",
+    "@lumeweb/sia-upload-pool": "catalog:",
     "@sozos/contracts": "workspace:*",
     "buffer": "catalog:"
   },

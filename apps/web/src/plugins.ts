@@ -36,13 +36,13 @@ export function registerAllPlugins() {
       key: 'sia-storage',
       app: siaStorageApplication.create().getAppMeta(),
       access: { existing: true, create: true },
-      // The run dispatches bins onto `deviceLanes().rails`, and the writer opens
-      // one commit on each of those rails. A writer deriving its own count could
-      // open fewer than the run asked for and hold the extra bins in the queue.
+      // The run dispatches bins onto `deviceLanes().commits`, and the writer opens
+      // one commit on each of those. A writer deriving its own count could open
+      // fewer than the run asked for and hold the extra bins in the queue.
       create: () =>
         new SiaStorageWriter({
-          rails: () => deviceLanes().rails,
-          uploadSlabs: () => deviceLanes().uploadSlabs,
+          rails: () => deviceLanes().commits,
+          uploadSlabs: () => deviceLanes().slabDepth,
           // The writer records on this side and hands the worker only what it can
           // clone, so a measurement may be asked for after the writer exists.
           meter: () => activeMeter()

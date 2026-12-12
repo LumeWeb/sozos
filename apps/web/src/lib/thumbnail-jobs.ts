@@ -14,10 +14,7 @@ import {
   PlanMechanism
 } from '@sozos/contracts'
 import type { CloudProvider } from '@sozos/cloud'
-import {
-  SIA_OPTIMAL_DATA_BYTES,
-  type SiaStorageWriter
-} from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES, type SiaStorageWriter } from '@sozos/sia-storage'
 import {
   PREVIEW_ROOT_PREFIX,
   perItemPreviewRoot,
@@ -550,7 +547,7 @@ async function runImmediateThumbnailsLocked(
       if (existing && existing.plan.mechanism !== PlanMechanism.Bytes)
         throw new Error('Invalid preview intent')
       const engine = new TransferCoordinator(separate, browserJobLease, {
-        grouping: { maxBytes: SIA_OPTIMAL_DATA_BYTES * 4, maxItems: 1024 }
+        grouping: { maxBytes: OPTIMAL_DATA_BYTES * 4, maxItems: 1024 }
       })
       const transfer =
         existing?.plan ??

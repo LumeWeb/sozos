@@ -1,59 +1,84 @@
 import { getLogger } from '@logtape/logtape'
 import {
-  laneBudget,
+  commitPeakBytes,
   readDeviceSignals,
+  SLAB_BYTES,
+  writeBudget,
   type DeviceSignals,
-  type LaneBudget
-} from '@sozos/contracts'
-import { ONE_COMMIT_BYTES, SIA_SLAB_BYTES } from '@sozos/sia-storage'
+  type WriteBudget
+} from '@lumeweb/sia-upload-pool'
 import { probeCommit } from './commit-probe'
 
 /**
- * The commits and slab buffers this device may run at once.
+ * The commits and slab buffers this device may run at once, plus the lanes local
+ * work may use.
  *
  * A Sia commit holds the slab set it is filling plus the one uploading, and a set
- * is 120 MiB of shard buffers, so the rail count is a memory question that
- * `@sozos/contracts` answers from what the browser reports. The run dispatches
- * bins onto these rails and the destination writer opens one commit per rail, so
- * both read this answer instead of deriving their own.
+ * is 120 MiB of shard buffers, so the commit count is a memory question that
+ * `@lumeweb/sia-upload-pool` answers from what the browser reports. The run
+ * dispatches bins onto those commits and the destination writer opens one upload
+ * per commit, so both read this answer instead of deriving their own.
  */
 
-/** Two commits: what a second rail costs, and what the ceiling is sized for. */
-const TWO_COMMITS = 2 * ONE_COMMIT_BYTES
+/** Two commits: what a second commit costs, and what the ceiling is sized for. */
+const TWO_COMMITS = 2 * commitPeakBytes(1)
+
+/**
+ * Concurrent preview/decode lanes.
+ *
+ * A preview is local CPU work — decoding an image and scaling it — so it is a core
+ * count rather than a byte budget, which is why the write budget has no opinion on
+ * it. One core stays with the page, the count stops at four, and a person who
+ * asked to save data or a hidden tab gets a single lane.
+ */
+const MAX_CPU_LANES = 4
+
+export interface TransferLanes extends WriteBudget {
+  /** Concurrent preview/decode lanes, which the write budget does not answer. */
+  cpuLanes: number
+}
+
+function cpuLanes(signals: DeviceSignals): number {
+  if (signals.saveData || !signals.visible) return 1
+  return Math.max(1, Math.min(signals.cores - 1, MAX_CPU_LANES))
+}
 
 export function transferLanes(
   signals: DeviceSignals = readDeviceSignals(),
   fits: () => boolean = () => probeCommit(TWO_COMMITS).fits
-): LaneBudget {
+): TransferLanes {
   // Every Safari and every Firefox reports no memory at all, and the budget reads
   // that silence as a small device. The allocator is the one other thing that can
   // answer, so it is asked for two commits before the app settles for one: a floor
   // is only raised to what the bytes were just shown to hold.
   const measured =
     signals.memoryBytes === undefined && fits() ? TWO_COMMITS : undefined
-  return laneBudget(signals, {
-    slabBytes: SIA_SLAB_BYTES,
-    ...(measured === undefined ? {} : { floorBytes: measured })
-  })
+  return {
+    ...writeBudget(signals, {
+      slabBytes: SLAB_BYTES,
+      ...(measured === undefined ? {} : { floorBytes: measured })
+    }),
+    cpuLanes: cpuLanes(signals)
+  }
 }
 
 const log = getLogger(['sozos', 'app', 'run'])
 
-let settled: LaneBudget | undefined
+let settled: TransferLanes | undefined
 /** The answer for this device, measured once and kept for the run. */
-export function deviceLanes(): LaneBudget {
+export function deviceLanes(): TransferLanes {
   if (!settled) {
     settled = transferLanes()
     const reported = readDeviceSignals().memoryBytes !== undefined
-    // One line per page load: the rail count is why a run is slow, and a browser
+    // One line per page load: the commit count is why a run is slow, and a browser
     // that reports no memory is why the answer came from the allocator instead.
     log.info(
-      'this device runs {rails} commits at once, {uploadSlabs} slab buffers each',
+      'this device runs {commits} commits at once, {slabDepth} slab buffers each',
       {
-        rails: settled.rails,
-        uploadSlabs: settled.uploadSlabs,
+        commits: settled.commits,
+        slabDepth: settled.slabDepth,
         cpuLanes: settled.cpuLanes,
-        totalBytes: settled.totalBytes,
+        bufferBytes: settled.bufferBytes,
         overBudget: settled.overBudget,
         memory: reported ? 'reported' : 'unreported'
       }
@@ -70,7 +95,7 @@ export function deviceLanes(): LaneBudget {
  * under-counts the overlap rather than over-counting it.
  */
 export function railsInFlight(): number {
-  return settled?.rails ?? 1
+  return settled?.commits ?? 1
 }
 
 /** Forgets the measured answer, so the next read measures again. */

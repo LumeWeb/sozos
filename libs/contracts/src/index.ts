@@ -1,5 +1,4 @@
 export * from './admission'
-export * from './capacity'
 export * from './delay'
 export * from './destination'
 export * from './endpoints'

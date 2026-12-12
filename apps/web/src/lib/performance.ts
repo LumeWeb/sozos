@@ -200,7 +200,7 @@ function environment() {
 
 function ends() {
   const lanes = deviceLanes()
-  return { rails: lanes.rails, uploadSlabs: lanes.uploadSlabs }
+  return { rails: lanes.commits, uploadSlabs: lanes.slabDepth }
 }
 
 /**
@@ -246,7 +246,7 @@ function reportOf(spans: readonly Span[]): PerformanceReport {
       host: hosts[0]
     },
     destination: { indexer },
-    device: { rails: lanes.rails, uploadSlabs: lanes.uploadSlabs }
+    device: lanes
   })
 }
 

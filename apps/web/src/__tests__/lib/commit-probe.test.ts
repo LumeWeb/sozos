@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { ONE_COMMIT_BYTES } from '@sozos/sia-storage'
+import { commitPeakBytes } from '@sozos/sia-storage'
 import { commitFitsInThisEnvironment, probeCommit } from '@/lib/commit-probe'
 
 /**
@@ -18,9 +18,9 @@ it('holds the span it was asked for and says how big it was', () => {
 })
 
 it('asks for one commit by default, because that is what a copy needs', () => {
-  expect(ONE_COMMIT_BYTES).toBe(2 * 120 * 1024 * 1024)
+  expect(commitPeakBytes(1)).toBe(2 * 120 * 1024 * 1024)
   const probe = probeCommit()
-  expect(probe.bytes).toBe(ONE_COMMIT_BYTES)
+  expect(probe.bytes).toBe(commitPeakBytes(1))
 })
 
 it('refuses a span no linear memory can address, without calling the device small', () => {
@@ -51,15 +51,15 @@ it('asks the allocator only where the budget cannot answer', () => {
   // Two gibibytes is the floor, so the budget and a commit are the same number
   // and only the allocator can say whether it is really there.
   expect(commitFitsInThisEnvironment(phone, probe)).toBe(false)
-  expect(asked).toEqual([ONE_COMMIT_BYTES])
+  expect(asked).toEqual([commitPeakBytes(1)])
 
   // Sixteen gibibytes buys more than a commit, so there is nothing to ask.
   expect(commitFitsInThisEnvironment(desktop, probe)).toBe(true)
-  expect(asked).toEqual([ONE_COMMIT_BYTES])
+  expect(asked).toEqual([commitPeakBytes(1)])
 
   // A browser that will not report memory is the floor case too: the guess is
   // one commit, and the guess gets checked.
   const { memoryBytes: _reported, ...silent } = phone
   expect(commitFitsInThisEnvironment(silent, probe)).toBe(false)
-  expect(asked).toEqual([ONE_COMMIT_BYTES, ONE_COMMIT_BYTES])
+  expect(asked).toEqual([commitPeakBytes(1), commitPeakBytes(1)])
 })

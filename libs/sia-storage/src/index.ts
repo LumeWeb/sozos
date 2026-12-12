@@ -3,8 +3,7 @@ import {
   isAdmissionRejected,
   isRailLimitUnreadable,
   messageOf,
-  laneBudget,
-  readDeviceSignals,
+  railLimitUnreadable,
   type FileMetadata,
   type FileWriter,
   type WriteResult,
@@ -21,8 +20,14 @@ import {
 } from '@sozos/contracts'
 import { DEFAULT_INDEXER_URL, type Meter, type Span } from '@sozos/contracts'
 import { assertSiaMetadataDraft } from './metadata'
-import { DATA_SHARDS, PARITY_SHARDS, SIA_SLAB_BYTES } from './geometry'
-import { createWriteRails } from './rails'
+import {
+  createWritePool,
+  DATA_SHARDS,
+  PARITY_SHARDS,
+  readDeviceSignals,
+  SLAB_BYTES,
+  writeBudget
+} from '@lumeweb/sia-upload-pool'
 export { createPackedWriter } from './writer'
 export { destinationAccountOf } from './account'
 export {
@@ -32,10 +37,13 @@ export {
 } from './inventory'
 export type { SiaEventSummary, SiaInventoryCursor } from './inventory'
 export {
-  ONE_COMMIT_BYTES,
-  SIA_OPTIMAL_DATA_BYTES,
-  SIA_SLAB_BYTES
-} from './geometry'
+  commitPeakBytes,
+  DATA_SHARDS,
+  OPTIMAL_DATA_BYTES,
+  PARITY_SHARDS,
+  SECTOR_BYTES,
+  SLAB_BYTES
+} from '@lumeweb/sia-upload-pool'
 
 // Sia Storage app identity
 const APP_ID = new Uint8Array([
@@ -164,8 +172,8 @@ export class SiaStorageWriter implements FileWriter {
    * Slab buffers this writer may ask the SDK to hold.
    *
    * Derived from the device by default: one packed upload already holds
-   * `SIA_SLAB_BYTES` (120 MiB) of zeroed shard buffers before it reads a byte, so
-   * this value comes from the memory budget. Tests inject a fixed value.
+   * `SLAB_BYTES` (120 MiB) of zeroed shard buffers before it reads a byte, so
+   * this value is the budget's `slabDepth`. Tests inject a fixed value.
    */
   private readonly uploadSlabs: () => number
   /**
@@ -202,14 +210,30 @@ export class SiaStorageWriter implements FileWriter {
     } = {}
   ) {
     const budget = () =>
-      laneBudget(readDeviceSignals(), { slabBytes: SIA_SLAB_BYTES })
-    this.uploadSlabs = options.uploadSlabs ?? (() => budget().uploadSlabs)
-    this.rails = options.rails ?? (() => budget().rails)
+      writeBudget(readDeviceSignals(), { slabBytes: SLAB_BYTES })
+    this.uploadSlabs = options.uploadSlabs ?? (() => budget().slabDepth)
+    this.rails = options.rails ?? (() => budget().commits)
     this.meter = options.meter ?? undefined
   }
-  // Rails: the device decides how many commits fit, and a caller that starts more
-  // waits for a permit.
-  private readonly rail = createWriteRails(() => this.rails())
+  // Commits: the device decides how many fit, and a caller that starts more waits
+  // for a permit.
+  private readonly rail = createWritePool(() => this.readableRailLimit())
+  /**
+   * The commit limit, or the refusal that names why it cannot be read.
+   *
+   * The pool reads the limit on every acquisition, so an unusable reading must
+   * refuse the call that read it rather than park the first commit on a comparison
+   * that can never pass. The refusal is this process's, before any work began, so
+   * it carries the name a rejection classifier reports as not committed.
+   */
+  private readableRailLimit(): number {
+    const raw = this.rails()
+    if (!Number.isFinite(raw))
+      throw railLimitUnreadable(
+        `A rail limit must be a finite number, got ${String(raw)}`
+      )
+    return raw
+  }
   // In-memory only: reuse requires the same object, path and reviewed fields, and
   // the identity does not survive a reload or a rebuilt object.
   private readonly logicalIds = new WeakMap<

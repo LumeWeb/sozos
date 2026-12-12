@@ -8,7 +8,8 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, expect, it } from 'vitest'
-import { delay, type DeviceSignals } from '@sozos/contracts'
+import { delay } from '@sozos/contracts'
+import type { DeviceSignals } from '@lumeweb/sia-upload-pool'
 import { createStorage } from 'unstorage'
 import memoryDriver from 'unstorage/drivers/memory'
 import { TransferCoordinator, type JobLease } from '@sozos/transfer'
@@ -74,7 +75,7 @@ async function run(signals: DeviceSignals, fits = holds(false)) {
     {
       concurrency: 1,
       grouping: BIN_LIMITS,
-      rails: transferLanes(signals, fits).rails
+      rails: transferLanes(signals, fits).commits
     }
   )
   const selected = files(4)
@@ -125,29 +126,51 @@ it('gives a device that reports eight gigabytes two rails and a desktop three', 
   // Two commits are 2 × 120 MiB of buffers plus the two halves uploading. A machine
   // that reports 8 GiB is the smallest that runs this app on a desktop, and it pays
   // for two; the ceiling pays for three and not for four.
-  expect(transferLanes(device(8)).rails).toBe(2)
-  expect(transferLanes(device(16)).rails).toBe(3)
-  expect(transferLanes(device(32)).rails).toBe(3)
+  expect(transferLanes(device(8)).commits).toBe(2)
+  expect(transferLanes(device(16)).commits).toBe(3)
+  expect(transferLanes(device(32)).commits).toBe(3)
 })
 
 it('keeps a small device to a single rail', () => {
   // Nothing lowers the cost of one commit, so a device that cannot pay for two
   // runs one at a time and says so through the budget rather than through a claim.
-  expect(transferLanes(device(4), holds(true)).rails).toBe(1)
-  expect(transferLanes(device(2), holds(true)).rails).toBe(1)
+  expect(transferLanes(device(4), holds(true)).commits).toBe(1)
+  expect(transferLanes(device(2), holds(true)).commits).toBe(1)
 })
 
 it('asks the allocator where the browser reports no memory', () => {
   // Safari and Firefox report nothing, and silence is not a measurement. The
   // allocator is asked for the two commits a second rail needs.
   const measured = transferLanes(device(undefined), holds(true))
-  expect(measured.rails).toBe(2)
+  expect(measured.commits).toBe(2)
   // The raised floor is what the probe just held, so the two accounts agree.
   expect(measured.overBudget).toBe(false)
-  expect(transferLanes(device(undefined), holds(false)).rails).toBe(1)
+  expect(transferLanes(device(undefined), holds(false)).commits).toBe(1)
   // A device that did report memory needs no second opinion: the budget answers,
   // and a probe that would disagree is not consulted.
-  expect(transferLanes(device(4), holds(true)).rails).toBe(1)
+  expect(transferLanes(device(4), holds(true)).commits).toBe(1)
+})
+
+it('leaves a core for the page and stops at four preview lanes', () => {
+  // Previews decode and scale on the page's own threads, so the count is cores
+  // rather than bytes: one core stays with the page, and four lanes is the cap.
+  expect(transferLanes(device(8, 1)).cpuLanes).toBe(1)
+  expect(transferLanes(device(8, 2)).cpuLanes).toBe(1)
+  expect(transferLanes(device(8, 6)).cpuLanes).toBe(4)
+  expect(transferLanes(device(8, 32)).cpuLanes).toBe(4)
+  // The write budget is not the preview answer: the same device states both.
+  expect(transferLanes(device(8, 6))).toMatchObject({
+    commits: 2,
+    slabDepth: 1,
+    cpuLanes: 4
+  })
+})
+
+it('goes to one preview lane when the person asked to save data or the tab is hidden', () => {
+  const many = device(32, 16)
+  expect(transferLanes({ ...many, saveData: true }).cpuLanes).toBe(1)
+  expect(transferLanes({ ...many, visible: false }).cpuLanes).toBe(1)
+  expect(transferLanes(many).cpuLanes).toBe(4)
 })
 
 it('sends two bins at once on the rails the device allows', async () => {
@@ -202,8 +225,8 @@ it('records the budget the device settled on, and what it was read from', () => 
     category: 'sozos.app.run',
     level: 'info',
     properties: {
-      rails: budget.rails,
-      uploadSlabs: budget.uploadSlabs,
+      commits: budget.commits,
+      slabDepth: budget.slabDepth,
       memory: 'unreported'
     }
   })

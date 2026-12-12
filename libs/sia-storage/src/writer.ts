@@ -3,7 +3,12 @@ import type { Meter } from '@sozos/contracts'
 import { Buffer } from 'buffer'
 import { sha256 } from '@noble/hashes/sha256'
 import { assertSiaMetadataDraft, encodeFileMetadata } from './metadata'
-import { SECTOR_BYTES, SIA_OPTIMAL_DATA_BYTES } from './geometry'
+import {
+  checkSourceSize,
+  countedSource,
+  OPTIMAL_DATA_BYTES,
+  SECTOR_BYTES
+} from '@lumeweb/sia-upload-pool'
 import {
   isAdmissionRejected,
   STAGE,
@@ -62,7 +67,7 @@ function sendingTracker(
   const seen = new Set<string>()
   const perSlab = options.dataShards + options.parityShards
   const slabParts = new Map<number, Set<number>>()
-  const slabs = Math.max(1, Math.ceil(payloadBytes / SIA_OPTIMAL_DATA_BYTES))
+  const slabs = Math.max(1, Math.ceil(payloadBytes / OPTIMAL_DATA_BYTES))
   const totalParts = slabs * perSlab
   let blocksSent = 0
   return (shard: ShardUpload): void => {
@@ -114,40 +119,98 @@ export interface OwnedPackedWriter extends SiaPackedWriter {
 }
 
 /**
- * Forwards exactly the bytes a source produces while hashing and counting them,
- * and refuses to forward more than the reviewed size.
+ * Forwards exactly the bytes a source produces while hashing and counting them.
  *
- * The SDK registers no object for a failed `add`, and buffered-but-uncommitted
- * bytes are dropped, so a source that fails part-way is a per-object failure.
- * `failure()` is what tells the caller that.
+ * The library's counter owns the review size: it refuses a chunk that would cross
+ * it, drops it, and counts what the source produced, so the bound and the byte
+ * count are stated once and no byte the review did not account for is hashed or
+ * forwarded. `checkSourceSize` states the precondition the count rests on: a size
+ * a stream can be held to. A source that ends anywhere but at that size is the
+ * item's own mismatch, not a failed read: its bytes are already in a commit, so
+ * the stream closes and the caller compares the count after `add` returns.
+ * `failure()` is what tells a failed read apart from that difference.
  */
 function observeSource(data: ReadableStream<Uint8Array>, size: number) {
+  checkSourceSize('reviewed source', size)
   const hash = sha256.create()
-  const reader = data.getReader()
-  let consumed = 0
-  let eof = false
+  const input = data.getReader()
   let readError: unknown
+  let eof = false
   let stopped = false
+  let inputReleased = false
+  let counterReleased = false
   let pendingPull: Promise<void> | undefined
+  let pumpPull: Promise<void> | undefined
   let settlement: Promise<void> | undefined
   let controller!: ReadableStreamDefaultController<Uint8Array>
+
+  const releaseInput = () => {
+    if (inputReleased) return
+    inputReleased = true
+    input.releaseLock()
+  }
+  const releaseCounter = () => {
+    if (counterReleased) return
+    counterReleased = true
+    counter.releaseLock()
+  }
+
+  // The pump is the only reader of the caller's stream, so a failed read keeps its
+  // own error and a cancellation reaches the provider with the reason the caller
+  // gave. A pull that is still waiting when the stream is cancelled closes nothing:
+  // its stream is already gone.
+  let pumping = false
+  const pumped = new ReadableStream<Uint8Array>(
+    {
+      pull(value) {
+        pumping = true
+        pumpPull = (async () => {
+          try {
+            const chunk = await input.read()
+            if (!pumping) return
+            pumping = false
+            if (chunk.done) {
+              releaseInput()
+              value.close()
+            } else value.enqueue(chunk.value)
+          } catch (error) {
+            pumping = false
+            if (stopped) return
+            readError = error
+            value.error(error)
+          }
+        })()
+        return pumpPull
+      },
+      cancel(reason) {
+        pumping = false
+        return input.cancel(reason).catch(() => {})
+      }
+    },
+    { highWaterMark: 0 }
+  )
+  const counted = countedSource(pumped, size)
+  const counter = counted.stream.getReader()
+
   const settle = (reason: unknown): Promise<void> => {
     if (eof) return Promise.resolve()
     // Only called after setup/add has settled, or when native explicitly
     // cancels its stream. Cancel unblocks a pending read before releasing.
     settlement ??= (async () => {
       stopped = true
+      pumping = false
       controller.error(reason)
-      const cancellation = reader.cancel(reason)
-      try {
-        await cancellation
-      } finally {
-        await pendingPull
-        reader.releaseLock()
-      }
+      await counter.cancel(reason).catch(() => {})
+      // A pull that failed has already failed its stream, so this waits for the
+      // read it held rather than for its answer.
+      await pendingPull?.catch(() => {})
+      await pumpPull?.catch(() => {})
+      releaseCounter()
+      releaseInput()
     })()
     return settlement
   }
+
   const stream = new ReadableStream<Uint8Array>(
     {
       start(value) {
@@ -155,23 +218,40 @@ function observeSource(data: ReadableStream<Uint8Array>, size: number) {
       },
       pull(value) {
         pendingPull = (async () => {
+          let chunk: ReadableStreamReadResult<Uint8Array>
           try {
-            const chunk = await reader.read()
+            chunk = await counter.read()
+          } catch {
             if (stopped) return
-            if (chunk.done) {
+            // A failed read is the source's own error. What the counter refuses is
+            // a size: a chunk past the review is an overrun, and a stream that
+            // ended short closes here so the caller's count comparison answers for
+            // it after `add` returns.
+            if (readError) value.error(readError)
+            else if (counted.produced() > size)
+              value.error(new Error('Sia Storage stream exceeds reviewed size'))
+            else {
               eof = true
-              reader.releaseLock()
+              releaseCounter()
               value.close()
-            } else {
-              if (chunk.value.byteLength > size - consumed)
-                throw new Error('Sia Storage stream exceeds reviewed size')
-              hash.update(chunk.value)
-              consumed += chunk.value.byteLength
-              value.enqueue(chunk.value)
             }
+            return
+          }
+          if (stopped) return
+          if (chunk.done) {
+            eof = true
+            releaseCounter()
+            value.close()
+            return
+          }
+          try {
+            hash.update(chunk.value)
+            value.enqueue(chunk.value)
           } catch (error) {
+            // Forwarding is where the hash and the stream meet, so a failure here
+            // is the source's to report: nothing of the commit can be named for it.
             readError = error
-            if (!stopped) value.error(error)
+            value.error(error)
           }
         })()
         return pendingPull
@@ -186,7 +266,7 @@ function observeSource(data: ReadableStream<Uint8Array>, size: number) {
     stream,
     settle,
     failure: () => readError,
-    consumed: () => consumed,
+    consumed: () => counted.produced(),
     ended: () => eof,
     digest: () =>
       `sha256:${hash.digest().reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '')}` as const

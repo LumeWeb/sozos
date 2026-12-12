@@ -13,7 +13,7 @@
  */
 
 import { SelectionKind } from '@sozos/contracts'
-import { compareText } from './order'
+import { planUploadGroups } from '@lumeweb/sia-upload-pool'
 import type { TransferItem } from '@sozos/contracts'
 
 /**
@@ -69,60 +69,38 @@ export interface GroupingLimits {
   maxItems: number
 }
 
-function byPath(left: GroupableItem, right: GroupableItem): number {
-  if (left.path === right.path) return compareText(left.id, right.id)
-  return compareText(left.path, right.path)
-}
-
-function bySizeThenPath(left: GroupableItem, right: GroupableItem): number {
-  if (left.size !== right.size) return right.size - left.size
-  return byPath(left, right)
-}
-
 /**
  * Packs largest first into the fullest group that still has room.
  *
- * Best-fit decreasing beat every other rule on all eight simulated distributions
- * (`benches/packing-sim.mjs`, `docs/plans/packing-policy.md`). Next-fit in path
- * order reached 200 slabs where 150 would do, and sat 21 % above the best rule on
- * its worst distribution.
+ * The packing is `@lumeweb/sia-upload-pool`'s: best-fit decreasing, sized from the
+ * reviewed plan and ordered by the key it is given, so the same plan always yields
+ * the same groups. This function states the key. A reviewed path is what a resumed
+ * run recognises, so the path is the key: groups come back in path order and a size
+ * tie breaks on the path, which keeps the progress list readable and lets a resume
+ * pack the groups it would have packed.
  *
- * Two properties are fixed. Sizes come from the reviewed plan, and the tiebreak is
- * the path, so a resumed run regroups the remaining files into the groups it would
- * have made. The result comes back in path order, so the progress list stays
- * readable even though packing filled it by size.
+ * A plan names each path once, so the map hands back the item the group holds. A
+ * path that appeared twice keeps both items apart by a suffix the group never
+ * shows, so one cannot claim the other's bytes.
  */
 export function planWriteGroups(
   items: readonly GroupableItem[],
   limits: GroupingLimits
 ): WriteGroup[] {
-  const maxBytes = Math.max(1, Math.floor(limits.maxBytes))
-  const maxItems = Math.max(1, Math.floor(limits.maxItems))
-  const open: WriteGroup[] = []
-  for (const item of [...items].sort(bySizeThenPath)) {
-    if (!Number.isSafeInteger(item.size) || item.size < 0)
-      throw new Error(`Reviewed size is unusable for ${item.path}`)
-    // A review admits an empty file. Nothing packs with it — there is no byte to
-    // account for — so it is its own group and the destination answers for it.
-    if (item.size === 0) {
-      open.push({ items: [item], bytes: 0 })
-      continue
-    }
-    // The fullest group that can still take it: first fit over descending sizes.
-    let best: WriteGroup | undefined
-    for (const group of open) {
-      if (group.items.length >= maxItems) continue
-      if (group.bytes + item.size > maxBytes) continue
-      if (!best || group.bytes > best.bytes) best = group
-    }
-    if (best) {
-      best.items.push(item)
-      best.bytes += item.size
-      continue
-    }
-    open.push({ items: [item], bytes: item.size })
-  }
-  return open
-    .map((group) => ({ ...group, items: [...group.items].sort(byPath) }))
-    .sort((left, right) => byPath(left.items[0]!, right.items[0]!))
+  const byKey = new Map<string, GroupableItem>()
+  const plannable = items.map((item, index) => {
+    // The packer keys its groups by the string it is given, and it breaks a size
+    // tie on that same string. A reviewed path cannot be the whole key: two files
+    // may share one, and a duplicate download is named `/a (1)`, which is what a
+    // suffix on `/a` would spell. A NUL cannot appear in a path, so appending the
+    // position to the path keeps every key unique while the path still decides the
+    // order — the same groups a resumed run would have packed.
+    const key = `${item.path}\u0000${index}`
+    byKey.set(key, item)
+    return { id: key, size: item.size }
+  })
+  return planUploadGroups(plannable, limits).map((group) => ({
+    bytes: group.bytes,
+    items: group.items.map((entry) => byKey.get(entry.id)!)
+  }))
 }

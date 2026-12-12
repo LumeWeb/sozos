@@ -59,7 +59,7 @@ async function withTarget(
     actor: ActorRef
     sdk: PackedSdk<'node'>
   }) => Promise<void>,
-  options?: { uploadSlabs?: () => number }
+  options?: { rails?: () => number; uploadSlabs?: () => number }
 ) {
   const mock = createMockSia()
   try {
@@ -820,6 +820,27 @@ describe('SiaStorageWriter', () => {
         )
       },
       { uploadSlabs: () => 4 }
+    )
+  })
+  it('refuses a commit limit it cannot read, before any work starts', async () => {
+    // A limit that is not a finite number can never admit a caller, so the writer
+    // refuses the call itself. That refusal happened here, before anything was
+    // sent, and the row says so rather than blaming the destination.
+    await withTarget(
+      async ({ target }): Promise<void> => {
+        const result = await target.writeFile(
+          '/Photos/Vacation/photo.bin',
+          source().stream,
+          metadata
+        )
+        expect(result).toMatchObject({
+          success: false,
+          effect: 'not-committed',
+          retryable: true,
+          error: expect.stringMatching(/did not report how many writes/)
+        })
+      },
+      { rails: () => Number.NaN }
     )
   })
   it('asks for one slab when the budget has room for nothing else', async () => {

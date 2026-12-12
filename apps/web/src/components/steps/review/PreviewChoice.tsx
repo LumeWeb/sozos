@@ -1,6 +1,6 @@
 import { useMigration } from '@/context'
 import { Checkbox } from '@/components/ui/checkbox'
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { formatBytes } from '@/lib/utils'
 
 /**
@@ -29,9 +29,9 @@ export function PreviewChoice() {
         <span className="text-xs text-ink-faint">
           Small PNGs stored next to each photo, only for images under 20 MB.
           They go into one extra block together (
-          {formatBytes(SIA_OPTIMAL_DATA_BYTES)}), so a two-preview import no
-          longer costs two blocks. Your Sia app makes its own thumbnails, so
-          this is optional.
+          {formatBytes(OPTIMAL_DATA_BYTES)}), so a two-preview import no longer
+          costs two blocks. Your Sia app makes its own thumbnails, so this is
+          optional.
         </span>
       </label>
     </div>

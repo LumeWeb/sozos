@@ -12,7 +12,7 @@ import {
   countRun,
   runPhase
 } from '@/components/steps/transfer/run-figures'
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 
 /**
  * The run card at the two shapes that look least alike.
@@ -84,7 +84,7 @@ function card(
     bytesTotal: progress.totalBytes,
     rate: progress.transferRate,
     previews: countPreviews([]),
-    slabBytes: SIA_OPTIMAL_DATA_BYTES,
+    slabBytes: OPTIMAL_DATA_BYTES,
     groupedReplacements: true,
     items,
     isExecuting: true,
@@ -157,7 +157,7 @@ export const TwoGroupsSending: Story = {
       parts: 12,
       totalParts: 750,
       bytes: 0,
-      totalBytes: 4 * SIA_OPTIMAL_DATA_BYTES,
+      totalBytes: 4 * OPTIMAL_DATA_BYTES,
       elapsedMs: 42_000,
       itemIds: ['item-file-a.bin']
     },
@@ -166,7 +166,7 @@ export const TwoGroupsSending: Story = {
         parts: 12,
         totalParts: 750,
         bytes: 0,
-        totalBytes: 4 * SIA_OPTIMAL_DATA_BYTES,
+        totalBytes: 4 * OPTIMAL_DATA_BYTES,
         elapsedMs: 42_000,
         itemIds: ['item-file-a.bin']
       },
@@ -174,7 +174,7 @@ export const TwoGroupsSending: Story = {
         parts: 5,
         totalParts: 750,
         bytes: 0,
-        totalBytes: 4 * SIA_OPTIMAL_DATA_BYTES,
+        totalBytes: 4 * OPTIMAL_DATA_BYTES,
         elapsedMs: 31_000,
         itemIds: ['item-file-b.bin']
       }
@@ -209,7 +209,7 @@ export const BigFileBesideSmallFiles: Story = {
       parts: 300,
       totalParts: 750,
       bytes: 0,
-      totalBytes: 4 * SIA_OPTIMAL_DATA_BYTES,
+      totalBytes: 4 * OPTIMAL_DATA_BYTES,
       elapsedMs: 62_000,
       itemIds: ['item-file-big.bin']
     },
@@ -218,7 +218,7 @@ export const BigFileBesideSmallFiles: Story = {
         parts: 300,
         totalParts: 750,
         bytes: 0,
-        totalBytes: 4 * SIA_OPTIMAL_DATA_BYTES,
+        totalBytes: 4 * OPTIMAL_DATA_BYTES,
         elapsedMs: 62_000,
         itemIds: ['item-file-big.bin']
       },
@@ -226,7 +226,7 @@ export const BigFileBesideSmallFiles: Story = {
         parts: 14,
         totalParts: 30,
         bytes: 0,
-        totalBytes: SIA_OPTIMAL_DATA_BYTES,
+        totalBytes: OPTIMAL_DATA_BYTES,
         elapsedMs: 21_000,
         itemIds: manySmall.map((one) => one.id)
       }

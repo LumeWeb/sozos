@@ -16,7 +16,7 @@ import {
   RunPhase,
   runPhase
 } from './run-figures'
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { groupsReplacements } from '@/lib/bins'
 import { downloadPerfReport } from '@/lib/performance'
 
@@ -137,7 +137,7 @@ export function TransferProgress() {
             // A block is one slab's payload, not one bin: a bin holds four
             // slabs, so this is the payload of one block and not the packing
             // budget of a group.
-            slabBytes={SIA_OPTIMAL_DATA_BYTES}
+            slabBytes={OPTIMAL_DATA_BYTES}
             items={items}
             isExecuting={isExecuting}
             groupedReplacements={groupsReplacements()}
