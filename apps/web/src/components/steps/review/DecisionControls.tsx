@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { Decision } from '@sozos/contracts'
-import type { ReviewChoices } from './review-choices'
+import type { ReviewChoices } from './choices'
 
 /**
  * The buttons for one path.

@@ -23,28 +23,23 @@ import { ReviewSummary } from './ReviewSummary'
 import { StorageUse } from './StorageUse'
 import { ReviewItemRows } from './ReviewItemRows'
 import { DecisionList } from './DecisionList'
-import { useReviewChoices } from './review-choices'
+import { useReviewChoices } from './choices'
 import { PreviewChoice } from './PreviewChoice'
 import { ReviewNotices } from './ReviewNotices'
-import { loadActivity } from './review-load'
+import { loadActivity } from './load'
 import {
   CHECKING,
   PreparationState,
   READY,
   type Preparation
-} from './review-preparation'
+} from './preparation'
 import { ReviewActivity } from './ReviewActivity'
-import type { ChoiceActivity } from './review-choices'
+import type { ChoiceActivity } from './choices'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useReviewRun } from './use-review-run'
 import { useDestinationInventory } from './use-destination-inventory'
-import { reviewFacts } from './review-facts'
-import {
-  ReviewMode,
-  reviewMode,
-  REVIEW_MODE_COPY,
-  startBlocked
-} from './review-mode'
+import { reviewFacts } from './facts'
+import { ReviewMode, reviewMode, REVIEW_MODE_COPY, startBlocked } from './mode'
 import { StartConfirmDialog } from './StartConfirmDialog'
 import { FinishConfirmDialog } from './FinishConfirmDialog'
 

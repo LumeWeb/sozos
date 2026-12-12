@@ -15,7 +15,7 @@ import {
   reviewRows,
   ROWS_PER_PAGE,
   rowState
-} from '@/components/steps/review/review-rows'
+} from '@/components/steps/review/rows'
 
 /**
  * The review list's order and pages, mounted nowhere.

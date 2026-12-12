@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { InventoryState } from '@/lib/review-inventory'
-import { loadActivity } from '@/components/steps/review/review-load'
+import { loadActivity } from '@/components/steps/review/load'
 import type { Inventory } from '@/components/steps/review/use-destination-inventory'
 
 const idle: Inventory = { state: InventoryState.Idle, matches: [] }

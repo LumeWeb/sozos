@@ -6,8 +6,8 @@ import {
   DestinationStage,
   IDLE_ATTEMPT,
   WordCopy
-} from '@/components/steps/destination/destination-state'
-import type { AttemptState } from '@/components/steps/destination/destination-state'
+} from '@/components/steps/destination/state'
+import type { AttemptState } from '@/components/steps/destination/state'
 
 /**
  * Every stage a connection attempt moves through, and what it carries.

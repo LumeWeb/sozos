@@ -12,7 +12,7 @@ import {
 import { DecisionControls } from './DecisionControls'
 import { bulkActionKey, bulkActions, conflictBadges } from './decisions'
 import { Decision } from '@sozos/contracts'
-import { ChoiceTone, type ReviewChoices } from './review-choices'
+import { ChoiceTone, type ReviewChoices } from './choices'
 
 /**
  * The conflicts, one row each, with the bulk answer above them.

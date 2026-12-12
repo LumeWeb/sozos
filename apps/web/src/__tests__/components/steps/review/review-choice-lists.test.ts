@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Decision } from '@sozos/contracts'
-import { chosenLists } from '@/components/steps/review/review-choices'
+import { chosenLists } from '@/components/steps/review/choices'
 
 /**
  * What one file's answer saves.

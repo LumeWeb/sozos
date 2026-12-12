@@ -7,11 +7,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import {
-  REVIEW_MODE_COPY,
-  startConfirmBody,
-  type ReviewMode
-} from './review-mode'
+import { REVIEW_MODE_COPY, startConfirmBody, type ReviewMode } from './mode'
 
 /**
  * The last question before the first block.

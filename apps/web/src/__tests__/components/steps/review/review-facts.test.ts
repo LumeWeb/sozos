@@ -12,7 +12,7 @@ import {
   OUTCOME,
   NOT_COMMITTED
 } from '@sozos/contracts'
-import { reviewFacts } from '@/components/steps/review/review-facts'
+import { reviewFacts } from '@/components/steps/review/facts'
 
 /**
  * Every number the review states, from one call.
