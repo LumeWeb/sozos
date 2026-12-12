@@ -60,3 +60,18 @@ it('hands a dropped file over as a tree the driver reads', async () => {
     '/Photos/a.txt'
   ])
 })
+
+it('refuses a drop that carried nothing, instead of connecting an empty drive', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource request={request} onPicked={onPicked} onCancel={vi.fn()} />
+  )
+  const zone = document.querySelector('[data-testid="pick-source"]')!
+  const event = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', {
+    value: { items: [], files: [] }
+  })
+  zone.dispatchEvent(event)
+  await expect.element(page.getByRole('alert')).toBeVisible()
+  expect(onPicked).not.toHaveBeenCalled()
+})

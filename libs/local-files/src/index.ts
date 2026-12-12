@@ -40,6 +40,15 @@ export const LOCAL_FILES_NAME = 'local-files'
  */
 export const LOCAL_ROOT = 'this-computer'
 
+/**
+ * The id the review walks from.
+ *
+ * The rest of the app starts a listing at `root` and expects every top-level entry
+ * to name it as a parent, so the pick's own top level answers to that id rather than
+ * to the empty path the paths themselves use.
+ */
+export const ROOT_ID = 'root'
+
 /** What the plugin would need to know to say where it connects. */
 export function pickDeclaration(): PickRequest {
   return {
@@ -89,7 +98,7 @@ export class LocalFilesReader implements CloudProvider {
       (path) => path !== '/'
     )
     for (const path of paths) {
-      const parent = parentOf(path)
+      const parent = parentOf(path) === '/' ? ROOT_ID : parentOf(path)
       const held = this.#children.get(parent)
       if (held) held.push(path)
       else this.#children.set(parent, [path])
@@ -123,16 +132,17 @@ export class LocalFilesReader implements CloudProvider {
    */
   async *listFolder(
     folderId: string,
-    relativeDirectory = folderId === '/' ? '' : folderId.slice(1),
+    relativeDirectory = isRoot(folderId) ? '' : folderId.slice(1),
     onUnsupported?: (message: string) => void
   ): AsyncIterable<ResourceEntry> {
-    for (const path of this.#children.get(folderId) ?? []) {
+    const key = isRoot(folderId) ? ROOT_ID : folderId
+    for (const path of this.#children.get(key) ?? []) {
       const name = path.slice(path.lastIndexOf('/') + 1)
       const reviewed = this.#reviewed(relativeDirectory, name, onUnsupported)
       if (reviewed === undefined) continue
       const file = this.#tree.files.get(path)
       if (file) yield this.#file(path, reviewed, file)
-      else yield { id: path, name, path: reviewed, parentId: folderId }
+      else yield { id: path, name, path: reviewed, parentId: key }
     }
   }
 
@@ -198,7 +208,7 @@ export class LocalFilesReader implements CloudProvider {
       modifiedTime: file.lastModified,
       mimeType: file.type === '' ? null : file.type,
       revision: revisionOf(file),
-      parentId: parentOf(path)
+      parentId: parentOf(path) === '/' ? ROOT_ID : parentOf(path)
     }
   }
 }
@@ -219,6 +229,11 @@ interface LocalFileEntry {
  */
 function revisionOf(file: LocalFileEntry): string {
   return `${file.size}:${file.lastModified}`
+}
+
+/** True for the id the review starts from, and for the path the pick itself uses. */
+function isRoot(folderId: string): boolean {
+  return folderId === ROOT_ID || folderId === '/'
 }
 
 function parentOf(path: string): string {

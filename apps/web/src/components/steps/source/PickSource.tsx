@@ -40,12 +40,17 @@ export function PickSource({
     setDragging(false)
     setProblem(null)
     try {
-      onPicked(
-        await treeOfDrop({
-          items: [...event.dataTransfer.items],
-          files: [...event.dataTransfer.files]
-        })
-      )
+      const tree = await treeOfDrop({
+        items: [...event.dataTransfer.items],
+        files: [...event.dataTransfer.files]
+      })
+      // A browser that hands over no entries and no files, or a folder that held
+      // none, would otherwise connect a drive with nothing to review in it.
+      if (tree.files.size === 0) {
+        setProblem('Nothing that can be copied was dropped.')
+        return
+      }
+      onPicked(tree)
     } catch (error) {
       // Two different folders that resolve to one path arrive here, and the
       // message names the path so the person can tell which pick to undo.

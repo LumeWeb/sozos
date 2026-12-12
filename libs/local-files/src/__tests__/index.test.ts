@@ -105,6 +105,23 @@ describe('a source on this computer', () => {
     expect(music.map((entry) => entry.name)).toEqual(['b.mp3'])
   })
 
+  it('lists the whole pick under the root the review starts from', async () => {
+    const reader = new LocalFilesReader(
+      treeOfPicked([picked('Photos/a.jpg'), picked('loose.txt')])
+    )
+    const entries = await list(reader, 'root')
+    expect(entries.map((entry) => entry.path)).toEqual([
+      '/Photos',
+      '/loose.txt'
+    ])
+    expect(entries.map((entry) => entry.parentId)).toEqual(['root', 'root'])
+  })
+
+  it('names the root as the parent of a file that sits at the top', async () => {
+    const reader = new LocalFilesReader(treeOfPicked([picked('loose.txt')]))
+    expect((await reader.getMetadata('/loose.txt')).parentId).toBe('root')
+  })
+
   it('declares a pick, and stores nothing between reloads', () => {
     expect(localFilesPlugin.name).toBe(LOCAL_FILES_NAME)
     expect(localFilesPlugin.ephemeral).toBe(true)
