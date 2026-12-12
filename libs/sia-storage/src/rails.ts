@@ -1,4 +1,4 @@
-import { admissionRejected } from '@sozos/contracts'
+import { railLimitUnreadable } from '@sozos/contracts'
 
 /**
  * A permit pool for destination commits.
@@ -18,7 +18,7 @@ export function createWriteRails(limit: () => number) {
     // is the destination's, before any work began, so it carries that name and a
     // rejection classifier can report the file as not committed.
     if (!Number.isFinite(raw))
-      throw admissionRejected(
+      throw railLimitUnreadable(
         `A rail limit must be a finite number, got ${String(raw)}`
       )
     const permits = Math.max(1, Math.floor(raw))

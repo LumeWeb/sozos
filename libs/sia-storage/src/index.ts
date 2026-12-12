@@ -1,6 +1,7 @@
 import { getLogger } from '@logtape/logtape'
 import {
   isAdmissionRejected,
+  isRailLimitUnreadable,
   messageOf,
   laneBudget,
   readDeviceSignals,
@@ -510,14 +511,17 @@ export class SiaStorageWriter implements FileWriter {
           : {})
       }
     } catch (error) {
-      // Refusing the call is wire evidence it never began, so nothing was written.
-      if (isAdmissionRejected(error))
+      // Refusing the call is evidence it never began, so nothing was written. The
+      // cause still matters: a destination that refused is not the same as a device
+      // limit this process could not read.
+      if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
         return {
           success: false,
           effect: 'not-committed',
           retryable: true,
-          error:
-            'Sia was busy with another operation, so nothing was written for this file.',
+          error: isAdmissionRejected(error)
+            ? 'Sia was busy with another operation, so nothing was written for this file.'
+            : 'The device did not report how many writes it can run at once, so nothing was written for this file.',
           path
         }
       // A disconnected worker can have committed the write before losing its reply.
@@ -682,8 +686,9 @@ export class SiaStorageWriter implements FileWriter {
             effect: 'not-committed',
             retryable: true,
             path: write.path,
-            error:
-              'Sia was busy with another operation, so nothing was written for these files.'
+            error: isRailLimitUnreadable(error)
+              ? 'The device did not report how many writes it can run at once, so nothing was written for these files.'
+              : 'Sia was busy with another operation, so nothing was written for these files.'
           })
         results = []
       }

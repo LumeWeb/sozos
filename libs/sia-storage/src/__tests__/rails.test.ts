@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { delay, isAdmissionRejected } from '@sozos/contracts'
+import { delay, isRailLimitUnreadable } from '@sozos/contracts'
 import { createWriteRails } from '../rails'
 
 it('runs as many commits at once as the device allows, and queues the rest', async () => {
@@ -105,7 +105,7 @@ it('refuses a limit that is not a finite number, instead of waiting on a rail no
 
   // A permit that no comparison can pass leaves the first caller waiting for a
   // completion that never arrives, so the rail says what went wrong instead.
-  await expect(rail(work)).rejects.toSatisfy(isAdmissionRejected)
+  await expect(rail(work)).rejects.toSatisfy(isRailLimitUnreadable)
 })
 
 it('reads the limit on every acquisition, so a later usable read still runs', async () => {
@@ -113,6 +113,6 @@ it('reads the limit on every acquisition, so a later usable read still runs', as
   const rail = createWriteRails(() => limits.shift() ?? 1)
   const work = async () => 'ran'
 
-  await expect(rail(work)).rejects.toSatisfy(isAdmissionRejected)
+  await expect(rail(work)).rejects.toSatisfy(isRailLimitUnreadable)
   await expect(rail(work)).resolves.toBe('ran')
 })
