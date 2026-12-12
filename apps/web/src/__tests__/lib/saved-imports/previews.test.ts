@@ -1,22 +1,12 @@
 import { expect, it } from 'vitest'
 
-import { createTransferStorage, isPreviewKey, previewId } from '@sozos/persist'
+import { createTransferStorage } from '@sozos/persist'
 import { previewStorage } from '@/lib/thumbnail-jobs'
-import { previewRoots, readPreviewIndex } from '@/lib/saved-imports/previews'
+import { ownedPreviews, readPreviewIndex } from '@/lib/saved-imports/previews'
 
 import { checkpoint, writeFixture } from './fixtures'
 
-/** The root a stored preview journal names, read back from the key the store holds. */
-const rootOf = async (
-  storage: Awaited<ReturnType<typeof createTransferStorage>>,
-  id: string
-) => {
-  const keys = (await storage.getKeys()).filter(isPreviewKey)
-  const key = keys.find((candidate) => previewId(candidate) === id)!
-  return `preview:${previewId(key)}`
-}
-
-it('names the root a preview journal was written under for every older shape', async () => {
+it('claims a preview journal written under any of the shapes an older build used', async () => {
   const storage = await createTransferStorage('test')
   try {
     const record = checkpoint('list')
@@ -27,10 +17,15 @@ it('names the root a preview journal was written under for every older shape', a
       `${record.plan.id}:${item.id}:64`,
       `${record.plan.id}:${item.id}:512`
     ]) {
-      await writeFixture(previewStorage(storage), checkpoint(id))
+      const journal = checkpoint(id)
+      journal.plan.source.root = `preview:${id}`
+      await writeFixture(previewStorage(storage), journal)
+      const index = await readPreviewIndex(storage, await storage.getKeys())
       // A build that wrote one preview per import, per item, or per item and size left
-      // a journal this record still owns, so its root has to be one of the named ones.
-      expect(previewRoots(record)).toContain(await rootOf(storage, id))
+      // evidence this record still owns, so a removal and a compaction reach it.
+      expect(ownedPreviews(index, record).map((stored) => stored.id)).toContain(
+        id
+      )
     }
   } finally {
     await storage.dispose()
