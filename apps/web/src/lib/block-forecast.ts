@@ -1,4 +1,4 @@
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { planWriteGroups } from '@sozos/transfer'
 
 /**
@@ -37,15 +37,15 @@ export function forecastBlocks(
       paddingPercent: 0
     }
   const groups = planWriteGroups(items, {
-    maxBytes: limits.maxBytes ?? SIA_OPTIMAL_DATA_BYTES * 4,
+    maxBytes: limits.maxBytes ?? OPTIMAL_DATA_BYTES * 4,
     maxItems: limits.maxItems ?? 1024
   })
   const slabs = groups.reduce(
     (total, group) =>
-      total + Math.max(1, Math.ceil(group.bytes / SIA_OPTIMAL_DATA_BYTES)),
+      total + Math.max(1, Math.ceil(group.bytes / OPTIMAL_DATA_BYTES)),
     0
   )
-  const pinnedBytes = slabs * SIA_OPTIMAL_DATA_BYTES
+  const pinnedBytes = slabs * OPTIMAL_DATA_BYTES
   return {
     groups: groups.length,
     slabs,

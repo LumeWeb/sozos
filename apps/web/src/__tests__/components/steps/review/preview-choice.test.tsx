@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { formatBytes } from '@/lib/utils'
 import { PreviewChoice } from '@/components/steps/review/PreviewChoice'
 import { render } from 'vitest-browser-react'
@@ -32,7 +32,7 @@ it('starts off, because a preview spends a block nobody asked for', async () => 
 it('names the one block the previews travel in, not a per-file guess', async () => {
   await render(<PreviewChoice />)
   await expect
-    .element(page.getByText(new RegExp(formatBytes(SIA_OPTIMAL_DATA_BYTES))))
+    .element(page.getByText(new RegExp(formatBytes(OPTIMAL_DATA_BYTES))))
     .toBeVisible()
   await expect
     .element(page.getByText(/one extra block together/i))

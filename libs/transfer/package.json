@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@logtape/logtape": "catalog:",
+    "@lumeweb/sia-upload-pool": "catalog:",
     "@sozos/cloud": "workspace:*",
     "@sozos/contracts": "workspace:*",
     "@sozos/persist": "workspace:*",

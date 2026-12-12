@@ -97,6 +97,20 @@ it('gives an empty file its own group instead of failing the plan', () => {
   ])
 })
 
+it('keeps two reviewed files that share a path apart, so neither takes the other’s bytes', () => {
+  // The packer keys a group by the string it is given, and this adapter gives it
+  // the path. A plan names each path once, but a repeat must still be two items
+  // with their own sizes rather than one claiming both.
+  const shared = [
+    { id: 'first', path: '/a', size: 10 },
+    { id: 'second', path: '/a', size: 20 }
+  ]
+  const groups = planWriteGroups(shared, { maxBytes: 100, maxItems: 10 })
+  expect(groups).toHaveLength(1)
+  expect(groups[0]!.bytes).toBe(30)
+  expect(groups[0]!.items.map((item) => item.id)).toEqual(['first', 'second'])
+})
+
 it('plans nothing for nothing', () => {
   expect(planWriteGroups([], { maxBytes: slab, maxItems: 256 })).toEqual([])
 })

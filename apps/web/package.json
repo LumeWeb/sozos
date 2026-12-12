@@ -15,6 +15,7 @@
     "@azure/msal-browser": "catalog:",
     "@base-ui/react": "catalog:",
     "@logtape/logtape": "catalog:",
+    "@lumeweb/sia-upload-pool": "catalog:",
     "@sozos/cloud": "workspace:*",
     "@sozos/contracts": "workspace:*",
     "@sozos/diagnostics": "workspace:*",

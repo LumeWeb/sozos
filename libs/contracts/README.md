@@ -1,7 +1,9 @@
 # `@sozos/contracts`
 
-The types a source, a destination and the app share, plus the arithmetic for
-reviewed paths, admission and capacity.
+The types a source, a destination and the app share, plus the rules for reviewed
+paths and admission. The device's upload budget lives in
+`@lumeweb/sia-upload-pool`, because it is a memory question about Sia uploads
+rather than vocabulary a source and a destination share.
 
 ## Modules
 
@@ -14,8 +16,7 @@ reviewed paths, admission and capacity.
 | `destination.ts`   | `FileWriter` and its optional replacement, overwrite and version capabilities, grouped writes, and the packed writer |
 | `progress.ts`      | what a person watched happen                                                                                         |
 | `plan.ts`          | the reviewed plan, one lifecycle value, and the saved checkpoint                                                     |
-| `capacity.ts`      | device signals to a buffer budget, then rails, buffer depth and preview lanes                                        |
-| `admission.ts`     | the name for a refusal that did not reach the destination                                                            |
+| `admission.ts`     | the names for a refusal that did not reach the destination                                                           |
 
 ## Rules the types encode
 
@@ -29,13 +30,12 @@ reviewed paths, admission and capacity.
   stream whose length differs from the reviewed size.
 - **A saved record is parsed before use.** `validBinding` checks every binding read
   from storage.
-- **Geometry is supplied by the destination.** `laneBudget` takes slab size, slab
-  cap, rail cap, floor and ceiling as inputs. Sia's 120 MiB slab is declared in
-  `sia-storage`.
+- **Geometry is supplied by the destination.** `writeBudget` takes the slab size
+  as an input, so Sia's 120 MiB slab is declared in `sia-storage` and nothing here
+  fixes a destination's cost.
 
-## Numbers `capacity.ts` returns
+## What stays with the app
 
-The caller uses both `rails` and `uploadSlabs`, and they are chosen in that order
-so the reserve `rails × (uploadSlabs + 2) × slabBytes` fits the device budget
-wherever one commit fits at all. On a device where one commit cannot fit,
-`overBudget` is true: no division of memory makes one upload smaller.
+The preview lanes are a CPU count for local work — decoding and thumbnailing —
+rather than a byte budget for uploads, so the app derives them beside the budget
+it reads.

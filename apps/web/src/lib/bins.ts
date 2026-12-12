@@ -1,8 +1,5 @@
 import { SelectionKind } from '@sozos/contracts'
-import {
-  SIA_OPTIMAL_DATA_BYTES,
-  siaStorageApplication
-} from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES, siaStorageApplication } from '@sozos/sia-storage'
 import {
   freesSpaceOnCommit,
   planWriteGroups,
@@ -19,7 +16,7 @@ import type { FileTransferItem, TransferItem } from '@sozos/contracts'
  * whatever fits. Four slabs is the span that reaches the quota floor on mixed
  * libraries, and the rounding is per bin.
  */
-export const BIN_BYTES = SIA_OPTIMAL_DATA_BYTES * 4
+export const BIN_BYTES = OPTIMAL_DATA_BYTES * 4
 
 /**
  * A cap on files per bin, as a safety valve.

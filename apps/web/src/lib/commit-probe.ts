@@ -1,6 +1,10 @@
-import { laneBudget, readDeviceSignals } from '@sozos/contracts'
-import type { DeviceSignals } from '@sozos/contracts'
-import { ONE_COMMIT_BYTES, SIA_SLAB_BYTES } from '@sozos/sia-storage'
+import {
+  commitPeakBytes,
+  readDeviceSignals,
+  SLAB_BYTES,
+  writeBudget,
+  type DeviceSignals
+} from '@lumeweb/sia-upload-pool'
 
 /**
  * Whether this environment can hold a commit, asked before anything is claimed.
@@ -38,7 +42,7 @@ const PAGE_BYTES = 64 * 1024
  * allocator would refuse on arithmetic, which reports a small device for a
  * large request.
  */
-export function probeCommit(bytes = ONE_COMMIT_BYTES): CommitProbe {
+export function probeCommit(bytes = commitPeakBytes(1)): CommitProbe {
   const started = Date.now()
   if (!Number.isFinite(bytes) || bytes <= 0 || bytes > WASM_MAX_BYTES)
     return { bytes, fits: false, ms: 0 }
@@ -76,10 +80,13 @@ export function commitFitsInThisEnvironment(
   signals: DeviceSignals = readDeviceSignals(),
   probe: (bytes: number) => CommitProbe = probeCommit
 ): boolean {
-  const budget = laneBudget(signals, { slabBytes: SIA_SLAB_BYTES })
-  if (signals.memoryBytes !== undefined && budget.totalBytes > ONE_COMMIT_BYTES)
+  const budget = writeBudget(signals, { slabBytes: SLAB_BYTES })
+  if (
+    signals.memoryBytes !== undefined &&
+    budget.bufferBytes > commitPeakBytes(1)
+  )
     return true
-  return probe(ONE_COMMIT_BYTES).fits
+  return probe(commitPeakBytes(1)).fits
 }
 
 let held: boolean | undefined

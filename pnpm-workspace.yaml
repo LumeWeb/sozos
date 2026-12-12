@@ -13,6 +13,7 @@ catalog:
   '@openpgp/web-stream-tools': ^0.3.1
   '@lumeweb/sia-app-access': 0.0.3
   '@lumeweb/sia-testing': 0.0.6
+  '@lumeweb/sia-upload-pool': 0.0.1
   '@logtape/logtape': 2.4.3
   '@logtape/redaction': 2.4.3
   '@logtape/testing': 2.4.3

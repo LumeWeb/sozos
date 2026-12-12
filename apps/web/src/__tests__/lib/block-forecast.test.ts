@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { forecastBlocks } from '@/lib/block-forecast'
 
 it('forecasts nothing for nothing', () => {
@@ -22,8 +22,8 @@ it('counts the blocks small files share and the padding they leave', () => {
   // 38 MB of files would fit one 40 MiB block, but the 1,024-item cap splits
   // them into two commits: two blocks, where a 256 cap costs eight.
   expect(forecast.slabs).toBe(2)
-  expect(forecast.pinnedBytes).toBe(SIA_OPTIMAL_DATA_BYTES * 2)
-  expect(forecast.paddingBytes).toBe(SIA_OPTIMAL_DATA_BYTES * 2 - 38_000_000)
+  expect(forecast.pinnedBytes).toBe(OPTIMAL_DATA_BYTES * 2)
+  expect(forecast.paddingBytes).toBe(OPTIMAL_DATA_BYTES * 2 - 38_000_000)
   expect(forecast.paddingPercent).toBeGreaterThan(0)
 })
 

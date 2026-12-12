@@ -6,10 +6,10 @@ import type {
   ObservedDestinationFile,
   TransferItem
 } from '@sozos/contracts'
-import { SIA_OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
+import { OPTIMAL_DATA_BYTES } from '@sozos/sia-storage'
 import { importFit, sameImportFit } from '@/lib/import-fit'
 
-const slab = SIA_OPTIMAL_DATA_BYTES
+const slab = OPTIMAL_DATA_BYTES
 
 const file = (id: string, size: number): FileResource => ({
   id,

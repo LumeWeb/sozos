@@ -6,8 +6,15 @@ import {
   type PackedMetadataDraft
 } from '@sozos/contracts'
 import { createPackedWriter } from '../writer'
-import { SECTOR_BYTES, SIA_OPTIMAL_DATA_BYTES, TOTAL_SHARDS } from '../geometry'
+import {
+  DATA_SHARDS,
+  OPTIMAL_DATA_BYTES,
+  PARITY_SHARDS,
+  SECTOR_BYTES
+} from '@lumeweb/sia-upload-pool'
 import { createProfile } from '@sozos/performance'
+
+const TOTAL_SHARDS = DATA_SHARDS + PARITY_SHARDS
 
 const options = { dataShards: 10, parityShards: 20, maxBufferedSlabs: 1 }
 type Port = Parameters<typeof createPackedWriter>[0]
@@ -127,7 +134,7 @@ it('counts parts across every slab the commit spans', async () => {
   const onSending = vi.fn()
   const writer = createPackedWriter(sdk as unknown as Port)
   // Two slabs of payload, so a part in the second slab is part 31 of 60.
-  const size = SIA_OPTIMAL_DATA_BYTES * 2 - 1
+  const size = OPTIMAL_DATA_BYTES * 2 - 1
   await writer.writePacked(source(size), metadata(size), {
     ...options,
     onSending
@@ -195,7 +202,7 @@ it('counts blocks across a commit whose parts arrive interleaved', async () => {
   const onSending = vi.fn()
   const writer = createPackedWriter(sdk as unknown as Port)
   // Two slabs of payload, so the commit holds two blocks.
-  const size = SIA_OPTIMAL_DATA_BYTES * 2 - 1
+  const size = OPTIMAL_DATA_BYTES * 2 - 1
   await writer.writePacked(source(size), metadata(size), {
     ...options,
     onSending
