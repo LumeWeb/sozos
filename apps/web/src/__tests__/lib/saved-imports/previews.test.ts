@@ -11,6 +11,9 @@ it('claims a preview journal written under any of the shapes an older build used
   try {
     const record = checkpoint('list')
     const item = record.plan.items[0]!
+    const sibling = checkpoint('other')
+    sibling.plan.source.root = 'preview:other'
+    await writeFixture(previewStorage(storage), sibling)
     for (const id of [
       record.plan.id,
       `${record.plan.id}:${item.id}`,
@@ -26,6 +29,14 @@ it('claims a preview journal written under any of the shapes an older build used
       expect(ownedPreviews(index, record).map((stored) => stored.id)).toContain(
         id
       )
+      // Ownership is not containment: another plan's journal is not this record's, so
+      // a removal that acted on it would delete evidence for a different import.
+      expect(
+        ownedPreviews(index, record).map((stored) => stored.id)
+      ).not.toContain('other')
+      // A journal whose id carries an item or size segment is refused as an entry by
+      // the id grammar, so only the import-shaped journal is expected to read.
+      if (!id.includes(':')) expect(index.unreadableReason).toBeNull()
     }
   } finally {
     await storage.dispose()
