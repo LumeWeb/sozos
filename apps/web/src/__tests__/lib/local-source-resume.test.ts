@@ -61,6 +61,40 @@ describe('resuming a folder on this computer', () => {
     ).rejects.toThrow(/changed on this computer since the review/)
   })
 
+  it('refuses a file whose bytes changed without its size changing', async () => {
+    const first = await metadataOf(
+      new LocalFilesReader(treeOfPicked([picked('Photos/a.jpg', 'aaa')])),
+      ['/Photos/a.jpg']
+    )
+    // Same length, new modification time: the only thing that can report the edit.
+    const edited = await metadataOf(
+      new LocalFilesReader(
+        treeOfPicked([picked('Photos/a.jpg', 'bbb', 1_700_000_100_000)])
+      ),
+      ['/Photos/a.jpg']
+    )
+    expect(edited[0]!.size).toBe(first[0]!.size)
+    expect(sameReviewedFiles(first, edited)).toBe(false)
+  })
+
+  it('reads each path from its own folder, not from the name they share', async () => {
+    const reader = new LocalFilesReader(
+      treeOfPicked([
+        picked('Photos/a.jpg', 'aaaa'),
+        picked('Archive/a.jpg', 'aa', 1_700_000_500_000)
+      ])
+    )
+    const [photos, archive] = await metadataOf(reader, [
+      '/Photos/a.jpg',
+      '/Archive/a.jpg'
+    ])
+    expect(photos!.path).toBe('/Photos/a.jpg')
+    expect(archive!.path).toBe('/Archive/a.jpg')
+    expect(photos!.size).toBe(4)
+    expect(archive!.size).toBe(2)
+    expect(photos!.revision).not.toBe(archive!.revision)
+  })
+
   it('reports a path the re-picked folder no longer holds', async () => {
     const reader = new LocalFilesReader(
       treeOfPicked([picked('Photos/b.jpg', 'b')])
