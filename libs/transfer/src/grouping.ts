@@ -60,7 +60,7 @@ export interface WriteGroup {
 }
 
 export interface GroupingLimits {
-  /** Payload one group may reach, normally one slab. */
+  /** Payload one group may reach, normally four slabs. */
   maxBytes: number
   /**
    * Items one group may hold. The limit is about the person: it caps how many rows a

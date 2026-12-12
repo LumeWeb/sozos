@@ -16,3 +16,21 @@ export function admissionRejected(message: string): Error {
 export function isAdmissionRejected(error: unknown): error is Error {
   return error instanceof Error && error.name === SIA_ADMISSION_REJECTED
 }
+
+/**
+ * Evidence that this process refused a call because it could not read a device limit.
+ *
+ * The refusal happened before anything was sent, so a retry may treat it as nothing
+ * written, but it is not the destination refusing the call: a row that says Sia was
+ * busy would point at the wrong thing.
+ */
+export const SIA_RAIL_LIMIT_UNREADABLE = 'SiaRailLimitUnreadable'
+
+export function railLimitUnreadable(message: string): Error {
+  return Object.assign(new Error(message), { name: SIA_RAIL_LIMIT_UNREADABLE })
+}
+
+/** True for that exact evidence; a message that mentions it does not match. */
+export function isRailLimitUnreadable(error: unknown): error is Error {
+  return error instanceof Error && error.name === SIA_RAIL_LIMIT_UNREADABLE
+}

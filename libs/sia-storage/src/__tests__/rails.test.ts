@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { delay } from '@sozos/contracts'
+import { delay, isRailLimitUnreadable } from '@sozos/contracts'
 import { createWriteRails } from '../rails'
 
 it('runs as many commits at once as the device allows, and queues the rest', async () => {
@@ -33,6 +33,18 @@ it('gives a freed rail to the caller that has waited longest', async () => {
     })
   await Promise.all([hold('first', 10), hold('second', 0), hold('third', 0)])
   expect(started).toEqual(['first', 'second', 'third'])
+})
+
+it('refuses a limit that is not a number, rather than parking every caller', async () => {
+  // `running < NaN` is false for every caller, so a limit read from a device
+  // signal that came back unusable would queue the first commit forever.
+  let reads = 0
+  const rail = createWriteRails(() => (reads++ === 0 ? Number.NaN : 1))
+  await expect(rail(async () => undefined)).rejects.toThrow(
+    'rail limit must be a finite number'
+  )
+  // The refusal is the call's own failure: the next read of a usable limit runs.
+  expect(await rail(async () => 'ran')).toBe('ran')
 })
 
 it('never runs fewer than one, even if the device reports nonsense', async () => {
@@ -85,4 +97,22 @@ it('does not admit a caller that arrives while a woken waiter owns the rail', as
   // would hold two.
   await Promise.all([first, second, third])
   expect(peak).toBe(1)
+})
+
+it('refuses a limit that is not a finite number, instead of waiting on a rail nobody frees', async () => {
+  const rail = createWriteRails(() => Number.NaN)
+  const work = async () => 'ran'
+
+  // A permit that no comparison can pass leaves the first caller waiting for a
+  // completion that never arrives, so the rail says what went wrong instead.
+  await expect(rail(work)).rejects.toSatisfy(isRailLimitUnreadable)
+})
+
+it('reads the limit on every acquisition, so a later usable read still runs', async () => {
+  const limits = [Number.NaN, 1]
+  const rail = createWriteRails(() => limits.shift() ?? 1)
+  const work = async () => 'ran'
+
+  await expect(rail(work)).rejects.toSatisfy(isRailLimitUnreadable)
+  await expect(rail(work)).resolves.toBe('ran')
 })

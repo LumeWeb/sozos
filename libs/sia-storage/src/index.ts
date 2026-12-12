@@ -1,6 +1,7 @@
 import { getLogger } from '@logtape/logtape'
 import {
   isAdmissionRejected,
+  isRailLimitUnreadable,
   messageOf,
   laneBudget,
   readDeviceSignals,
@@ -265,11 +266,16 @@ export class SiaStorageWriter implements FileWriter {
         path: string,
         reviewedId: string,
         metadata: FileMetadata
-      ): Promise<{ metadata: FileMetadata } | { refused: string }> => {
+      ): Promise<
+        { metadata: FileMetadata } | { refused: string; retryable: boolean }
+      > => {
         try {
           const current = await observeCurrent(path)
           if (!current || current.id !== reviewedId)
-            return { refused: 'The current Sia file changed. Review it again.' }
+            return {
+              refused: 'The current Sia file changed. Review it again.',
+              retryable: false
+            }
           const versions = await this.inspectExisting([path])
           if (
             versions.some(
@@ -281,21 +287,31 @@ export class SiaStorageWriter implements FileWriter {
             versions.filter((item) => item.isCurrent).length !== 1 ||
             !versions.some((item) => item.id === reviewedId && item.isCurrent)
           )
-            return { refused: 'The current Sia file changed. Review it again.' }
+            return {
+              refused: 'The current Sia file changed. Review it again.',
+              retryable: false
+            }
           const latest = Math.max(
             Date.now(),
             metadata.updatedAt,
             ...versions.map((item) => item.updatedAt! + 1)
           )
           if (!Number.isSafeInteger(latest))
-            return { refused: 'Sia file modification time is invalid' }
+            return {
+              refused: 'Sia file modification time is invalid',
+              retryable: false
+            }
           return { metadata: { ...metadata, updatedAt: latest } }
         } catch (error) {
           // Nothing above writes, and a refused observation never ran at all.
-          if (isAdmissionRejected(error))
+          if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
+            // Both refusals happened before anything was written, so the file is
+            // unchanged and the same copy can be retried as it stands.
             return {
-              refused:
-                'Sia was busy with another operation, so this file was not replaced.'
+              refused: isAdmissionRejected(error)
+                ? 'Sia was busy with another operation, so this file was not replaced.'
+                : 'The device did not report how many writes it can run at once, so this file was not replaced.',
+              retryable: true
             }
           throw error
         }
@@ -351,7 +367,7 @@ export class SiaStorageWriter implements FileWriter {
               success: false,
               effect: 'not-committed',
               path,
-              retryable: false,
+              retryable: staged.retryable,
               error: staged.refused
             }
           const uploaded = await this.writeFile(path, data, staged.metadata)
@@ -510,14 +526,17 @@ export class SiaStorageWriter implements FileWriter {
           : {})
       }
     } catch (error) {
-      // Refusing the call is wire evidence it never began, so nothing was written.
-      if (isAdmissionRejected(error))
+      // Refusing the call is evidence it never began, so nothing was written. The
+      // cause still matters: a destination that refused is not the same as a device
+      // limit this process could not read.
+      if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
         return {
           success: false,
           effect: 'not-committed',
           retryable: true,
-          error:
-            'Sia was busy with another operation, so nothing was written for this file.',
+          error: isAdmissionRejected(error)
+            ? 'Sia was busy with another operation, so nothing was written for this file.'
+            : 'The device did not report how many writes it can run at once, so nothing was written for this file.',
           path
         }
       // A disconnected worker can have committed the write before losing its reply.
@@ -669,7 +688,7 @@ export class SiaStorageWriter implements FileWriter {
         )
       } catch (error) {
         // Refused before anything was written: each item is its own truth.
-        if (!isAdmissionRejected(error)) {
+        if (!isAdmissionRejected(error) && !isRailLimitUnreadable(error)) {
           // Everything else happened inside one commit, and a commit that fails
           // after its first byte cannot say which files arrived. Reporting that
           // as N independent results would hide the block from the caller, so
@@ -682,8 +701,9 @@ export class SiaStorageWriter implements FileWriter {
             effect: 'not-committed',
             retryable: true,
             path: write.path,
-            error:
-              'Sia was busy with another operation, so nothing was written for these files.'
+            error: isRailLimitUnreadable(error)
+              ? 'The device did not report how many writes it can run at once, so nothing was written for these files.'
+              : 'Sia was busy with another operation, so nothing was written for these files.'
           })
         results = []
       }
@@ -854,14 +874,15 @@ export class SiaStorageWriter implements FileWriter {
           : {})
       }
     } catch (error) {
-      if (isAdmissionRejected(error))
+      if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
         return {
           success: false,
           effect: 'not-committed',
           retryable: true,
           path,
-          error:
-            'Sia was busy with another operation, so no preview was written.'
+          error: isAdmissionRejected(error)
+            ? 'Sia was busy with another operation, so no preview was written.'
+            : 'The device did not report how many writes it can run at once, so no preview was written.'
         }
       return {
         success: false,
