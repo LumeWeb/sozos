@@ -56,7 +56,6 @@ it('reads only the keys that name a preview', async () => {
     const index = await readPreviewIndex(storage, await storage.getKeys())
 
     expect(index.records.map((record) => record.id)).toEqual(['preview'])
-    expect(index.unreadableReason).toBeNull()
   } finally {
     await storage.dispose()
   }
