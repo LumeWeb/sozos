@@ -62,19 +62,24 @@ it('reads only the keys that name a preview', async () => {
   }
 })
 
-it('names a preview record it cannot read, instead of reading it as absent', async () => {
+it('names a preview record it cannot read, and still reads the ones after it', async () => {
   const storage = await createTransferStorage('test')
   try {
     const previews = previewStorage(storage)
     await writeFixture(previews, checkpoint('broken'))
+    await writeFixture(previews, checkpoint('readable'))
     // A header that is not a saved import is a record this browser holds and cannot
     // describe, so a row says why rather than showing no preview evidence at all.
     await previews.setItem('transfer:broken', 'not a saved import')
 
     const index = await readPreviewIndex(storage, await storage.getKeys())
 
-    expect(index.records).toHaveLength(0)
-    expect(index.unreadableReason).toBeTypeOf('string')
+    // One unreadable record does not stop the pass: the previews that follow it are
+    // still indexed, so listing and removal see every record they can read.
+    expect(index.records.map((record) => record.id)).toEqual(['readable'])
+    expect(index.unreadableReason).toBe(
+      'Invalid saved import: this record was written by a different version. Your saved data was not changed.'
+    )
   } finally {
     await storage.dispose()
   }
