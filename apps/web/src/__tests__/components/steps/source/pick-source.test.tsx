@@ -11,6 +11,23 @@ const request: PickRequest = {
   description: 'The files stay on this computer until they are copied.'
 }
 
+function picked(relative: string, bytes = 'hello') {
+  const name = relative.slice(relative.lastIndexOf('/') + 1)
+  const file = new File([bytes], name)
+  Object.defineProperty(file, 'webkitRelativePath', { value: relative })
+  return file
+}
+
+function dropOn(target: Element, files: File[]) {
+  const event = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', { value: { items: [], files } })
+  target.dispatchEvent(event)
+}
+
+function zone(): Element {
+  return document.querySelector('[data-testid="pick-source"]')!
+}
+
 it('offers the picks the drive declared, and says what a pick does', async () => {
   await render(
     <PickSource request={request} onPicked={vi.fn()} onCancel={vi.fn()} />
@@ -35,8 +52,6 @@ it('offers only the folders a drive that asked for folders can take', async () =
   expect(
     page.getByRole('button', { name: 'Choose files' }).elements()
   ).toHaveLength(0)
-  // A drive that declared one target names its own button; the app adds no words
-  // it did not ask for.
   await expect
     .element(page.getByRole('button', { name: request.label }))
     .toBeVisible()
@@ -47,16 +62,30 @@ it('hands a dropped file over as a tree the driver reads', async () => {
   await render(
     <PickSource request={request} onPicked={onPicked} onCancel={vi.fn()} />
   )
-  const file = new File(['hello'], 'a.txt')
-  Object.defineProperty(file, 'webkitRelativePath', { value: 'Photos/a.txt' })
-  const zone = document.querySelector('[data-testid="pick-source"]')!
-  const event = new Event('drop', { bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'dataTransfer', {
-    value: { items: [], files: [file] }
-  })
-  zone.dispatchEvent(event)
-  await vi.waitFor(() => expect(onPicked).toHaveBeenCalledTimes(1))
+  dropOn(zone(), [picked('Photos/a.txt')])
+  await page.getByRole('button', { name: 'Copy this file' }).click()
   expect([...onPicked.mock.calls[0]![0].files.keys()]).toEqual([
+    '/Photos/a.txt'
+  ])
+})
+
+it('adds a second pick to the first, and copies both when asked', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => [picked('Photos/2024/b.txt')]}
+    />
+  )
+  dropOn(zone(), [picked('Photos/a.txt')])
+  await vi.waitFor(() => expect(page.getByText('1 file ready')).toBeTruthy())
+  await page.getByRole('button', { name: 'Choose files' }).click()
+  await vi.waitFor(() => expect(page.getByText('2 files ready')).toBeTruthy())
+  await page.getByRole('button', { name: 'Copy these 2 files' }).click()
+  expect([...onPicked.mock.calls[0]![0].files.keys()].sort()).toEqual([
+    '/Photos/2024/b.txt',
     '/Photos/a.txt'
   ])
 })
@@ -66,12 +95,7 @@ it('refuses a drop that carried nothing, instead of connecting an empty drive', 
   await render(
     <PickSource request={request} onPicked={onPicked} onCancel={vi.fn()} />
   )
-  const zone = document.querySelector('[data-testid="pick-source"]')!
-  const event = new Event('drop', { bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'dataTransfer', {
-    value: { items: [], files: [] }
-  })
-  zone.dispatchEvent(event)
+  dropOn(zone(), [])
   await expect.element(page.getByRole('alert')).toBeVisible()
   expect(onPicked).not.toHaveBeenCalled()
 })
@@ -86,7 +110,7 @@ it('says so when a picked folder held nothing', async () => {
       pick={async () => []}
     />
   )
-  ;(document.querySelectorAll('button')[0] as HTMLButtonElement).click()
+  await page.getByRole('button', { name: 'Choose files' }).click()
   await expect.element(page.getByRole('alert')).toBeVisible()
   expect(onPicked).not.toHaveBeenCalled()
 })
@@ -101,7 +125,7 @@ it('says nothing when the picker was dismissed', async () => {
       pick={async () => null}
     />
   )
-  ;(document.querySelectorAll('button')[0] as HTMLButtonElement).click()
+  await page.getByRole('button', { name: 'Choose files' }).click()
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(page.getByRole('alert').elements()).toHaveLength(0)
   expect(onPicked).not.toHaveBeenCalled()
