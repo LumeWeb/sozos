@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { PickRequest } from '@sozos/cloud'
 import type { LocalTree } from '@sozos/local-files'
 import { Button } from '@/components/ui/button'
 import { openPicker, treeOfDrop, treeOfInput } from '@/lib/local-pick'
+import { mergeSelection } from '@/lib/local-selection'
 import { ERROR_CLASS, HELP_CLASS } from './sign-in-form'
 
 /**
@@ -11,6 +12,10 @@ import { ERROR_CLASS, HELP_CLASS } from './sign-in-form'
  * Which buttons and which words come from the drive's own declaration, so this file
  * names no provider. A drop is offered beside the buttons because dragging a folder
  * onto the page is how a person expects to add one.
+ *
+ * A pick adds to the selection rather than replacing it: a second folder is more of
+ * the same copy, and the paths are what keep the two from claiming one another's
+ * rows.
  */
 export function PickSource({
   request,
@@ -26,6 +31,33 @@ export function PickSource({
 }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [held, setHeld] = useState<LocalTree | null>(null)
+  /**
+   * The selection as of the last add, not as of the last render.
+   *
+   * Two picks can finish before the screen redraws, and a merge that read the
+   * rendered value would answer both against the same tree: the later answer would
+   * replace the earlier one and its files would be copied by nobody.
+   */
+  const added = useRef<LocalTree | null>(null)
+
+  /**
+   * Adds a pick to what is held, or says why it could not be added.
+   *
+   * The merge runs here rather than inside the state update: a refusal thrown while
+   * rendering escapes the screen and takes the error boundary with it, when what the
+   * person needs is the path that collided and the selection they still have.
+   */
+  function add(tree: LocalTree) {
+    setProblem(null)
+    try {
+      const merged = mergeSelection(added.current, tree)
+      added.current = merged
+      setHeld(merged)
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
+  }
 
   async function choose(folders: boolean) {
     setProblem(null)
@@ -38,7 +70,7 @@ export function PickSource({
         setProblem('Nothing that can be copied was in that pick.')
         return
       }
-      onPicked(treeOfInput(files))
+      add(treeOfInput(files))
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }
@@ -59,13 +91,15 @@ export function PickSource({
         setProblem('Nothing that can be copied was dropped.')
         return
       }
-      onPicked(tree)
+      add(tree)
     } catch (error) {
       // Two different folders that resolve to one path arrive here, and the
       // message names the path so the person can tell which pick to undo.
       setProblem(error instanceof Error ? error.message : String(error))
     }
   }
+
+  const chosen = held?.files.size ?? 0
 
   return (
     <div
@@ -99,6 +133,16 @@ export function PickSource({
         </Button>
       </div>
       <p className={HELP_CLASS}>or drop files and folders here</p>
+      {held && chosen > 0 && (
+        <>
+          <p className={HELP_CLASS}>
+            {chosen === 1 ? '1 file ready' : `${chosen} files ready`}
+          </p>
+          <Button type="button" onClick={() => onPicked(held)}>
+            {chosen === 1 ? 'Copy this file' : `Copy these ${chosen} files`}
+          </Button>
+        </>
+      )}
       {problem && (
         <p role="alert" className={ERROR_CLASS}>
           {problem}
