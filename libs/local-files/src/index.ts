@@ -74,9 +74,27 @@ export class LocalFilesReader implements CloudProvider {
   readonly name = LOCAL_FILES_NAME
   readonly capabilities: ProviderCapabilities = { supportsRangeRequests: true }
   readonly #tree: LocalTree
+  /**
+   * Each folder's children, sorted once.
+   *
+   * A listing asks folder by folder, so scanning every path per call would cost the
+   * whole pick for each one; the index is built from the tree the pick produced and
+   * never changes.
+   */
+  readonly #children = new Map<string, string[]>()
 
   constructor(tree: LocalTree) {
     this.#tree = tree
+    const paths = [...tree.files.keys(), ...tree.folders].filter(
+      (path) => path !== '/'
+    )
+    for (const path of paths) {
+      const parent = parentOf(path)
+      const held = this.#children.get(parent)
+      if (held) held.push(path)
+      else this.#children.set(parent, [path])
+    }
+    for (const held of this.#children.values()) held.sort()
   }
 
   async describe(root: string): Promise<EndpointBinding> {
@@ -105,24 +123,16 @@ export class LocalFilesReader implements CloudProvider {
    */
   async *listFolder(
     folderId: string,
-    relativeDirectory = folderId === '/' ? '' : folderId.replace(/^\//, '')
+    relativeDirectory = folderId === '/' ? '' : folderId.slice(1),
+    onUnsupported?: (message: string) => void
   ): AsyncIterable<ResourceEntry> {
-    const children = [...this.#tree.files.keys(), ...this.#tree.folders]
-      .filter((path) => path !== '/')
-      .filter((path) => parentOf(path) === (folderId === '/' ? '/' : folderId))
-      .sort()
-    for (const path of children) {
+    for (const path of this.#children.get(folderId) ?? []) {
       const name = path.slice(path.lastIndexOf('/') + 1)
-      const reviewed = reviewedChildPath(relativeDirectory, name)
+      const reviewed = this.#reviewed(relativeDirectory, name, onUnsupported)
+      if (reviewed === undefined) continue
       const file = this.#tree.files.get(path)
       if (file) yield this.#file(path, reviewed, file)
-      else
-        yield {
-          id: path,
-          name,
-          path: reviewed,
-          parentId: folderId
-        }
+      else yield { id: path, name, path: reviewed, parentId: folderId }
     }
   }
 
@@ -155,6 +165,27 @@ export class LocalFilesReader implements CloudProvider {
     return range
       ? file.slice(range.start, range.end + 1).stream()
       : file.stream()
+  }
+
+  /**
+   * The reviewed path of one child, or nothing when the review cannot spell it.
+   *
+   * A name this machine allows and the path grammar does not — one holding a
+   * backslash, a slash or a NUL — cannot be addressed, and one such name must not
+   * take the folder with it. The folder is listed without it and the caller is told
+   * which name was left out.
+   */
+  #reviewed(
+    relativeDirectory: string,
+    name: string,
+    onUnsupported?: (message: string) => void
+  ): string | undefined {
+    try {
+      return reviewedChildPath(relativeDirectory, name)
+    } catch {
+      onUnsupported?.(`${name} cannot be addressed by a reviewed path`)
+      return undefined
+    }
   }
 
   #file(path: string, reviewed: string, file: LocalFileEntry): FileResource {
@@ -245,3 +276,6 @@ function isLocalTree(value: unknown): value is LocalTree {
   const tree = value as Partial<LocalTree>
   return tree.files instanceof Map && tree.folders instanceof Set
 }
+
+export { emptyTree, addFile, addFolder, type LocalTree } from './tree'
+export type { EntryLike } from './walk'

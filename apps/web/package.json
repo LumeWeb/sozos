@@ -22,6 +22,7 @@
     "@sozos/dropbox": "workspace:*",
     "@sozos/google-drive": "workspace:*",
     "@sozos/koofr": "workspace:*",
+    "@sozos/local-files": "workspace:*",
     "@sozos/nextcloud": "workspace:*",
     "@sozos/onedrive": "workspace:*",
     "@sozos/performance": "workspace:*",

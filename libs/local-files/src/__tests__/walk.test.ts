@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_DEPTH, pickedPath, walk, type EntryLike } from '../walk'
+import { MAX_DEPTH, MAX_FILES, pickedPath, walk, type EntryLike } from '../walk'
 
 /**
  * A directory that answers in pages, the way a browser's reader does: it hands back
@@ -82,6 +82,20 @@ describe('walking what was dropped', () => {
     const walked = await walk([deepest], () => {})
     expect(walked.skipped.length).toBeGreaterThan(0)
     expect(walked.skipped[0]?.reason).toMatch(/too deep/)
+  })
+
+  it('reports the files it left behind when the pick is larger than it admits', async () => {
+    const children = Array.from({ length: MAX_FILES + 5 }, (_, index) =>
+      file(`/Many/f${index}.txt`)
+    )
+    const walked = await walk([directory('/Many', children, 500)], () => {})
+    expect(walked.files).toHaveLength(MAX_FILES)
+    expect(walked.skipped).toContainEqual(
+      expect.objectContaining({
+        path: '/Many',
+        reason: expect.stringMatching(/too many/)
+      })
+    )
   })
 
   it('names a picked file for where it sat in the chosen folder', () => {

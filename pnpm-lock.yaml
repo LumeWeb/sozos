@@ -285,6 +285,9 @@ importers:
       '@sozos/koofr':
         specifier: workspace:*
         version: link:../../libs/koofr
+      '@sozos/local-files':
+        specifier: workspace:*
+        version: link:../../libs/local-files
       '@sozos/nextcloud':
         specifier: workspace:*
         version: link:../../libs/nextcloud

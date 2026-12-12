@@ -4,6 +4,7 @@ import { dropboxPlugin } from '@sozos/dropbox'
 import { onedrivePlugin } from '@sozos/onedrive'
 import { nextcloudPlugin } from '@sozos/nextcloud'
 import { koofrPlugin } from '@sozos/koofr'
+import { localFilesPlugin } from '@sozos/local-files'
 import { SiaStorageWriter, siaStorageApplication } from '@sozos/sia-storage'
 import { deviceLanes } from './lib/lanes'
 import { activeMeter } from './lib/performance'
@@ -26,7 +27,8 @@ export function registerAllPlugins() {
       dropboxPlugin,
       onedrivePlugin,
       nextcloudPlugin,
-      koofrPlugin
+      koofrPlugin,
+      localFilesPlugin
     ])
       cloudRegistry.registerPlugin(plugin.name, plugin)
   }

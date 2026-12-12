@@ -1,4 +1,5 @@
 import { SignInKind } from '@sozos/cloud'
+import { PickSource } from './PickSource'
 import { SignInConsentDialog } from './SignInConsentDialog'
 import { SignInPromptDialog } from './SignInPromptDialog'
 import type { SourceConnection } from './use-source-connection'
@@ -28,9 +29,14 @@ export function SignInDialogs({
         onSubmit={connection.answerSignIn}
       />
     )
-  // A pick has no permission screen: what it connects to is on this machine, and
-  // the control says so itself.
-  if (ask.request.kind === SignInKind.Pick) return null
+  if (ask.request.kind === SignInKind.Pick)
+    return (
+      <PickSource
+        request={ask.request.pick}
+        onPicked={connection.answerPick}
+        onCancel={connection.closeForm}
+      />
+    )
   const consent = ask.request.consent
   if (!consent) return null
   return (

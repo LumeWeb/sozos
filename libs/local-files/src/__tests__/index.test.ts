@@ -76,6 +76,35 @@ describe('a source on this computer', () => {
     )
   })
 
+  it('reports a name the review cannot address instead of failing the folder', async () => {
+    const reader = new LocalFilesReader(
+      treeOfPicked([picked('Photos/a\\b.txt'), picked('Photos/ok.txt')])
+    )
+    const unsupported: string[] = []
+    const entries: ResourceEntry[] = []
+    for await (const entry of reader.listFolder('/Photos', '', (message) =>
+      unsupported.push(message)
+    ))
+      entries.push(entry)
+    expect(entries.map((entry) => entry.name)).toEqual(['ok.txt'])
+    expect(unsupported).toHaveLength(1)
+    expect(unsupported[0]).toMatch(/a\\b\.txt/)
+  })
+
+  it('answers a folder from an index of its children rather than rescanning', async () => {
+    const reader = new LocalFilesReader(
+      treeOfPicked([
+        picked('Photos/a.jpg'),
+        picked('Music/b.mp3'),
+        picked('Photos/2024/c.jpg')
+      ])
+    )
+    const photos = await list(reader, '/Photos')
+    expect(photos.map((entry) => entry.name)).toEqual(['2024', 'a.jpg'])
+    const music = await list(reader, '/Music')
+    expect(music.map((entry) => entry.name)).toEqual(['b.mp3'])
+  })
+
   it('declares a pick, and stores nothing between reloads', () => {
     expect(localFilesPlugin.name).toBe(LOCAL_FILES_NAME)
     expect(localFilesPlugin.ephemeral).toBe(true)

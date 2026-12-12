@@ -96,6 +96,7 @@ export async function walk(
   const folders = new Set<string>()
   const skipped: Skipped[] = []
   const visited = new Set<string>()
+  let capped = false
 
   const take = async (entry: EntryLike, depth: number): Promise<void> => {
     const path = reviewedPath(entry.fullPath)
@@ -115,14 +116,32 @@ export async function walk(
       folders.add(path)
       await readDirectory(entry, async (batch) => {
         for (const child of batch) {
-          if (files.length >= MAX_FILES) return
+          if (files.length >= MAX_FILES) {
+            // A pick larger than the cap reads what it can and says so: a tree
+            // reported as whole would review a folder that is only half of one.
+            if (!capped)
+              skipped.push({
+                path,
+                reason: 'it holds too many files to read them all'
+              })
+            capped = true
+            return
+          }
           await take(child, depth + 1)
         }
       })
       return
     }
     if (!entry.isFile) return
-    if (files.length >= MAX_FILES) return
+    if (files.length >= MAX_FILES) {
+      if (!capped)
+        skipped.push({
+          path: reviewedPath(entry.fullPath),
+          reason: 'it holds too many files to read them all'
+        })
+      capped = true
+      return
+    }
     const file = await new Promise<File>((resolve, reject) => {
       entry.file(resolve, reject)
     })
