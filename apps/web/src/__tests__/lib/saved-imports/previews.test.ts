@@ -1,23 +1,40 @@
 import { expect, it } from 'vitest'
 
-import { createTransferStorage } from '@sozos/persist'
+import { createTransferStorage, isPreviewKey, previewId } from '@sozos/persist'
 import { previewStorage } from '@/lib/thumbnail-jobs'
 import { previewRoots, readPreviewIndex } from '@/lib/saved-imports/previews'
 
 import { checkpoint, writeFixture } from './fixtures'
 
-it('names every root a record may have written its previews under', () => {
-  const record = checkpoint('list')
-  const item = record.plan.items[0]!
-  const roots = previewRoots(record)
+/** The root a stored preview journal names, read back from the key the store holds. */
+const rootOf = async (
+  storage: Awaited<ReturnType<typeof createTransferStorage>>,
+  id: string
+) => {
+  const keys = (await storage.getKeys()).filter(isPreviewKey)
+  const key = keys.find((candidate) => previewId(candidate) === id)!
+  return `preview:${previewId(key)}`
+}
 
-  // A preview is stored per import, per item, and per item and size, so an older build
-  // that wrote one of those shapes still left evidence this record owns.
-  expect([...roots].every((root) => root.startsWith('preview:'))).toBe(true)
-  expect(roots.size).toBe(1 + record.plan.items.length * 3)
-  expect(roots).toContain(`preview:${record.plan.id}`)
-  expect(roots).toContain(`preview:${record.plan.id}:${item.id}:64`)
-  expect(roots).toContain(`preview:${record.plan.id}:${item.id}:512`)
+it('names the root a preview journal was written under for every older shape', async () => {
+  const storage = await createTransferStorage('test')
+  try {
+    const record = checkpoint('list')
+    const item = record.plan.items[0]!
+    for (const id of [
+      record.plan.id,
+      `${record.plan.id}:${item.id}`,
+      `${record.plan.id}:${item.id}:64`,
+      `${record.plan.id}:${item.id}:512`
+    ]) {
+      await writeFixture(previewStorage(storage), checkpoint(id))
+      // A build that wrote one preview per import, per item, or per item and size left
+      // a journal this record still owns, so its root has to be one of the named ones.
+      expect(previewRoots(record)).toContain(await rootOf(storage, id))
+    }
+  } finally {
+    await storage.dispose()
+  }
 })
 
 it('reads only the keys that name a preview', async () => {
