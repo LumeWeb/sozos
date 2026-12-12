@@ -266,11 +266,16 @@ export class SiaStorageWriter implements FileWriter {
         path: string,
         reviewedId: string,
         metadata: FileMetadata
-      ): Promise<{ metadata: FileMetadata } | { refused: string }> => {
+      ): Promise<
+        { metadata: FileMetadata } | { refused: string; retryable: boolean }
+      > => {
         try {
           const current = await observeCurrent(path)
           if (!current || current.id !== reviewedId)
-            return { refused: 'The current Sia file changed. Review it again.' }
+            return {
+              refused: 'The current Sia file changed. Review it again.',
+              retryable: false
+            }
           const versions = await this.inspectExisting([path])
           if (
             versions.some(
@@ -282,22 +287,31 @@ export class SiaStorageWriter implements FileWriter {
             versions.filter((item) => item.isCurrent).length !== 1 ||
             !versions.some((item) => item.id === reviewedId && item.isCurrent)
           )
-            return { refused: 'The current Sia file changed. Review it again.' }
+            return {
+              refused: 'The current Sia file changed. Review it again.',
+              retryable: false
+            }
           const latest = Math.max(
             Date.now(),
             metadata.updatedAt,
             ...versions.map((item) => item.updatedAt! + 1)
           )
           if (!Number.isSafeInteger(latest))
-            return { refused: 'Sia file modification time is invalid' }
+            return {
+              refused: 'Sia file modification time is invalid',
+              retryable: false
+            }
           return { metadata: { ...metadata, updatedAt: latest } }
         } catch (error) {
           // Nothing above writes, and a refused observation never ran at all.
           if (isAdmissionRejected(error) || isRailLimitUnreadable(error))
+            // Both refusals happened before anything was written, so the file is
+            // unchanged and the same copy can be retried as it stands.
             return {
               refused: isAdmissionRejected(error)
                 ? 'Sia was busy with another operation, so this file was not replaced.'
-                : 'The device did not report how many writes it can run at once, so this file was not replaced.'
+                : 'The device did not report how many writes it can run at once, so this file was not replaced.',
+              retryable: true
             }
           throw error
         }
@@ -353,7 +367,7 @@ export class SiaStorageWriter implements FileWriter {
               success: false,
               effect: 'not-committed',
               path,
-              retryable: false,
+              retryable: staged.retryable,
               error: staged.refused
             }
           const uploaded = await this.writeFile(path, data, staged.metadata)
