@@ -323,7 +323,9 @@ it('drops a journal under its key that describes another record', async () => {
     const plan = {
       ...f.committed,
       id: root,
-      source: { ...f.committed.source, root: 'preview:another-record' }
+      source: { ...f.committed.source, root: 'preview:another-record' },
+      // An entry that names the other record, so the test can tell whose entry survived.
+      items: f.committed.items.map((row) => ({ ...row, id: 'foreign-item' }))
     }
     await writeStoredCheckpoint(previewStorage(f.storage), {
       plan,
@@ -341,6 +343,12 @@ it('drops a journal under its key that describes another record', async () => {
       64: 'confirmed',
       512: 'confirmed'
     })
+    // The record under its key described someone else, so none of its entries were
+    // adopted: the import's own previews are what is stored afterwards.
+    const stored = await readStoredCheckpoint(previewStorage(f.storage), root)
+    expect(stored?.plan.items.map((row) => row.id)).not.toContain(
+      'foreign-item'
+    )
   } finally {
     await f.close()
   }
