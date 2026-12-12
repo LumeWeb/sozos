@@ -1,3 +1,5 @@
+import { admissionRejected } from '@sozos/contracts'
+
 /**
  * A permit pool for destination commits.
  *
@@ -12,9 +14,11 @@ export function createWriteRails(limit: () => number) {
   return async function rail<T>(work: () => Promise<T>): Promise<T> {
     const raw = limit()
     // `running < NaN` is false for every caller, so an unusable limit would park
-    // the first commit forever instead of failing the call that read it.
+    // the first commit forever instead of failing the call that read it. The refusal
+    // is the destination's, before any work began, so it carries that name and a
+    // rejection classifier can report the file as not committed.
     if (!Number.isFinite(raw))
-      throw new Error(
+      throw admissionRejected(
         `A rail limit must be a finite number, got ${String(raw)}`
       )
     const permits = Math.max(1, Math.floor(raw))
