@@ -475,7 +475,10 @@ export function createPackedWriter<Object extends WritableObject>(
             decided(index, {
               success: false,
               effect: 'not-committed',
-              retryable: true,
+              // A file whose own stream disagreed with the size the review recorded
+              // cannot be written by retrying it: its bytes are the same bytes, so a
+              // retry seals an object and fails the count after finalize.
+              retryable: index !== blamed,
               acknowledgedObjectIds: [],
               error:
                 index === blamed
@@ -570,7 +573,7 @@ export function createPackedWriter<Object extends WritableObject>(
               // oxlint-disable-next-line no-await-in-loop
               await source.settle(mismatch).catch(() => {})
               // oxlint-disable-next-line no-await-in-loop
-              return abandon(index, mismatch)
+              return await abandon(index, mismatch)
             }
             addMs.set(index, since(addStart))
             carried += write.metadata.size

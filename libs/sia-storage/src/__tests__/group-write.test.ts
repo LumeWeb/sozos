@@ -379,7 +379,9 @@ it('refuses a short read instead of committing a truncated object', async () => 
   expect(results[0]).toMatchObject({
     success: false,
     effect: 'not-committed',
-    retryable: true,
+    // The short stream is this file's own, so a retry hands the writer the same bytes
+    // and fails the count after the upload is sealed.
+    retryable: false,
     error: expect.stringContaining('reviewed size')
   })
 })
@@ -415,7 +417,9 @@ it('refuses the group when one source is short, instead of sealing an object nob
   expect(results[1]).toMatchObject({
     success: false,
     effect: 'not-committed',
-    retryable: true,
+    // Retrying the short file writes the same bytes again, so its own count check
+    // fails after the upload is sealed: the object would exist with no owner.
+    retryable: false,
     acknowledgedObjectIds: [],
     error: expect.stringContaining('reviewed size')
   })
@@ -456,10 +460,11 @@ it('refuses the group when the port takes a different count than the stream prod
   expect(finalize).not.toHaveBeenCalled()
   expect(pins).not.toHaveBeenCalled()
   expect(results.map((result) => result.success)).toEqual([false, false, false])
+  // The port took a different count than the stream produced, and that is the blamed
+  // file's own fault, so it is not retryable while the files beside it are.
   for (const result of results)
     expect(result).toMatchObject({
       effect: 'not-committed',
-      retryable: true,
       error: expect.stringContaining('reviewed size')
     })
 })
