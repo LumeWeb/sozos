@@ -33,9 +33,20 @@ export function PickSource({
   const [dragging, setDragging] = useState(false)
   const [held, setHeld] = useState<LocalTree | null>(null)
 
+  /**
+   * Adds a pick to what is held, or says why it could not be added.
+   *
+   * The merge runs here rather than inside the state update: a refusal thrown while
+   * rendering escapes the screen and takes the error boundary with it, when what the
+   * person needs is the path that collided and the selection they still have.
+   */
   function add(tree: LocalTree) {
     setProblem(null)
-    setHeld((open) => mergeSelection(open, tree))
+    try {
+      setHeld(mergeSelection(held, tree))
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
   }
 
   async function choose(folders: boolean) {

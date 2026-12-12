@@ -32,6 +32,9 @@ export function SignInDialogs({
   if (ask.request.kind === SignInKind.Pick)
     return (
       <PickSource
+        // A pick belongs to the drive that asked for it: the same control showing
+        // another drive's request must not connect it with the first drive's files.
+        key={ask.provider}
         request={ask.request.pick}
         onPicked={connection.answerPick}
         onCancel={connection.closeForm}

@@ -130,3 +130,27 @@ it('says nothing when the picker was dismissed', async () => {
   expect(page.getByRole('alert').elements()).toHaveLength(0)
   expect(onPicked).not.toHaveBeenCalled()
 })
+
+it('names a path two picks both claim, and keeps the one it had', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => [picked('Photos/a.txt', 'different')]}
+    />
+  )
+  dropOn(zone(), [picked('Photos/a.txt', 'hello')])
+  await expect
+    .element(page.getByRole('button', { name: 'Copy this file' }))
+    .toBeVisible()
+  await page.getByRole('button', { name: 'Choose files' }).click()
+  await expect.element(page.getByRole('alert')).toBeVisible()
+  await expect.element(page.getByText('1 file ready')).toBeVisible()
+  await page.getByRole('button', { name: 'Copy this file' }).click()
+  expect([...onPicked.mock.calls[0]![0].files.keys()]).toEqual([
+    '/Photos/a.txt'
+  ])
+  expect(onPicked.mock.calls[0]![0].files.get('/Photos/a.txt')?.size).toBe(5)
+})
