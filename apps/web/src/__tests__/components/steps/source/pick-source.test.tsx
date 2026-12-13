@@ -291,6 +291,27 @@ it('shows how far a large drop has read, and stops when told to', async () => {
     .not.toBeInTheDocument()
 })
 
+it('says a reading has started before it has read anything', async () => {
+  const reading = (_data: DroppedData, follow: Reading): Promise<PickRead> =>
+    new Promise((resolve) => {
+      follow.signal?.addEventListener('abort', () =>
+        resolve({ at: PickReadState.Empty, problem: 'Reading stopped.' })
+      )
+    })
+  await render(
+    <PickSource
+      request={request}
+      onPicked={vi.fn()}
+      onCancel={vi.fn()}
+      readDrop={reading}
+    />
+  )
+  dropOn(zone(), [picked('Slow/a.txt')])
+  // A folder takes a moment before its first file is counted, and a dialog that says
+  // nothing for that moment looks like a press that did not land.
+  await expect.element(page.getByText('Reading… 0 files')).toBeVisible()
+})
+
 it('ignores a drop that arrives while a reading is still running', async () => {
   const reads: number[] = []
   const reading = (_data: DroppedData, follow: Reading): Promise<PickRead> => {

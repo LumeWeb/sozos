@@ -14,6 +14,8 @@ import {
   type Picker,
   type PickRead
 } from '@/lib/pick-selection'
+import { ReadingStrip } from './ReadingStrip'
+import { ROW_CLASS } from './row-class'
 import { ERROR_CLASS, HELP_CLASS } from './sign-in-form'
 
 /** One top-level entry the selection holds, and how many files sit under it. */
@@ -25,8 +27,6 @@ interface Chosen {
 const zone =
   'grid justify-items-center gap-2 rounded-xl border border-dashed border-line-strong bg-panel-sunken px-4 py-7 text-center'
 const zoneOver = `${zone} border-accent-line bg-panel-soft`
-const row =
-  'flex items-center justify-between gap-3 rounded-control border border-line-soft bg-card px-3 py-2 text-left'
 
 /**
  * Holds the selected top-level names, counting the files under each.
@@ -214,22 +214,7 @@ export function PickSource({
         </div>
       </div>
 
-      {reading !== null && (
-        <div className={`${row} border-accent-line bg-panel-soft`}>
-          <span className="min-w-0">
-            <b className="block truncate text-sm font-bold">
-              Reading…{' '}
-              {reading === 1 ? '1 file' : `${reading.toLocaleString()} files`}
-            </b>
-            <small className="block text-xs text-ink-faint">
-              Everything read so far is kept.
-            </small>
-          </span>
-          <Button type="button" variant="plain" size="sm" onClick={halt}>
-            Stop
-          </Button>
-        </div>
-      )}
+      {reading !== null && <ReadingStrip files={reading} onStop={halt} />}
 
       <div className="grid gap-2">
         <p className="m-0 text-caption font-extrabold tracking-kicker text-ink-faint uppercase">
@@ -239,7 +224,7 @@ export function PickSource({
           <p className={HELP_CLASS}>Nothing chosen yet.</p>
         ) : (
           chosen.map((entry) => (
-            <div key={entry.root} className={row}>
+            <div key={entry.root} className={ROW_CLASS}>
               <span className="min-w-0">
                 <b className="block truncate text-sm font-bold">{entry.root}</b>
                 <small className="block text-xs text-ink-faint">
