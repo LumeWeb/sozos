@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 import { PickSource } from '@/components/steps/source/PickSource'
+import { SignInDialog } from '@/components/steps/source/SignInDialog'
 import type { PickRequest } from '@sozos/cloud'
 
 const request: PickRequest = {
@@ -29,16 +30,28 @@ function zone(): Element {
 }
 
 it('offers the picks the drive declared, and says what a pick does', async () => {
+  // Composed the way the connect screen composes it: the drive's sentence is the
+  // dialog's, and the control is what the dialog holds.
   await render(
-    <PickSource request={request} onPicked={vi.fn()} onCancel={vi.fn()} />
+    <SignInDialog
+      open
+      onClose={vi.fn()}
+      title={request.label}
+      description={request.description}
+    >
+      <PickSource request={request} onPicked={vi.fn()} onCancel={vi.fn()} />
+    </SignInDialog>
   )
+  await expect.element(page.getByText(request.description)).toBeVisible()
+  await expect
+    .element(page.getByText('Drag and drop files and folders'))
+    .toBeVisible()
   await expect
     .element(page.getByRole('button', { name: 'Choose files' }))
     .toBeVisible()
   await expect
     .element(page.getByRole('button', { name: 'Choose a folder' }))
     .toBeVisible()
-  await expect.element(page.getByText(request.description)).toBeVisible()
 })
 
 it('offers only the folders a drive that asked for folders can take', async () => {
@@ -63,7 +76,7 @@ it('hands a dropped file over as a tree the driver reads', async () => {
     <PickSource request={request} onPicked={onPicked} onCancel={vi.fn()} />
   )
   dropOn(zone(), [picked('Photos/a.txt')])
-  await page.getByRole('button', { name: 'Copy this file' }).click()
+  await page.getByRole('button', { name: 'Copy 1 file' }).click()
   expect([...onPicked.mock.calls[0]![0].files.keys()]).toEqual([
     '/Photos/a.txt'
   ])
@@ -76,18 +89,65 @@ it('adds a second pick to the first, and copies both when asked', async () => {
       request={request}
       onPicked={onPicked}
       onCancel={vi.fn()}
-      pick={async () => [picked('Photos/2024/b.txt')]}
+      pick={async () => [picked('Archive/b.txt')]}
     />
   )
   dropOn(zone(), [picked('Photos/a.txt')])
-  await vi.waitFor(() => expect(page.getByText('1 file ready')).toBeTruthy())
+  await expect.element(page.getByText('Photos')).toBeVisible()
   await page.getByRole('button', { name: 'Choose files' }).click()
-  await vi.waitFor(() => expect(page.getByText('2 files ready')).toBeTruthy())
-  await page.getByRole('button', { name: 'Copy these 2 files' }).click()
+  await expect.element(page.getByText('Archive')).toBeVisible()
+  await expect
+    .element(page.getByRole('button', { name: 'Copy 2 files' }))
+    .toBeVisible()
+  await page.getByRole('button', { name: 'Copy 2 files' }).click()
   expect([...onPicked.mock.calls[0]![0].files.keys()].sort()).toEqual([
-    '/Photos/2024/b.txt',
+    '/Archive/b.txt',
     '/Photos/a.txt'
   ])
+})
+
+it('lists one row per picked entry, counting the files inside it', async () => {
+  await render(
+    <PickSource request={request} onPicked={vi.fn()} onCancel={vi.fn()} />
+  )
+  dropOn(zone(), [picked('Photos/a.txt'), picked('Photos/2024/b.txt', 'bb')])
+  await expect.element(page.getByText('Photos')).toBeVisible()
+  await expect.element(page.getByText('2 files')).toBeVisible()
+  // One folder was dropped, so one row is what can be undone.
+  expect(
+    page.getByRole('button', { name: 'Remove Photos' }).elements()
+  ).toHaveLength(1)
+})
+
+it('takes one picked entry back out and keeps the rest', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => [picked('Archive/b.txt')]}
+    />
+  )
+  dropOn(zone(), [picked('Photos/a.txt')])
+  await page.getByRole('button', { name: 'Choose files' }).click()
+  await expect.element(page.getByText('Archive')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove Archive' }).click()
+  expect(page.getByText('Archive').elements()).toHaveLength(0)
+  await page.getByRole('button', { name: 'Copy 1 file' }).click()
+  expect([...onPicked.mock.calls[0]![0].files.keys()]).toEqual([
+    '/Photos/a.txt'
+  ])
+})
+
+it('says nothing is chosen yet, and cannot copy nothing', async () => {
+  await render(
+    <PickSource request={request} onPicked={vi.fn()} onCancel={vi.fn()} />
+  )
+  await expect.element(page.getByText('Nothing chosen yet.')).toBeVisible()
+  await expect
+    .element(page.getByRole('button', { name: 'Copy 0 files' }))
+    .toBeDisabled()
 })
 
 it('refuses a drop that carried nothing, instead of connecting an empty drive', async () => {
@@ -143,12 +203,12 @@ it('names a path two picks both claim, and keeps the one it had', async () => {
   )
   dropOn(zone(), [picked('Photos/a.txt', 'hello')])
   await expect
-    .element(page.getByRole('button', { name: 'Copy this file' }))
+    .element(page.getByRole('button', { name: 'Copy 1 file' }))
     .toBeVisible()
   await page.getByRole('button', { name: 'Choose files' }).click()
   await expect.element(page.getByRole('alert')).toBeVisible()
-  await expect.element(page.getByText('1 file ready')).toBeVisible()
-  await page.getByRole('button', { name: 'Copy this file' }).click()
+  await expect.element(page.getByText('1 file')).toBeVisible()
+  await page.getByRole('button', { name: 'Copy 1 file' }).click()
   expect([...onPicked.mock.calls[0]![0].files.keys()]).toEqual([
     '/Photos/a.txt'
   ])
@@ -164,10 +224,36 @@ it('keeps both of two picks made before the screen could redraw', async () => {
   // whatever the control held when the first one started.
   dropOn(zone(), [picked('Photos/a.txt')])
   dropOn(zone(), [picked('Photos/b.txt')])
-  await expect.element(page.getByText('2 files ready')).toBeVisible()
-  await page.getByRole('button', { name: 'Copy these 2 files' }).click()
+  await expect.element(page.getByText('2 files')).toBeVisible()
+  await page.getByRole('button', { name: 'Copy 2 files' }).click()
   expect([...onPicked.mock.calls[0]![0].files.keys()].sort()).toEqual([
     '/Photos/a.txt',
     '/Photos/b.txt'
   ])
+})
+
+it('shows one row for a name two picks share, and removes all of it', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => [picked('Photos/2024/b.txt', 'bb')]}
+    />
+  )
+  dropOn(zone(), [picked('Photos/a.txt')])
+  await page.getByRole('button', { name: 'Choose files' }).click()
+  // Both picks sit under one top-level name, so the list has one line for it and
+  // Remove takes everything under that name rather than half of it.
+  await expect.element(page.getByText('2 files')).toBeVisible()
+  expect(
+    page.getByRole('button', { name: 'Remove Photos' }).elements()
+  ).toHaveLength(1)
+  await page.getByRole('button', { name: 'Remove Photos' }).click()
+  await expect.element(page.getByText('Nothing chosen yet.')).toBeVisible()
+  await expect
+    .element(page.getByRole('button', { name: 'Copy 0 files' }))
+    .toBeDisabled()
+  expect(onPicked).not.toHaveBeenCalled()
 })

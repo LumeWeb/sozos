@@ -69,3 +69,27 @@ export function addFile(tree: LocalTree, path: string, file: LocalFile): void {
   tree.roots.add(path.split('/')[1] ?? '')
   addFolder(tree, parentPath(path))
 }
+
+/**
+ * The same selection without one top-level entry.
+ *
+ * A pick is a union of what somebody pointed at, so undoing one of those is
+ * subtracting its paths rather than un-picking everything. The entry's own folder is
+ * kept while anything else in it remains, and the folders above it stay, because the
+ * root every listing starts from is one of them.
+ */
+export function removeRoot(tree: LocalTree, root: string): LocalTree {
+  const under = `/${root}`
+  const files = new Map(
+    [...tree.files].filter(([path]) => !isUnder(path, under))
+  )
+  const folders = new Set(
+    [...tree.folders].filter((path) => !isUnder(path, under))
+  )
+  const roots = new Set([...tree.roots].filter((name) => name !== root))
+  return { files, folders, roots }
+}
+
+function isUnder(path: string, under: string): boolean {
+  return path === under || path.startsWith(`${under}/`)
+}

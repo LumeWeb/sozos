@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addFile, addFolder, emptyTree, parentPath } from '../tree'
+import { addFile, addFolder, emptyTree, parentPath, removeRoot } from '../tree'
 
 function picked(name: string, size: number, lastModified = 1_700_000_000_000) {
   return {
@@ -53,5 +53,36 @@ describe('a selection indexed by path', () => {
   it('reads the folder a top-level entry sits in as the root', () => {
     expect(parentPath('/a.txt')).toBe('/')
     expect(parentPath('/a/b.txt')).toBe('/a')
+  })
+})
+
+describe('removeRoot', () => {
+  it('takes one picked entry out and leaves the other', () => {
+    const tree = emptyTree()
+    addFile(tree, '/Photos/a.jpg', picked('a.jpg', 1))
+    addFile(tree, '/Archive/b.jpg', picked('b.jpg', 2))
+    addFolder(tree, '/Archive')
+    tree.roots.add('Photos')
+    tree.roots.add('Archive')
+    const left = removeRoot(tree, 'Photos')
+    expect([...left.files.keys()]).toEqual(['/Archive/b.jpg'])
+    expect([...left.roots]).toEqual(['Archive'])
+  })
+
+  it('takes the folders under the entry and leaves the root it was listed from', () => {
+    const tree = emptyTree()
+    addFile(tree, '/Photos/2024/b.jpg', picked('b.jpg', 2))
+    addFile(tree, '/README.md', picked('README.md', 3))
+    const left = removeRoot(tree, 'Photos')
+    expect(left.folders.has('/Photos/2024')).toBe(false)
+    expect(left.folders.has('/')).toBe(true)
+    expect([...left.files.keys()]).toEqual(['/README.md'])
+  })
+
+  it('leaves the selection it was given alone', () => {
+    const tree = emptyTree()
+    addFile(tree, '/Photos/a.jpg', picked('a.jpg', 1))
+    removeRoot(tree, 'Photos')
+    expect([...tree.files.keys()]).toEqual(['/Photos/a.jpg'])
   })
 })

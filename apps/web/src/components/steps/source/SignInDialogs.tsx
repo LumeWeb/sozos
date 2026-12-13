@@ -1,6 +1,7 @@
 import { SignInKind } from '@sozos/cloud'
 import { PickSource } from './PickSource'
 import { SignInConsentDialog } from './SignInConsentDialog'
+import { SignInDialog } from './SignInDialog'
 import { SignInPromptDialog } from './SignInPromptDialog'
 import type { SourceConnection } from './use-source-connection'
 
@@ -31,14 +32,23 @@ export function SignInDialogs({
     )
   if (ask.request.kind === SignInKind.Pick)
     return (
-      <PickSource
-        // A pick belongs to the drive that asked for it: the same control showing
-        // another drive's request must not connect it with the first drive's files.
-        key={ask.provider}
-        request={ask.request.pick}
-        onPicked={connection.answerPick}
-        onCancel={connection.closeForm}
-      />
+      // A pick is answered in the same place as every other sign-in answer: over the
+      // card, not between the cards, where it reads as a stray panel.
+      <SignInDialog
+        open
+        onClose={connection.closeForm}
+        title={ask.request.pick.label}
+        description={ask.request.pick.description}
+      >
+        <PickSource
+          // A pick belongs to the drive that asked for it: the same control showing
+          // another drive's request must not connect it with the first drive's files.
+          key={ask.provider}
+          request={ask.request.pick}
+          onPicked={connection.answerPick}
+          onCancel={connection.closeForm}
+        />
+      </SignInDialog>
     )
   const consent = ask.request.consent
   if (!consent) return null

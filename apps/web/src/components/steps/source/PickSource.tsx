@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
+import { Upload } from 'lucide-react'
 import type { PickRequest } from '@sozos/cloud'
-import type { LocalTree } from '@sozos/local-files'
+import { removeRoot, type LocalTree } from '@sozos/local-files'
 import { Button } from '@/components/ui/button'
 import { openPicker } from '@/lib/local-pick'
 import {
@@ -14,16 +15,53 @@ import {
 } from '@/lib/pick-selection'
 import { ERROR_CLASS, HELP_CLASS } from './sign-in-form'
 
+/** One top-level entry the selection holds, and how many files sit under it. */
+interface Chosen {
+  root: string
+  files: number
+}
+
+const zone =
+  'grid justify-items-center gap-2 rounded-xl border border-dashed border-line-strong bg-panel-sunken px-4 py-7 text-center'
+const zoneOver = `${zone} border-accent-line bg-panel-soft`
+const row =
+  'flex items-center justify-between gap-3 rounded-control border border-line-soft bg-card px-3 py-2 text-left'
+
+/**
+ * Holds the selected top-level names, counting the files under each.
+ *
+ * A row is a name, not a pick: two picks that both land under `/Photos` are one line
+ * with both their files, because a person looking for what they chose four presses
+ * ago is looking for a folder they recognise. Undoing a row therefore takes
+ * everything under that name. A row per file would be a list of a thousand lines and
+ * a worse question than the one the person is answering.
+ */
+function chosenOf(tree: LocalTree | null): Chosen[] {
+  if (!tree) return []
+  return [...tree.roots]
+    .sort((left, right) => left.localeCompare(right))
+    .map((root) => ({
+      root,
+      files: [...tree.files.keys()].filter(
+        (path) => path === `/${root}` || path.startsWith(`/${root}/`)
+      ).length
+    }))
+}
+
+function fileCount(tree: LocalTree | null): number {
+  return tree?.files.size ?? 0
+}
+
 /**
  * The control a drive that connects by picking is drawn from.
  *
- * Which buttons and which words come from the drive's own declaration, so this file
- * names no provider. A drop is offered beside the buttons because dragging a folder
- * onto the page is how a person expects to add one.
+ * The shape is the one every file-upload screen arrives at: a drop target that is
+ * the largest thing in the dialog, the buttons that open a native picker inside it,
+ * and the chosen entries listed beneath with the count and the way to the copy. The
+ * words come from the drive's own declaration, so this file names no provider.
  *
- * A pick adds to the selection rather than replacing it: a second folder is more of
- * the same copy, and the paths are what keep the two from claiming one another's
- * rows.
+ * A pick adds to what is held, and each top-level name it lands under becomes one row
+ * that can be taken back whole.
  */
 export function PickSource({
   request,
@@ -82,55 +120,108 @@ export function PickSource({
     )
   }
 
-  const chosen = held?.files.size ?? 0
+  /** Undoes one picked entry, keeping everything else that was picked. */
+  function undo(root: string) {
+    setProblem(null)
+    const left = removeRoot(
+      added.current ?? {
+        files: new Map(),
+        folders: new Set(),
+        roots: new Set()
+      },
+      root
+    )
+    added.current = left
+    setHeld(left)
+  }
+
+  const chosen = chosenOf(held)
+  const files = fileCount(held)
 
   return (
-    <div
-      data-testid="pick-source"
-      onDragOver={(event) => {
-        event.preventDefault()
-        setDragging(true)
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(event) => void drop(event)}
-      className={
-        dragging
-          ? 'grid gap-3 rounded border border-dashed p-4'
-          : 'grid gap-3 p-4'
-      }
-    >
-      <p className={HELP_CLASS}>{request.description}</p>
-      <div className="flex flex-wrap gap-2">
-        {request.targets !== 'folders' && (
-          <Button type="button" onClick={() => void choose(false)}>
-            {request.targets === 'both' ? 'Choose files' : request.label}
-          </Button>
-        )}
-        {request.targets !== 'files' && (
-          <Button type="button" onClick={() => void choose(true)}>
-            {request.targets === 'both' ? 'Choose a folder' : request.label}
-          </Button>
-        )}
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
+    <div className="grid gap-3">
+      <div
+        onDragOver={(event) => {
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => void drop(event)}
+        data-testid="pick-source"
+        className={dragging ? zoneOver : zone}
+      >
+        <Upload size={22} aria-hidden="true" className="text-accent-ink" />
+        <p className="m-0 text-sm font-bold">Drag and drop files and folders</p>
+        <p className={HELP_CLASS}>or choose them from this computer</p>
+        <div className="mt-1 flex flex-wrap justify-center gap-2">
+          {request.targets !== 'folders' && (
+            <Button
+              type="button"
+              variant="soft"
+              onClick={() => void choose(false)}
+            >
+              {request.targets === 'both' ? 'Choose files' : request.label}
+            </Button>
+          )}
+          {request.targets !== 'files' && (
+            <Button
+              type="button"
+              variant="soft"
+              onClick={() => void choose(true)}
+            >
+              {request.targets === 'both' ? 'Choose a folder' : request.label}
+            </Button>
+          )}
+        </div>
       </div>
-      <p className={HELP_CLASS}>or drop files and folders here</p>
-      {held && chosen > 0 && (
-        <>
-          <p className={HELP_CLASS}>
-            {chosen === 1 ? '1 file ready' : `${chosen} files ready`}
-          </p>
-          <Button type="button" onClick={() => onPicked(held)}>
-            {chosen === 1 ? 'Copy this file' : `Copy these ${chosen} files`}
-          </Button>
-        </>
-      )}
+
+      <div className="grid gap-2">
+        <p className="m-0 text-caption font-extrabold tracking-kicker text-ink-faint uppercase">
+          Chosen
+        </p>
+        {chosen.length === 0 ? (
+          <p className={HELP_CLASS}>Nothing chosen yet.</p>
+        ) : (
+          chosen.map((entry) => (
+            <div key={entry.root} className={row}>
+              <span className="min-w-0">
+                <b className="block truncate text-sm font-bold">{entry.root}</b>
+                <small className="block text-xs text-ink-faint">
+                  {entry.files === 1 ? '1 file' : `${entry.files} files`}
+                </small>
+              </span>
+              <Button
+                type="button"
+                variant="plain"
+                size="sm"
+                aria-label={`Remove ${entry.root}`}
+                onClick={() => undo(entry.root)}
+              >
+                Remove
+              </Button>
+            </div>
+          ))
+        )}
+      </div>
+
       {problem && (
         <p role="alert" className={ERROR_CLASS}>
           {problem}
         </p>
       )}
+
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-soft pt-3">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          disabled={files === 0}
+          onClick={() => held && onPicked(held)}
+        >
+          {files === 1 ? 'Copy 1 file' : `Copy ${files} files`}
+        </Button>
+      </div>
     </div>
   )
 }

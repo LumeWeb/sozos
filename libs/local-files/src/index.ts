@@ -303,5 +303,11 @@ function isLocalTree(value: unknown): value is LocalTree {
   return tree.files instanceof Map && tree.folders instanceof Set
 }
 
-export { emptyTree, addFile, addFolder, type LocalTree } from './tree'
+export {
+  emptyTree,
+  addFile,
+  addFolder,
+  removeRoot,
+  type LocalTree
+} from './tree'
 export type { EntryLike } from './walk'
