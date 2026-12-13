@@ -22,6 +22,24 @@ export function conflictBadges(
   return badges
 }
 
+/** What the replace question is about: every undecided path, or one folder's. */
+export type ReplaceAsk = { paths: readonly string[] } | 'all'
+
+/** What a confirmed replace press answers. */
+export type ReplacePress = { all: true } | { paths: readonly string[] }
+
+/**
+ * What a confirmed replace press answers, given what the question was about.
+ *
+ * A confirm can arrive after the state naming its subject has cleared, which is what
+ * the dialog's exit transition delivers; `null` is answered as nothing rather than as
+ * everything, because one of those two replaces every unresolved path in the import.
+ */
+export function replacePress(ask: ReplaceAsk | null): ReplacePress | null {
+  if (ask === null) return null
+  return ask === 'all' ? { all: true } : { paths: ask.paths }
+}
+
 /** One button above the rows: the decision it saves, and how it reads. */
 export interface BulkAction {
   decision: Decision

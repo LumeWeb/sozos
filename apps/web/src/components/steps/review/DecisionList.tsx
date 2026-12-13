@@ -12,7 +12,12 @@ import {
 } from '@/components/ui/dialog'
 import { ChevronDown } from 'lucide-react'
 import { DecisionControls } from './DecisionControls'
-import { bulkActionKey, bulkActions, conflictBadges } from './decisions'
+import {
+  bulkActionKey,
+  bulkActions,
+  conflictBadges,
+  replacePress
+} from './decisions'
 import {
   conflictGroups,
   DirectoryAnswer,
@@ -344,10 +349,12 @@ export function DecisionList({
             <Button
               disabled={busy}
               onClick={() => {
-                const answer = replacing
+                const answer = replacePress(replacing)
                 setReplacing(null)
-                if (answer === 'all' || answer === null)
-                  void choices.chooseAll(Decision.Replace)
+                // A press that arrives after the question cleared answers nothing:
+                // reading it as "everything" would replace the whole import.
+                if (answer === null) return
+                if ('all' in answer) void choices.chooseAll(Decision.Replace)
                 else void choices.choosePaths(answer.paths, Decision.Replace)
               }}
             >

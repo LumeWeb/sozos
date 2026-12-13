@@ -15,6 +15,7 @@ import {
 import type { TransferCoordinator } from '@sozos/transfer'
 import { DecisionControls } from '@/components/steps/review/DecisionControls'
 import { DecisionList } from '@/components/steps/review/DecisionList'
+import { replacePress } from '@/components/steps/review/decisions'
 import {
   useReviewChoices,
   type ReviewChoices
@@ -492,4 +493,15 @@ it('mounts a folder one page at a time, and offers the rest', async () => {
   expect(rows()).toHaveLength(20)
   await userEvent.click(page.getByRole('button', { name: 'Show 20 more' }))
   expect(rows()).toHaveLength(40)
+})
+
+it('answers nothing when the replace question was already dismissed', () => {
+  // The dialog's exit animation can deliver the confirm press after the state that
+  // named what it was about has cleared; reading that as "everything" would replace
+  // every unresolved path in the import.
+  expect(replacePress(null)).toBeNull()
+  expect(replacePress('all')).toEqual({ all: true })
+  expect(replacePress({ paths: ['/Photos/a.jpg'] })).toEqual({
+    paths: ['/Photos/a.jpg']
+  })
 })
