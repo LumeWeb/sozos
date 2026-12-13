@@ -17,8 +17,9 @@ import { describeReviewedType, type ReviewedTypeCopy } from './file-type-copy'
  * to come from one reading, `attentionOf`.
  */
 
-/** A page is what fits a dialog without hiding the footer. */
-export const ROWS_PER_PAGE = 20
+import { ROWS_PER_PAGE } from '@/lib/page-size'
+
+export { ROWS_PER_PAGE }
 
 /**
  * What a row needs from the person reviewing it, in the order it needs it.

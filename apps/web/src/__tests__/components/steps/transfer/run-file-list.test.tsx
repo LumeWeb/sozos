@@ -9,8 +9,9 @@ import {
   type TransferProgress
 } from '@sozos/contracts'
 import { RunFileList } from '@/components/steps/transfer/RunFileList'
+import { ROWS_PER_PAGE } from '@/lib/page-size'
 import { render } from 'vitest-browser-react'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 /**
  * Every planned file is on screen from the first render, and a copying file
@@ -216,4 +217,64 @@ it("states a group's blocks inside the group, and no blocks for the run", async 
       .getByRole('progressbar', { name: /^Blocks/ })
       .all()
   ).toHaveLength(1)
+})
+
+it('does not draw a thousand settled files to say they settled', async () => {
+  // Each file fills a bin by itself, so one settled file is one row.
+  const confirmed = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`done${index}`, 150_000_000),
+    state: ItemState.Completed,
+    outcome: { kind: 'committed' as const }
+  }))
+  const copying = file('copying', 150_000_000)
+  await render(
+    <RunFileList
+      items={[...confirmed, copying].map((entry) => entry as FileTransferItem)}
+      isExecuting
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  const groups = () => document.querySelectorAll('[data-slot="run-group"]')
+  // The copying file is the question; the thirty settled ones are a record, and a
+  // record that draws every row costs the browser a row per settled file.
+  expect(groups()).toHaveLength(1 + ROWS_PER_PAGE)
+  await userEvent.click(
+    page.getByRole('button', { name: `Show ${30 - ROWS_PER_PAGE} more` })
+  )
+  expect(groups()).toHaveLength(1 + 30)
+})
+
+it('draws only a page of the files that are still waiting', async () => {
+  const waiting = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`waiting${index}`, 150_000_000),
+    state: ItemState.Pending
+  }))
+  await render(
+    <RunFileList
+      items={waiting as FileTransferItem[]}
+      isExecuting={false}
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  const groups = () => document.querySelectorAll('[data-slot="run-group"]')
+  // Thirty waiting files cost a page, not thirty rows, whether or not the list is
+  // open: a queued file is not worth a row nobody has asked to see.
+  expect(groups()).toHaveLength(ROWS_PER_PAGE)
+  await userEvent.click(
+    page.getByText(/30 groups · 30 files waiting/).element() as HTMLElement
+  )
+  expect(groups()).toHaveLength(ROWS_PER_PAGE)
+  await expect
+    .element(
+      page.getByRole('button', { name: `Show ${30 - ROWS_PER_PAGE} more` })
+    )
+    .toBeVisible()
 })
