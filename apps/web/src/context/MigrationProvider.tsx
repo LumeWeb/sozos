@@ -56,6 +56,8 @@ export interface MigrationContextValue {
   /** Saved-import discovery has finished at least once for this document. */
   savedImportsSettled: boolean
   incompleteMigrationId: string | null
+  /** The drive the interrupted import was started against, read from its checkpoint. */
+  incompleteMigrationAdapter: string | null
   isResuming: boolean
   isPreviewResuming: boolean
   previewStates: PreviewStates
@@ -206,6 +208,7 @@ export function MigrationProvider({ children }: { children: ReactNode }) {
         hasSavedImports: saved.hasSavedImports,
         savedImportsSettled: saved.savedImportsSettled,
         incompleteMigrationId: saved.incompleteMigrationId,
+        incompleteMigrationAdapter: saved.incompleteMigrationAdapter,
         isResuming,
         isPreviewResuming: selection.isPreviewResuming,
         previewStates: previews.previewStates,

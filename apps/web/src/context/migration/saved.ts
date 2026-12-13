@@ -20,6 +20,14 @@ export interface SavedSlice {
   incomplete: TransferCheckpoint | null
   hasIncompleteMigration: boolean
   incompleteMigrationId: string | null
+  /**
+   * The drive the interrupted import was started against.
+   *
+   * Read from the checkpoint rather than from a published plan: the offer to pick one
+   * up is shown before a plan exists, and which drive it is decides whether the
+   * sentence asks for an account or for a folder.
+   */
+  incompleteMigrationAdapter: string | null
   hasSavedImports: boolean
   /** Saved-import discovery has finished at least once for this document. */
   savedImportsSettled: boolean
@@ -183,6 +191,7 @@ export function useSavedImports(options: {
     incomplete,
     hasIncompleteMigration: incomplete !== null,
     incompleteMigrationId: incomplete?.jobId ?? null,
+    incompleteMigrationAdapter: incomplete?.plan.source.adapter ?? null,
     hasSavedImports,
     savedImportsSettled,
     checkpointError,

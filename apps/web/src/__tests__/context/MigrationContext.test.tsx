@@ -114,6 +114,7 @@ function Probe() {
           ? 'Checkpoint available'
           : 'No checkpoint'}
       </p>
+      <p>Import drive: {context.incompleteMigrationAdapter ?? 'none'}</p>
       <p>
         {context.sourceProvider || context.destinationWriter
           ? 'Connected'
@@ -229,6 +230,9 @@ it('reports corrupt checkpoints without discarding them or hiding another valid 
   await writeFixture(storage, checkpoint(ExecutionStatus.Paused))
   await mount()
   await expect.element(page.getByText('Checkpoint available')).toBeVisible()
+  // The drive the saved import was started against is known from the checkpoint,
+  // which is read before any plan is published.
+  await expect.element(page.getByText('Import drive: synthetic')).toBeVisible()
   await expect.element(page.getByText('Saved imports found')).toBeVisible()
   expect(page.getByRole('alert').element().textContent).toContain(
     'Saved data was not changed'

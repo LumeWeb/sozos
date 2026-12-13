@@ -48,6 +48,7 @@ export function SourceCardShell({
     checkpointError,
     migrationError,
     hasIncompleteMigration,
+    incompleteMigrationAdapter,
     dismissIncompleteMigration,
     isResuming,
     migrationPlan
@@ -59,7 +60,9 @@ export function SourceCardShell({
     resumeAdapter: migrationPlan?.source.adapter,
     resumePicks: picksFor(migrationPlan?.source.adapter)
   }
-  const offer = savedImportOffer(copy.resumePicks)
+  // The offer is shown before a plan exists, so the drive it names comes from the
+  // checkpoint. A drive that picks is asked for its folder, not for an account.
+  const offer = savedImportOffer(picksFor(incompleteMigrationAdapter))
   return (
     <section className={card} aria-labelledby="source-title">
       <header className="flex items-start justify-between gap-3">
