@@ -58,3 +58,35 @@ it('keeps a dialog taller than the window inside it, and scrolls the rest', asyn
   dialog.scrollTop = dialog.scrollHeight
   await expect.element(copy).toBeInViewport({ ratio: 1 })
 })
+
+it('keeps the close button where the body scrolls past it', async () => {
+  await page.viewport(420, 320)
+  await render(
+    <Dialog open>
+      <DialogContent>
+        <DialogTitle>Choose what to copy</DialogTitle>
+        <div>
+          {Array.from({ length: ROWS }, (_, index) => (
+            <p key={index}>Row {index + 1}</p>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+  const dialog = document.querySelector<HTMLElement>(
+    '[data-slot="dialog-content"]'
+  )!
+  const closeBox = () =>
+    document
+      .querySelector('[data-slot="dialog-close"]')!
+      .getBoundingClientRect()
+  expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight)
+  const box = dialog.getBoundingClientRect()
+  // The way out is at the top of the dialog before anything scrolls...
+  expect(closeBox().top - box.top).toBeLessThan(24)
+  dialog.scrollTop = dialog.scrollHeight
+  // ...and the last row scrolling past it is the one thing that must not take it away.
+  expect(dialog.scrollTop).toBeGreaterThan(0)
+  expect(closeBox().top).toBeGreaterThanOrEqual(box.top)
+  expect(closeBox().bottom).toBeLessThanOrEqual(box.bottom)
+})
