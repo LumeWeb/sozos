@@ -1,0 +1,192 @@
+import type { SignInRequest } from '@sozos/cloud'
+import type { ProviderProblem } from '@/lib/build-provider'
+
+/**
+ * A drive's sign-in, as one value: where the attempt stands, and what is being
+ * asked.
+ *
+ * The two are separate because they are separate in the screen. A dialog stays open
+ * while the connection it belongs to runs, so the failure that follows arrives
+ * beside the field that caused it; and a drive that opens its own window has an
+ * attempt with no dialog at all.
+ *
+ * Within each, one variant is true at a time, so a paused attempt cannot lose the
+ * drive it paused for and nothing is left behind by the state before it.
+ */
+
+/** Where a sign-in attempt stands. */
+export enum AttemptAt {
+  /** Nothing is being attempted. */
+  Idle = 'idle',
+  /** A connection is running. `paused` is the click the card is offering. */
+  InFlight = 'in-flight',
+  /** This build cannot start the drive, so nothing was attempted. */
+  Refused = 'refused',
+  /** A stored session lapsed while nobody was looking. */
+  Expired = 'expired'
+}
+
+export interface AttemptInFlight {
+  at: AttemptAt.InFlight
+  drive: string
+  /**
+   * Whether the attempt waits for a press to open its window. A paused attempt
+   * outlives the call that paused it, because its preparation finished.
+   */
+  paused: boolean
+}
+
+export type Attempt =
+  | { at: AttemptAt.Idle }
+  | AttemptInFlight
+  | { at: AttemptAt.Refused; problem: ProviderProblem }
+  | { at: AttemptAt.Expired; drive: string }
+
+/** A drive asking for its own answer, and what its last answer said. */
+export interface Ask {
+  drive: string
+  request: SignInRequest
+  /** What went wrong with the answer, in the drive's own words. */
+  error: string | null
+}
+
+/** A sign-in: its attempt and its dialog, and nothing else. */
+export interface Session {
+  attempt: Attempt
+  ask: Ask | null
+}
+
+export const idleSession: Session = {
+  attempt: { at: AttemptAt.Idle },
+  ask: null
+}
+
+/** Everything that can happen to a sign-in. */
+export type SessionEvent =
+  /** A drive was chosen, and asks for its own answer before it can start. */
+  | { kind: 'chosen'; drive: string; request: SignInRequest }
+  /** A connection begins. */
+  | { kind: 'started'; drive: string }
+  /** Its preparation finished, and the next press is what opens the connection. */
+  | { kind: 'paused'; drive: string }
+  /** A drive whose answer stays on screen was refused, from the same dialog. */
+  | { kind: 'answered'; drive: string; error: string }
+  /** The one answer that dialog asked for was accepted, so the field is not shown again. */
+  | { kind: 'answeredClean'; drive: string }
+  /** An attempt finished without connecting, and the dialog stays to say why. */
+  | { kind: 'failed'; drive: string; message: string }
+  /**
+   * An attempt ended. A paused attempt is the click the card is offering, so it
+   * outlives the call that ended and stays as it was.
+   */
+  | { kind: 'settle' }
+  /** An attempt connected: nothing is left to say and nothing left to ask. */
+  | { kind: 'connected' }
+  /** This build cannot start the drive, so nothing was attempted. */
+  | { kind: 'refused'; problem: ProviderProblem }
+  /** A stored session lapsed while nobody was looking. */
+  | { kind: 'expired'; drive: string }
+  /** The person closed the dialog or abandoned the attempt. */
+  | { kind: 'cancelled' }
+
+function askError(
+  ask: Ask | null,
+  drive: string,
+  error: string | null
+): Ask | null {
+  return ask && ask.drive === drive ? { ...ask, error } : ask
+}
+
+/** The one session that follows one event. */
+export function nextSession(session: Session, event: SessionEvent): Session {
+  const { attempt, ask } = session
+  switch (event.kind) {
+    case 'chosen':
+      // Choosing another drive is the answer to the last refusal: the note explained
+      // a sign-in the person is no longer attempting.
+      return {
+        attempt: { at: AttemptAt.Idle },
+        ask: { drive: event.drive, request: event.request, error: null }
+      }
+    case 'started':
+      return {
+        attempt: { at: AttemptAt.InFlight, drive: event.drive, paused: false },
+        ask
+      }
+    case 'paused':
+      return {
+        attempt: { at: AttemptAt.InFlight, drive: event.drive, paused: true },
+        ask
+      }
+    case 'answered':
+    case 'answeredClean': {
+      const answered = askError(
+        ask,
+        event.drive,
+        event.kind === 'answered' ? event.error : null
+      )
+      // An answer for a dialog that is no longer open changes nothing.
+      return answered === ask ? session : { attempt, ask: answered }
+    }
+    case 'failed':
+      return {
+        attempt: { at: AttemptAt.Idle },
+        ask: askError(ask, event.drive, event.message)
+      }
+    case 'settle':
+      return settle(session)
+    case 'connected':
+      return idleSession
+    case 'refused':
+      return {
+        attempt: { at: AttemptAt.Refused, problem: event.problem },
+        ask: null
+      }
+    case 'expired':
+      return {
+        attempt: { at: AttemptAt.Expired, drive: event.drive },
+        ask: null
+      }
+    case 'cancelled':
+      return idleSession
+  }
+}
+
+/**
+ * Parts the screen reads out of a session.
+ *
+ * A paused attempt offers a click and is not busy; an attempt in flight is busy; a
+ * dialog is open while its own attempt may be doing either.
+ */
+export interface SessionView {
+  attempt: AttemptAt
+  connecting: string | null
+  readyFor: string | null
+  expiredProvider: string | null
+  ask: Ask | null
+  problem: ProviderProblem | null
+}
+
+export function viewOf({ attempt, ask }: Session): SessionView {
+  return {
+    attempt: attempt.at,
+    connecting:
+      attempt.at === AttemptAt.InFlight && !attempt.paused
+        ? attempt.drive
+        : null,
+    readyFor:
+      attempt.at === AttemptAt.InFlight && attempt.paused
+        ? attempt.drive
+        : null,
+    expiredProvider: attempt.at === AttemptAt.Expired ? attempt.drive : null,
+    ask,
+    problem: attempt.at === AttemptAt.Refused ? attempt.problem : null
+  }
+}
+
+/** The attempt a settle leaves behind: a paused one outlives the call it settled. */
+export function settle(session: Session): Session {
+  const { attempt } = session
+  if (attempt.at === AttemptAt.InFlight && attempt.paused) return session
+  return { ...session, attempt: { at: AttemptAt.Idle } }
+}

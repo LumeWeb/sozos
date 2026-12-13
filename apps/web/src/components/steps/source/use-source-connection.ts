@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   SignInKind,
@@ -20,8 +20,7 @@ import {
 import {
   buildProvider,
   refusalFor,
-  type ProviderBuild,
-  type ProviderProblem
+  type ProviderBuild
 } from '@/lib/build-provider'
 import { renewableDrives } from '@/lib/drive-names'
 import {
@@ -39,6 +38,7 @@ import {
 } from '@/lib/drive-sessions'
 import { takeCompletedSignIn } from '@/lib/complete-sign-in'
 import { rememberReturningDrive } from '@/lib/returning-drive'
+import { idleSession, nextSession, viewOf } from '@/lib/source/session'
 
 /** What the drive card can say about one drive. */
 export enum SourceState {
@@ -69,12 +69,6 @@ export interface SignInAsk {
   request: SignInRequest
   /** What the drive said went wrong, in its own words. */
   error: string | null
-}
-
-/** A sign-in in progress: its drive, and whether it is waiting for a click. */
-interface SignInProgress {
-  provider: string
-  paused: boolean
 }
 
 /** What the card tells the person about the attempt that just finished. */
@@ -124,24 +118,24 @@ export function useSourceConnection() {
   } = useMigration()
   const navigate = useNavigate()
 
-  // One sign-in attempt: its drive, and whether it is paused waiting for the
-  // click that opens its window. The two are one value, so a paused attempt
-  // cannot lose the drive it was paused for.
-  const [progress, setProgress] = useState<SignInProgress | null>(null)
-  // In flight and paused are two answers, not one: a paused attempt outlives the
-  // call that paused it, and only a paused attempt offers a click to continue.
-  const connecting = progress && !progress.paused ? progress.provider : null
-  const readyFor = progress?.paused ? progress.provider : null
-  // A stored sign-in that expired while nobody was looking. The card says so and
-  // offers Connect, because renewing it means a sign-in window only a click can
-  // justify.
-  const [expiredProvider, setExpiredProvider] = useState<string | null>(null)
+  // One sign-in, as one value: where its attempt stands and what it is asking. An
+  // attempt is one of four states at a time, so a paused one cannot lose the drive
+  // it paused for, and a dialog stays open beside the attempt it belongs to.
+  const [session, dispatch] = useReducer(nextSession, idleSession)
+  const view = viewOf(session)
+  const { connecting, readyFor, expiredProvider, problem } = view
+  const signIn: SignInAsk | null = view.ask
+    ? {
+        provider: view.ask.drive,
+        request: view.ask.request,
+        error: view.ask.error
+      }
+    : null
   const [restoring, setRestoring] = useState(false)
-  const [signIn, setSignIn] = useState<SignInAsk | null>(null)
+  // The outcome of an attempt that finished, kept apart from the attempt itself: a
+  // notice outlives the state it was produced in, and the card still reads it after
+  // the attempt has ended.
   const [notice, setNotice] = useState<SourceNotice | null>(null)
-  // A drive this build cannot start. Held apart from `notice` because it is not
-  // the outcome of an attempt: nothing was attempted, and nothing failed.
-  const [problem, setProblem] = useState<ProviderProblem | null>(null)
 
   const connectionAttempt = useRef(0)
   const popupAbort = useRef<AbortController | null>(null)
@@ -167,13 +161,14 @@ export function useSourceConnection() {
   // wait for the drive's script: by the time its button is pressed,
   // preparePopupAuth resolves without a promise and the click itself opens the
   // window.
+  const ask = view.ask
   useEffect(() => {
-    if (signIn?.request.kind !== SignInKind.Popup) return
-    const plugin = cloudRegistry.getPlugin(signIn.provider)
+    if (ask?.request.kind !== SignInKind.Popup) return
+    const plugin = cloudRegistry.getPlugin(ask.drive)
     if (!plugin) return
     const built = buildDrive(plugin)
     if (built.ok) void built.provider.preparePopupAuth?.()
-  }, [signIn])
+  }, [ask])
 
   // A reload should not cost a consent screen. Any drive this tab signed into
   // still has a live bearer credential in sessionStorage, so the provider is
@@ -221,19 +216,19 @@ export function useSourceConnection() {
         const provider = built.provider
         // A provider with its own cached account can renew a lapsed token, so a
         // session that has merely expired is still worth handing back to it.
-        const session = loadDriveSession(name, {
+        const storedSession = loadDriveSession(name, {
           allowExpired: provider.renewsFromCache === true
         })
-        if (!session) continue
+        if (!storedSession) continue
         try {
-          provider.restoreSession?.(session)
+          provider.restoreSession?.(storedSession)
         } catch {
           // A provider that refuses the stored shape is a provider that will ask.
           clearDriveSession(name)
           continue
         }
-        let live = session
-        if (session.expiresAt - Date.now() <= 0 && provider.refreshAuth) {
+        let live = storedSession
+        if (storedSession.expiresAt - Date.now() <= 0 && provider.refreshAuth) {
           try {
             // Renewal on load is silent by definition: nobody has clicked
             // anything, so a provider that would ask must not be asked. Google
@@ -247,7 +242,7 @@ export function useSourceConnection() {
           } catch {
             // Cached account gone too: the state is "sign in again".
             clearDriveSession(name)
-            setExpiredProvider(name)
+            dispatch({ kind: 'expired', drive: name })
             continue
           }
           saveDriveSession(name, live)
@@ -263,8 +258,7 @@ export function useSourceConnection() {
     }
   }, [isResuming, migrationPlan?.source.adapter, openSource, sourceProvider])
 
-  const busy =
-    (progress !== null && !progress.paused) || restoring || isExecuting
+  const busy = connecting !== null || restoring || isExecuting
 
   /** Abandon any pending sign-in. A late provider result is ignored by attempt id. */
   function cancelSignIn() {
@@ -272,15 +266,14 @@ export function useSourceConnection() {
     popupAbort.current?.abort()
     popupAbort.current = null
     prepared.current = null
-    setProgress(null)
+    dispatch({ kind: 'cancelled' })
   }
 
   function openForm(plugin: CloudProviderPlugin, request: SignInRequest) {
     // Choosing another drive is an answer to the last refusal, including when
     // that drive asks through a form: the note explains a sign-in the person is
     // no longer attempting.
-    setProblem(null)
-    setSignIn({ provider: plugin.name, request, error: null })
+    dispatch({ kind: 'chosen', drive: plugin.name, request })
   }
 
   /**
@@ -293,7 +286,7 @@ export function useSourceConnection() {
   function answerPick(tree: LocalTree) {
     const pending = signIn
     if (!pending) return
-    setSignIn(null)
+    dispatch({ kind: 'cancelled' })
     void connect(pending.provider, { tree })
   }
 
@@ -301,8 +294,7 @@ export function useSourceConnection() {
     connectionAttempt.current++
     popupAbort.current?.abort()
     popupAbort.current = null
-    setProgress(null)
-    setSignIn(null)
+    dispatch({ kind: 'cancelled' })
   }
 
   /**
@@ -318,7 +310,7 @@ export function useSourceConnection() {
     setSelectedFiles([])
     setTransferPlan(null)
     setNotice(null)
-    setExpiredProvider(null)
+    dispatch({ kind: 'cancelled' })
   }
 
   /**
@@ -337,7 +329,7 @@ export function useSourceConnection() {
     setSelectedFiles([])
     setTransferPlan(null)
     setNotice(null)
-    setExpiredProvider(null)
+    dispatch({ kind: 'cancelled' })
   }
 
   async function connect(name: string, credentials?: Record<string, unknown>) {
@@ -355,10 +347,9 @@ export function useSourceConnection() {
     if (refusal) {
       logConnectionRefused(name, `${refusal.headline} ${refusal.detail}`)
       setNotice(null)
-      setProblem(refusal)
+      dispatch({ kind: 'refused', problem: refusal })
       return
     }
-    setProblem(null)
     const request = plugin.signIn(buildHost(window.location.origin))
     // What this kind asks before any work starts, in one place: the values a form
     // needs (asked again from the same dialog when they were wrong), the folder a
@@ -385,7 +376,7 @@ export function useSourceConnection() {
     const attempt = ++connectionAttempt.current
     const controller = new AbortController()
     popupAbort.current = controller
-    setProgress({ provider: name, paused: false })
+    dispatch({ kind: 'started', drive: name })
     setNotice(null)
     try {
       if (isResuming && plugin.name !== migrationPlan?.source.adapter)
@@ -393,7 +384,7 @@ export function useSourceConnection() {
       const previous =
         prepared.current?.name === name ? prepared.current.provider : null
       prepared.current = null
-      setProgress((open) => (open ? { ...open, paused: false } : open))
+      dispatch({ kind: 'started', drive: name })
       // A drive being continued was already built for its preparation, and
       // building it again would load its script twice and hand the window a
       // second client.
@@ -401,7 +392,8 @@ export function useSourceConnection() {
       if (!provider) {
         const built = buildDrive(plugin, credentials)
         if (!built.ok) {
-          if (attempt === connectionAttempt.current) setProblem(built.problem)
+          if (attempt === connectionAttempt.current)
+            dispatch({ kind: 'refused', problem: built.problem })
           return
         }
         provider = built.provider
@@ -412,11 +404,11 @@ export function useSourceConnection() {
           await preparation
           if (attempt !== connectionAttempt.current) return
           prepared.current = { name, provider }
-          setProgress({ provider: name, paused: true })
+          dispatch({ kind: 'paused', drive: name })
           return
         }
       }
-      const session: AuthSession = await provider.authenticate(
+      const signedIn: AuthSession = await provider.authenticate(
         controller.signal
       )
       if (attempt !== connectionAttempt.current) return
@@ -425,15 +417,14 @@ export function useSourceConnection() {
         setSelectedFiles([])
         setTransferPlan(null)
       }
-      openSource({ provider, auth: session })
+      openSource({ provider, auth: signedIn })
       // Only a drive that signs in without being told anything can sign in
       // again from storage; a form's values are never kept. A drive that connects
       // by picking has no session to keep either: what it holds belongs to this
       // tab, so a reload asks for the pick again rather than restoring half of it.
       if (keepsSession(request.kind, plugin.ephemeral))
-        saveDriveSession(name, session)
-      setExpiredProvider(null)
-      setSignIn(null)
+        saveDriveSession(name, signedIn)
+      dispatch({ kind: 'connected' })
       logConnectionSucceeded(name)
       setNotice({ tone: 'ok', message: `Connected to ${plugin.label}` })
     } catch (cause) {
@@ -443,7 +434,7 @@ export function useSourceConnection() {
         // A drive that asked through a form reports its failure in the form,
         // where the field that caused it is still on screen.
         if (request.kind === SignInKind.Prompt)
-          setSignIn((open) => (open ? { ...open, error: message } : open))
+          dispatch({ kind: 'failed', drive: name, message })
         else setNotice({ tone: 'error', message })
       }
     } finally {
@@ -451,7 +442,7 @@ export function useSourceConnection() {
         popupAbort.current = null
         // A paused attempt is the click the card is offering, so it outlives
         // the call that reached it.
-        setProgress((open) => (open?.paused ? open : null))
+        dispatch({ kind: 'settle' })
       }
     }
   }
@@ -466,14 +457,14 @@ export function useSourceConnection() {
     if (!signIn || signIn.request.kind === SignInKind.Prompt) return
     consented.current.add(signIn.provider)
     const provider = signIn.provider
-    setSignIn(null)
+    dispatch({ kind: 'cancelled' })
     void connect(provider)
   }
 
   /** The values a drive's own form asked for, on their way to its `create`. */
   function answerSignIn(values: Record<string, string>) {
     if (!signIn) return
-    setSignIn({ ...signIn, error: null })
+    dispatch({ kind: 'answeredClean', drive: signIn.provider })
     void connect(signIn.provider, values)
   }
 
