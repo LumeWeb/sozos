@@ -38,7 +38,12 @@ import {
 } from '@/lib/drive-sessions'
 import { takeCompletedSignIn } from '@/lib/complete-sign-in'
 import { rememberReturningDrive } from '@/lib/returning-drive'
-import { idleSession, nextSession, viewOf } from '@/lib/source/session'
+import {
+  idleSession,
+  nextSession,
+  SessionEventKind,
+  viewOf
+} from '@/lib/source/session'
 
 /** What the drive card can say about one drive. */
 export enum SourceState {
@@ -242,7 +247,7 @@ export function useSourceConnection() {
           } catch {
             // Cached account gone too: the state is "sign in again".
             clearDriveSession(name)
-            dispatch({ kind: 'expired', drive: name })
+            dispatch({ kind: SessionEventKind.Expired, drive: name })
             continue
           }
           saveDriveSession(name, live)
@@ -266,14 +271,14 @@ export function useSourceConnection() {
     popupAbort.current?.abort()
     popupAbort.current = null
     prepared.current = null
-    dispatch({ kind: 'cancelled' })
+    dispatch({ kind: SessionEventKind.Cancelled })
   }
 
   function openForm(plugin: CloudProviderPlugin, request: SignInRequest) {
     // Choosing another drive is an answer to the last refusal, including when
     // that drive asks through a form: the note explains a sign-in the person is
     // no longer attempting.
-    dispatch({ kind: 'chosen', drive: plugin.name, request })
+    dispatch({ kind: SessionEventKind.Chosen, drive: plugin.name, request })
   }
 
   /**
@@ -286,7 +291,7 @@ export function useSourceConnection() {
   function answerPick(tree: LocalTree) {
     const pending = signIn
     if (!pending) return
-    dispatch({ kind: 'cancelled' })
+    dispatch({ kind: SessionEventKind.Cancelled })
     void connect(pending.provider, { tree })
   }
 
@@ -294,7 +299,7 @@ export function useSourceConnection() {
     connectionAttempt.current++
     popupAbort.current?.abort()
     popupAbort.current = null
-    dispatch({ kind: 'cancelled' })
+    dispatch({ kind: SessionEventKind.Cancelled })
   }
 
   /**
@@ -310,7 +315,7 @@ export function useSourceConnection() {
     setSelectedFiles([])
     setTransferPlan(null)
     setNotice(null)
-    dispatch({ kind: 'cancelled' })
+    dispatch({ kind: SessionEventKind.Cancelled })
   }
 
   /**
@@ -329,7 +334,7 @@ export function useSourceConnection() {
     setSelectedFiles([])
     setTransferPlan(null)
     setNotice(null)
-    dispatch({ kind: 'cancelled' })
+    dispatch({ kind: SessionEventKind.Cancelled })
   }
 
   async function connect(name: string, credentials?: Record<string, unknown>) {
@@ -347,7 +352,7 @@ export function useSourceConnection() {
     if (refusal) {
       logConnectionRefused(name, `${refusal.headline} ${refusal.detail}`)
       setNotice(null)
-      dispatch({ kind: 'refused', problem: refusal })
+      dispatch({ kind: SessionEventKind.Refused, problem: refusal })
       return
     }
     const request = plugin.signIn(buildHost(window.location.origin))
@@ -376,7 +381,7 @@ export function useSourceConnection() {
     const attempt = ++connectionAttempt.current
     const controller = new AbortController()
     popupAbort.current = controller
-    dispatch({ kind: 'started', drive: name })
+    dispatch({ kind: SessionEventKind.Started, drive: name })
     setNotice(null)
     try {
       if (isResuming && plugin.name !== migrationPlan?.source.adapter)
@@ -384,7 +389,7 @@ export function useSourceConnection() {
       const previous =
         prepared.current?.name === name ? prepared.current.provider : null
       prepared.current = null
-      dispatch({ kind: 'started', drive: name })
+      dispatch({ kind: SessionEventKind.Started, drive: name })
       // A drive being continued was already built for its preparation, and
       // building it again would load its script twice and hand the window a
       // second client.
@@ -393,7 +398,7 @@ export function useSourceConnection() {
         const built = buildDrive(plugin, credentials)
         if (!built.ok) {
           if (attempt === connectionAttempt.current)
-            dispatch({ kind: 'refused', problem: built.problem })
+            dispatch({ kind: SessionEventKind.Refused, problem: built.problem })
           return
         }
         provider = built.provider
@@ -404,7 +409,7 @@ export function useSourceConnection() {
           await preparation
           if (attempt !== connectionAttempt.current) return
           prepared.current = { name, provider }
-          dispatch({ kind: 'paused', drive: name })
+          dispatch({ kind: SessionEventKind.Paused, drive: name })
           return
         }
       }
@@ -424,7 +429,7 @@ export function useSourceConnection() {
       // tab, so a reload asks for the pick again rather than restoring half of it.
       if (keepsSession(request.kind, plugin.ephemeral))
         saveDriveSession(name, signedIn)
-      dispatch({ kind: 'connected' })
+      dispatch({ kind: SessionEventKind.Connected })
       logConnectionSucceeded(name)
       setNotice({ tone: 'ok', message: `Connected to ${plugin.label}` })
     } catch (cause) {
@@ -434,7 +439,7 @@ export function useSourceConnection() {
         // A drive that asked through a form reports its failure in the form,
         // where the field that caused it is still on screen.
         if (request.kind === SignInKind.Prompt)
-          dispatch({ kind: 'failed', drive: name, message })
+          dispatch({ kind: SessionEventKind.Failed, drive: name, message })
         else setNotice({ tone: 'error', message })
       }
     } finally {
@@ -442,7 +447,7 @@ export function useSourceConnection() {
         popupAbort.current = null
         // A paused attempt is the click the card is offering, so it outlives
         // the call that reached it.
-        dispatch({ kind: 'settle' })
+        dispatch({ kind: SessionEventKind.Settle })
       }
     }
   }
@@ -457,14 +462,14 @@ export function useSourceConnection() {
     if (!signIn || signIn.request.kind === SignInKind.Prompt) return
     consented.current.add(signIn.provider)
     const provider = signIn.provider
-    dispatch({ kind: 'cancelled' })
+    dispatch({ kind: SessionEventKind.Cancelled })
     void connect(provider)
   }
 
   /** The values a drive's own form asked for, on their way to its `create`. */
   function answerSignIn(values: Record<string, string>) {
     if (!signIn) return
-    dispatch({ kind: 'answeredClean', drive: signIn.provider })
+    dispatch({ kind: SessionEventKind.AnsweredClean, drive: signIn.provider })
     void connect(signIn.provider, values)
   }
 

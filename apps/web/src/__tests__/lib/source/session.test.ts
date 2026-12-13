@@ -3,6 +3,7 @@ import { SignInKind } from '@sozos/cloud'
 import {
   AttemptAt,
   idleSession,
+  SessionEventKind,
   nextSession,
   settle,
   viewOf,
@@ -21,7 +22,7 @@ const form = {
 } as const
 
 const chosen: Session = nextSession(idleSession, {
-  kind: 'chosen',
+  kind: SessionEventKind.Chosen,
   drive: 'drive-a',
   request: form
 })
@@ -52,7 +53,7 @@ describe('what a sign-in session is', () => {
       error: null
     })
     const failed = nextSession(chosen, {
-      kind: 'failed',
+      kind: SessionEventKind.Failed,
       drive: 'drive-a',
       message: 'That server did not answer.'
     })
@@ -62,19 +63,28 @@ describe('what a sign-in session is', () => {
   it('keeps a form open while the connection it belongs to runs', () => {
     // The error a form reports lands beside the field that caused it, so the dialog
     // outlives the press that submitted it.
-    const running = nextSession(chosen, { kind: 'started', drive: 'drive-a' })
+    const running = nextSession(chosen, {
+      kind: SessionEventKind.Started,
+      drive: 'drive-a'
+    })
     expect(viewOf(running).connecting).toBe('drive-a')
     expect(viewOf(running).ask?.drive).toBe('drive-a')
   })
 
   it('lets a paused attempt outlive the call that paused it', () => {
-    const paused = nextSession(chosen, { kind: 'paused', drive: 'drive-a' })
+    const paused = nextSession(chosen, {
+      kind: SessionEventKind.Paused,
+      drive: 'drive-a'
+    })
     expect(viewOf(paused).readyFor).toBe('drive-a')
     expect(settle(paused)).toBe(paused)
   })
 
   it('ends an attempt that was in flight when it settles', () => {
-    const running = nextSession(chosen, { kind: 'started', drive: 'drive-a' })
+    const running = nextSession(chosen, {
+      kind: SessionEventKind.Started,
+      drive: 'drive-a'
+    })
     expect(settle(running)).toEqual({
       ...running,
       attempt: { at: AttemptAt.Idle }
@@ -82,13 +92,18 @@ describe('what a sign-in session is', () => {
   })
 
   it('closes the dialog and forgets the drive once the drive connects', () => {
-    const running = nextSession(chosen, { kind: 'started', drive: 'drive-a' })
-    expect(nextSession(running, { kind: 'connected' })).toEqual(idleSession)
+    const running = nextSession(chosen, {
+      kind: SessionEventKind.Started,
+      drive: 'drive-a'
+    })
+    expect(nextSession(running, { kind: SessionEventKind.Connected })).toEqual(
+      idleSession
+    )
   })
 
   it('reads a lapsed session as its own state, naming the drive', () => {
     const expired = nextSession(idleSession, {
-      kind: 'expired',
+      kind: SessionEventKind.Expired,
       drive: 'drive-a'
     })
     expect(viewOf(expired).expiredProvider).toBe('drive-a')
@@ -96,18 +111,24 @@ describe('what a sign-in session is', () => {
   })
 
   it('reads a refusal as a problem rather than an outcome of an attempt', () => {
-    const refused = nextSession(idleSession, { kind: 'refused', problem })
+    const refused = nextSession(idleSession, {
+      kind: SessionEventKind.Refused,
+      problem
+    })
     expect(viewOf(refused).problem).toEqual(problem)
     expect(viewOf(refused).connecting).toBeNull()
     expect(viewOf(refused).ask).toBeNull()
   })
 
   it('lets choosing a drive answer the last refusal', () => {
-    const refused = nextSession(idleSession, { kind: 'refused', problem })
+    const refused = nextSession(idleSession, {
+      kind: SessionEventKind.Refused,
+      problem
+    })
     expect(
       viewOf(
         nextSession(refused, {
-          kind: 'chosen',
+          kind: SessionEventKind.Chosen,
           drive: 'drive-a',
           request: form
         })
@@ -116,15 +137,22 @@ describe('what a sign-in session is', () => {
   })
 
   it('forgets the dialog and the drive when the person cancels', () => {
-    expect(nextSession(chosen, { kind: 'cancelled' })).toEqual(idleSession)
-    const paused = nextSession(chosen, { kind: 'paused', drive: 'drive-a' })
-    expect(nextSession(paused, { kind: 'cancelled' })).toEqual(idleSession)
+    expect(nextSession(chosen, { kind: SessionEventKind.Cancelled })).toEqual(
+      idleSession
+    )
+    const paused = nextSession(chosen, {
+      kind: SessionEventKind.Paused,
+      drive: 'drive-a'
+    })
+    expect(nextSession(paused, { kind: SessionEventKind.Cancelled })).toEqual(
+      idleSession
+    )
   })
 
   it('ignores an answer meant for a dialog that is no longer open', () => {
     expect(
       nextSession(idleSession, {
-        kind: 'answered',
+        kind: SessionEventKind.Answered,
         drive: 'drive-a',
         error: 'late'
       })
@@ -133,13 +161,13 @@ describe('what a sign-in session is', () => {
 
   it('never leaves two attempts standing at once', () => {
     const events: SessionEvent[] = [
-      { kind: 'chosen', drive: 'a', request: form },
-      { kind: 'started', drive: 'a' },
-      { kind: 'paused', drive: 'a' },
-      { kind: 'answered', drive: 'a', error: 'x' },
-      { kind: 'refused', problem },
-      { kind: 'expired', drive: 'a' },
-      { kind: 'cancelled' }
+      { kind: SessionEventKind.Chosen, drive: 'a', request: form },
+      { kind: SessionEventKind.Started, drive: 'a' },
+      { kind: SessionEventKind.Paused, drive: 'a' },
+      { kind: SessionEventKind.Answered, drive: 'a', error: 'x' },
+      { kind: SessionEventKind.Refused, problem },
+      { kind: SessionEventKind.Expired, drive: 'a' },
+      { kind: SessionEventKind.Cancelled }
     ]
     let session: Session = idleSession
     for (const event of events) {
@@ -154,5 +182,46 @@ describe('what a sign-in session is', () => {
       ].filter((answer) => answer !== null)
       expect(standings.length).toBeLessThanOrEqual(1)
     }
+  })
+})
+
+describe('an attempt that never started', () => {
+  it('keeps its refusal when the call that refused it settles', () => {
+    // The refusal is dispatched from inside the connection attempt, whose exit
+    // always settles; a settle that cleared it would erase the only sentence
+    // explaining why nothing started.
+    const refused = nextSession(idleSession, {
+      kind: SessionEventKind.Refused,
+      problem
+    })
+    expect(settle(refused)).toBe(refused)
+  })
+
+  it('keeps a lapsed session when an unrelated attempt settles', () => {
+    const expired = nextSession(idleSession, {
+      kind: SessionEventKind.Expired,
+      drive: 'drive-a'
+    })
+    expect(settle(expired)).toBe(expired)
+  })
+
+  it('leaves the dialog alone when a drive is refused', () => {
+    const failed = settle(
+      nextSession(chosen, {
+        kind: SessionEventKind.Failed,
+        drive: 'drive-a',
+        message: 'That server did not answer.'
+      })
+    )
+    const refused = nextSession(failed, {
+      kind: SessionEventKind.Refused,
+      problem
+    })
+    expect(viewOf(refused).problem).toEqual(problem)
+    expect(viewOf(refused).ask).toEqual({
+      drive: 'drive-a',
+      request: form,
+      error: 'That server did not answer.'
+    })
   })
 })
