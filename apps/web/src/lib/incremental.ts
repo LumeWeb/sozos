@@ -11,6 +11,15 @@ import {
 } from '@sozos/contracts'
 import { confirmedCopyHistory, type ConfirmedCopy } from '@sozos/persist'
 
+/**
+ * How many entries one incremental check will re-read.
+ *
+ * The bound is about the check finishing: it decides whether a folder changed under
+ * the person, so a walk long enough for the folder to change again cannot answer. It
+ * is not a statement about how many files an import may hold.
+ */
+export const INCREMENTAL_SCAN_LIMIT = 5_000
+
 /** What this browser can say about a listed file it reviewed before. */
 export enum History {
   UnchangedSource = 'unchanged-source',
@@ -153,9 +162,9 @@ export async function scanIncremental(
         )
       seenIds.add(entry.id)
       seenPaths.add(path)
-      if (++scanned > 5_000)
+      if (++scanned > INCREMENTAL_SCAN_LIMIT)
         throw new Error(
-          'More than 5,000 items found. Incremental scan cannot finish safely.'
+          `More than ${INCREMENTAL_SCAN_LIMIT} items to re-check. A folder this large cannot be checked before it changes again.`
         )
       if (!isFolder(entry)) {
         if (

@@ -147,16 +147,18 @@ it('picks a folder, then says "some of it" once one file is removed', async () =
   expect(selection.folderState(photos)).toBe('none')
 })
 
-it('refuses a folder of more than five thousand items and keeps the selection', async () => {
-  const many = Array.from({ length: 5_001 }, (_, index) =>
+it('selects a folder of many thousands of files instead of refusing it', async () => {
+  // A count is not a reason to refuse: what a person picked deliberately is not made
+  // safer by telling them to pick it by hand in smaller pieces.
+  const many = Array.from({ length: 6_000 }, (_, index) =>
     file(`f${index}`, `/Big/f${index}`, 'Big')
   )
   await mount(drive({ root: [folder('Big', '/Big')], Big: many }))
   await act(async () => {
     await selection.selectFolder(folder('Big', '/Big'))
   })
-  expect(selection.notice?.message).toContain('More than 5,000 items found')
-  expect(selection.selectedFiles).toEqual([])
+  expect(selection.selectedFiles).toHaveLength(6_000)
+  expect(selection.notice?.message ?? '').not.toContain('Choose files manually')
 })
 
 it('refuses a listing that admits it is incomplete, and says so', async () => {

@@ -34,7 +34,11 @@ export interface ConfirmedCopies {
 }
 
 /**
- * One check stops at 5,000 source items, so this holds several complete checks.
+ * Holds several complete incremental checks before the oldest is dropped.
+ *
+ * The bound is a size for this store, not a statement about what an import may hold:
+ * a copy older than the last few checks is one the destination can still be asked
+ * about, and asking is cheaper than a larger store.
  */
 const MAX_COPIES = 20_000
 const PREFIX = 'confirmed:'
