@@ -9,7 +9,7 @@ import {
   importCounts,
   type ImportCounts
 } from '@/components/steps/review/counts'
-import type { ReviewFacts } from '@/components/steps/review/facts'
+import { reviewFacts, type ReviewFacts } from '@/components/steps/review/facts'
 import { startBlocked, startLabel } from '@/components/steps/review/mode'
 import { ReviewMode } from '@/components/steps/review/mode'
 
@@ -52,18 +52,18 @@ function facts(items: FileTransferItem[]): ReviewFacts {
 
 describe('what the review is about to do, in numbers that add up', () => {
   it('accounts for every selected file, once', () => {
-    const plan = [
-      item('/a'),
-      item('/b'),
-      item('/c'),
-      item('/d', ItemState.Completed)
-    ]
-    const counts = importCounts(facts(plan), {
-      skipped: ['/a'],
-      replaced: ['/b'],
-      versioned: ['/c'],
-      unresolved: []
-    })
+    // The plan holds two runnable files, one already skipped because the destination
+    // held it, and one already there.
+    const plan = [item('/b'), item('/c')]
+    const counts = importCounts(
+      { ...facts(plan), skipped: 1, completed: 1 },
+      {
+        skipped: [],
+        replaced: ['/b'],
+        versioned: ['/c'],
+        unresolved: []
+      }
+    )
     expect(counts).toMatchObject({
       copy: 0,
       replace: 1,
@@ -79,18 +79,19 @@ describe('what the review is about to do, in numbers that add up', () => {
         counts.unanswered +
         counts.failed +
         counts.completed
-    ).toBe(plan.length)
+      // The two runnable files, the skipped one and the completed one.
+    ).toBe(plan.length + 2)
   })
 
   it('counts an undecided conflict as an answer nobody has given', () => {
     const counts = importCounts(facts([item('/a'), item('/b')]), {
-      skipped: ['/a'],
+      skipped: [],
       replaced: [],
       versioned: [],
       unresolved: ['/b']
     })
     expect(counts.unanswered).toBe(1)
-    expect(counts.copy).toBe(0)
+    expect(counts.copy).toBe(1)
   })
 
   it('names the files nothing will copy as failed, not as copied', () => {
@@ -124,16 +125,19 @@ describe('the counts as a sentence, and the press that reads them', () => {
     expect(countSentence(counts({ copy: 4_812 }))).toBe('4,812 to copy')
   })
 
-  it('says how many files a press writes', () => {
-    expect(startLabel('Start import', { copy: 4, replace: 0 })).toBe(
-      'Start import · 4 files'
-    )
-    expect(startLabel('Start import', { copy: 4_812, replace: 188 })).toBe(
-      'Start import · 4,812 files, 188 replaced'
-    )
-    expect(startLabel('Continue previews', { copy: 0, replace: 0 })).toBe(
-      'Continue previews'
-    )
+  it('says how many files a press writes, counting every one it writes', () => {
+    expect(
+      startLabel('Start import', { copy: 4, replace: 0, version: 0 })
+    ).toBe('Start import · 4 files')
+    expect(
+      startLabel('Start import', { copy: 4_812, replace: 188, version: 0 })
+    ).toBe('Start import · 5,000 files, 188 replaced')
+    expect(
+      startLabel('Start import', { copy: 4, replace: 0, version: 6 })
+    ).toBe('Start import · 10 files')
+    expect(
+      startLabel('Continue previews', { copy: 0, replace: 0, version: 0 })
+    ).toBe('Continue previews')
   })
 
   it('refuses the press while a conflict has no answer', () => {
@@ -143,4 +147,47 @@ describe('the counts as a sentence, and the press that reads them', () => {
       true
     )
   })
+})
+
+it('counts a file skipped because the destination holds it, from the plan', () => {
+  // A skip is written into the plan as a skipped item, so it is not runnable and a
+  // count read only from the runnable items reports zero skipped files while the
+  // plan holds thousands.
+  const skippedFile = {
+    ...item('/a'),
+    state: ItemState.Skipped,
+    outcome: { kind: 'known-not-committed', reason: 'collision-skipped' },
+    selection: {
+      kind: SelectionKind.File as const,
+      file: item('/a').selection.file,
+      conflict: {
+        path: '/a',
+        action: 'skip' as const,
+        observedId: 'a'
+      }
+    }
+  }
+  const plan = {
+    id: 'review',
+    items: [skippedFile, item('/b')],
+    totalSize: 0,
+    itemCount: 2,
+    createdAt: 1,
+    updatedAt: 1,
+    mechanism: 'bytes',
+    placement: 'preserve-path',
+    source: {},
+    destination: {}
+  } as never
+  const read = reviewFacts(plan, [
+    { id: 'a', path: '/a', size: 1, isCurrent: true }
+  ] as never)
+  const counted = importCounts(read, {
+    skipped: ['/a'],
+    replaced: [],
+    versioned: [],
+    unresolved: []
+  })
+  expect(counted.skip).toBe(1)
+  expect(counted.copy).toBe(1)
 })

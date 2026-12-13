@@ -262,12 +262,16 @@ export function ReviewDialog({
               onRetry={() => setInspectionVersion((version) => version + 1)}
             />
 
-            <p
-              data-slot="import-counts"
-              className="text-xs leading-body text-ink-medium"
-            >
-              {countSentence(counts)}
-            </p>
+            {migrationPlan && (
+              // The counts describe a plan. Before one exists the screen is preparing
+              // it, and "0 to copy" would describe a selection of thousands as empty.
+              <p
+                data-slot="import-counts"
+                className="text-xs leading-body text-ink-medium"
+              >
+                {countSentence(counts)}
+              </p>
+            )}
 
             <ReviewSummary
               plan={migrationPlan}

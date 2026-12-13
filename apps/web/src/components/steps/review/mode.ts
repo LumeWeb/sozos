@@ -86,10 +86,13 @@ export function startConfirmBody(
  */
 export function startLabel(
   verb: string,
-  counts: { copy: number; replace: number }
+  counts: { copy: number; replace: number; version: number }
 ): string {
-  if (counts.copy + counts.replace === 0) return verb
-  const copied = many(counts.copy, 'file')
+  // Every file the run writes: a version is a write like any other, so leaving it
+  // out would have the press promise fewer files than the confirmation does.
+  const written = counts.copy + counts.replace + counts.version
+  if (written === 0) return verb
+  const copied = many(written, 'file')
   return counts.replace > 0
     ? `${verb} · ${copied}, ${counts.replace} replaced`
     : `${verb} · ${copied}`

@@ -62,11 +62,13 @@ export function counted(counts: ImportCounts): number {
 }
 
 /**
- * Reads the counts from what a run would copy and what the person has answered.
+ * Reads the counts from the plan and what the person has answered.
  *
  * A conflict is counted by its answer, so answering a folder moves its paths out of
  * `unanswered` in the same press that saves them: the number the start button reads
- * is the number the conflict list just changed.
+ * is the number the conflict list just changed. A skip is written into the plan as a
+ * skipped item, so it is counted from the plan's own skip count rather than from the
+ * runnable items, which no longer hold it.
  */
 export function importCounts(
   facts: ReviewFacts,
@@ -83,12 +85,11 @@ export function importCounts(
   const replace = inside(answers.replaced)
   const version = inside(answers.versioned)
   const unanswered = inside(answers.unresolved)
-  const skip = inside(answers.skipped)
   return {
-    copy: facts.runnable.length - replace - version - unanswered - skip,
+    copy: facts.runnable.length - replace - version - unanswered,
     replace,
     version,
-    skip,
+    skip: facts.skipped,
     unanswered,
     failed: facts.blocked,
     completed: facts.completed
