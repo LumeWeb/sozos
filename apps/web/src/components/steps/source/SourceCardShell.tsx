@@ -3,8 +3,7 @@ import { Info } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useMigration } from '@/context'
-import { cloudRegistry } from '@/plugins'
-import { SignInKind } from '@sozos/cloud'
+import { picksFor } from '@/lib/sign-in-kinds'
 import { ProviderProblemNote } from './ProviderProblemNote'
 import { sourceBadge, sourceLead, sourceTitle } from './copy'
 import type { SourceConnection } from './use-source-connection'
@@ -20,28 +19,6 @@ const badgeIdle = `${badge} border-line-strong text-ink-faint`
 
 const quietNote =
   'mt-4 flex items-start gap-2.5 rounded-control border border-line-soft bg-muted px-3.75 py-3.25 text-xs leading-body text-ink-medium [&_svg]:mt-px [&_svg]:shrink-0 [&_svg]:text-accent-ink'
-
-/**
- * Whether a drive connects by picking, which is what a resume of it asks for.
- *
- * The answer is the drive's own declaration, not whether its session is kept: a
- * drive with a form keeps nothing between reloads and still has no folder to
- * pick.
- */
-export function picksFor(adapter: string | null | undefined): boolean {
-  if (!adapter) return false
-  const plugin = cloudRegistry.getPlugin(adapter)
-  if (!plugin) return false
-  try {
-    return (
-      plugin.signIn({ origin: '', variable: () => undefined }).kind ===
-      SignInKind.Pick
-    )
-  } catch {
-    // A drive that cannot declare its sign-in cannot be asked for a folder either.
-    return false
-  }
-}
 
 /**
  * The drive card's frame: its title, what it is for, and the four things it says
