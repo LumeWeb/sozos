@@ -24,6 +24,7 @@ import {
   type ProviderProblem
 } from '@/lib/build-provider'
 import { renewableDrives } from '@/lib/drive-names'
+import { consentOf, declarationOf, keepsSession } from '@/lib/sign-in-kinds'
 import {
   clearDriveSession,
   clearDriveSessions,
@@ -354,24 +355,18 @@ export function useSourceConnection() {
     }
     setProblem(null)
     const request = plugin.signIn(buildHost(window.location.origin))
-    // A drive that keeps its credentials asks for them, and asks again from the
-    // same dialog if they were wrong.
-    if (request.kind === SignInKind.Prompt && !credentials) {
+    // What this kind asks before any work starts, in one place: the values a form
+    // needs (asked again from the same dialog when they were wrong), the folder a
+    // drive on this machine points at, or a permission screen read once per load.
+    const declared = declarationOf(request.kind)
+    if (!credentials && declared.needs !== 'nothing') {
       openForm(plugin, request)
       return
     }
-    // A drive that connects to something on this machine is answered by pointing at
-    // it: there is nothing to sign into, so the answer is the pick itself.
-    if (request.kind === SignInKind.Pick && !credentials) {
-      openForm(plugin, request)
-      return
-    }
-    // A permission screen is read once per page load, and only after the build
-    // has said it can open one at all.
     if (
-      request.kind !== SignInKind.Prompt &&
-      request.kind !== SignInKind.Pick &&
-      request.consent &&
+      !credentials &&
+      declared.explains &&
+      consentOf(request) &&
       !consented.current.has(name)
     ) {
       openForm(plugin, request)
@@ -430,7 +425,7 @@ export function useSourceConnection() {
       // again from storage; a form's values are never kept. A drive that connects
       // by picking has no session to keep either: what it holds belongs to this
       // tab, so a reload asks for the pick again rather than restoring half of it.
-      if (request.kind !== SignInKind.Prompt && !plugin.ephemeral)
+      if (keepsSession(request.kind, plugin.ephemeral))
         saveDriveSession(name, session)
       setExpiredProvider(null)
       setSignIn(null)

@@ -1,4 +1,4 @@
-import { SignInKind } from '@sozos/cloud'
+import { keepsSession } from '@/lib/sign-in-kinds'
 import { cloudRegistry } from '@/plugins'
 import { buildHost } from './build-host'
 import { refusalFor } from './build-provider'
@@ -33,10 +33,8 @@ export function renewableDrives(
   return keys.filter((key) => {
     const plugin = cloudRegistry.getPlugin(key)
     if (!plugin) return false
-    return (
-      plugin.signIn(buildHost(window.location.origin)).kind !==
-      SignInKind.Prompt
-    )
+    const { kind } = plugin.signIn(buildHost(window.location.origin))
+    return keepsSession(kind, plugin.ephemeral)
   })
 }
 

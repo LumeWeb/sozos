@@ -1,5 +1,54 @@
-import { SignInKind } from '@sozos/cloud'
+import {
+  SignInKind,
+  type SignInConsent,
+  type SignInRequest
+} from '@sozos/cloud'
 import { cloudRegistry } from '@/plugins'
+
+/** What a kind asks of a person before its connection can begin. */
+export interface KindDeclaration {
+  /** The answer the connection is made of, or nothing when the drive starts alone. */
+  needs: 'values' | 'pick' | 'nothing'
+  /** Whether a permission screen can precede it, read once per page load. */
+  explains: boolean
+}
+
+/**
+ * The declaration of each kind, with no default.
+ *
+ * A `Record` over the union is the point: a fifth kind compiles at every call site
+ * that names kinds in an `if`, and fails here until somebody says what it asks for.
+ */
+const KIND: Record<SignInKind, KindDeclaration> = {
+  [SignInKind.Prompt]: { needs: 'values', explains: false },
+  [SignInKind.Pick]: { needs: 'pick', explains: false },
+  [SignInKind.Popup]: { needs: 'nothing', explains: true },
+  [SignInKind.Redirect]: { needs: 'nothing', explains: true }
+}
+
+export function declarationOf(kind: SignInKind): KindDeclaration {
+  return KIND[kind]
+}
+
+/** The permission a request carries, for the two kinds that can carry one. */
+export function consentOf(request: SignInRequest): SignInConsent | undefined {
+  return request.kind === SignInKind.Popup ||
+    request.kind === SignInKind.Redirect
+    ? request.consent
+    : undefined
+}
+
+/** Whether a sign-in of this kind leaves a session this tab can restore. */
+const KEEPS_SESSION: Record<SignInKind, boolean> = {
+  [SignInKind.Popup]: true,
+  [SignInKind.Redirect]: true,
+  [SignInKind.Prompt]: false,
+  [SignInKind.Pick]: false
+}
+
+export function keepsSession(kind: SignInKind, ephemeral = false): boolean {
+  return KEEPS_SESSION[kind] && !ephemeral
+}
 
 /**
  * Whether a drive connects by picking a folder, which is what a resume of it asks

@@ -59,6 +59,14 @@ describe('renewableDrives', () => {
       'onedrive'
     ])
   })
+
+  it('leaves out a drive that connects by picking, which stores no session', () => {
+    expect(renewableDrives([...ALL, 'local-files'])).toEqual([
+      'google-drive',
+      'dropbox',
+      'onedrive'
+    ])
+  })
 })
 
 describe('drivesIntro', () => {
