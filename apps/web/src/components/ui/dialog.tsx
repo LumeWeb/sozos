@@ -65,12 +65,18 @@ function DialogContent({
         {showCloseButton && (
           // The dialog is its own scroll container, so the way out is sticky rather
           // than absolute: a long body must not carry the only exit off the top. It
-          // takes an opaque row so that a pinned button is not read through.
-          <div className="sticky top-0 z-10 order-first flex justify-end">
+          // takes an opaque row so that a pinned button is not read through, and the
+          // row itself takes no presses: it is as wide as the dialog and pinned over
+          // the body, so anything else would swallow the band it covers.
+          <div className="sticky top-0 z-10 order-first flex justify-end pointer-events-none">
             <DialogPrimitive.Close
               data-slot="dialog-close"
               render={
-                <Button variant="ghost" className="bg-popover" size="icon-sm" />
+                <Button
+                  variant="ghost"
+                  className="pointer-events-auto bg-popover"
+                  size="icon-sm"
+                />
               }
             >
               <XIcon />
