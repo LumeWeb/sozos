@@ -230,23 +230,17 @@ it('leaves select-all and clear to the walk, and the search box always live', as
   expect(onSearch).toHaveBeenCalledWith('x')
 })
 
-it('lets a whole-drive walk be stopped while it runs', async () => {
-  const stopScan = vi.fn()
+it('offers the walk as a press that can be taken back', async () => {
+  const selectEverything = vi.fn(async () => {})
   await render(
     <BrowseToolbar
-      selection={selection({ scanning: true, stopScan })}
+      selection={selection({ selectEverything })}
       itemCount={2}
       waiting={false}
       search=""
       onSearch={vi.fn()}
     />
   )
-  // A walk that can take minutes is a walk somebody changes their mind about, and
-  // the only press that stopped it before was Clear, which is disabled until
-  // something is selected.
-  await expect
-    .element(page.getByRole('button', { name: 'Stop selecting' }))
-    .toBeVisible()
-  await userEvent.click(page.getByRole('button', { name: 'Stop selecting' }))
-  expect(stopScan).toHaveBeenCalledOnce()
+  await userEvent.click(page.getByRole('button', { name: 'Select all files' }))
+  expect(selectEverything).toHaveBeenCalledOnce()
 })

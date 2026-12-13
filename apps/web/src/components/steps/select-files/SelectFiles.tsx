@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { useNavigate } from 'react-router-dom'
 import { RefreshCwIcon } from 'lucide-react'
 import { Page } from '@/components/layout/Page'
@@ -120,6 +121,19 @@ export function SelectFiles({
               Your selection will appear when this finishes. Nothing is being
               copied.
             </p>
+            {selection.scanning && (
+              // The card below takes no clicks while it is inert, so the way out of
+              // the walk sits here, beside the report of what it is doing.
+              <Button
+                variant="soft"
+                size="sm"
+                className="mt-2.5"
+                data-slot="stop-scan"
+                onClick={selection.stopScan}
+              >
+                Stop selecting
+              </Button>
+            )}
           </div>
         </div>
       )}

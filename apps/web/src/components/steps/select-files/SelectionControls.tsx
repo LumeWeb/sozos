@@ -50,14 +50,8 @@ export function BrowseToolbar({
   search: string
   onSearch: (query: string) => void
 }) {
-  const {
-    selectedFiles,
-    busyFolderId,
-    scanning,
-    selectEverything,
-    stopScan,
-    clear
-  } = selection
+  const { selectedFiles, busyFolderId, scanning, selectEverything, clear } =
+    selection
   return (
     <div
       data-slot="browse-toolbar"
@@ -69,22 +63,14 @@ export function BrowseToolbar({
           {plural(itemCount, 'item', 'items')} here
         </span>
       )}
-      {scanning ? (
-        // The walk is a press somebody made and can take back: stopping leaves the
-        // selection as it was, rather than committing the part that was read.
-        <Button variant="soft" size="app" onClick={stopScan}>
-          Stop selecting
-        </Button>
-      ) : (
-        <Button
-          variant="soft"
-          size="app"
-          disabled={waiting || busyFolderId !== null}
-          onClick={() => void selectEverything()}
-        >
-          Select all files
-        </Button>
-      )}
+      <Button
+        variant="soft"
+        size="app"
+        disabled={waiting || scanning || busyFolderId !== null}
+        onClick={() => void selectEverything()}
+      >
+        {scanning ? 'Selecting…' : 'Select all files'}
+      </Button>
       <Button
         variant="plain"
         size="app"
