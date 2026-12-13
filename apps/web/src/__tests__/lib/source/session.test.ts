@@ -205,7 +205,10 @@ describe('an attempt that never started', () => {
     expect(settle(expired)).toBe(expired)
   })
 
-  it('leaves the dialog alone when a drive is refused', () => {
+  it('tells the dialog it kept why the drive was refused', () => {
+    // The card explains a refusal behind a modal backdrop, so a form left open
+    // without the reason would resubmit the same values and be refused again with
+    // nothing said in the dialog the person is looking at.
     const failed = settle(
       nextSession(chosen, {
         kind: SessionEventKind.Failed,
@@ -221,7 +224,7 @@ describe('an attempt that never started', () => {
     expect(viewOf(refused).ask).toEqual({
       drive: 'drive-a',
       request: form,
-      error: 'That server did not answer.'
+      error: 'Cannot start No client id.'
     })
   })
 })

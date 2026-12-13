@@ -165,10 +165,17 @@ export function nextSession(session: Session, event: SessionEvent): Session {
       return idleSession
     case SessionEventKind.Refused:
       // The dialog is not what was refused: a form that was submitted stays open
-      // with its values, so a retry does not begin from an empty screen.
+      // with its values, so a retry does not begin from an empty screen. It also
+      // has to be told why, because the card's own note sits behind its backdrop
+      // and a silent form would resubmit the same refusal.
       return {
         attempt: { at: AttemptAt.Refused, problem: event.problem },
-        ask
+        ask: ask
+          ? {
+              ...ask,
+              error: `${event.problem.headline} ${event.problem.detail}`
+            }
+          : ask
       }
     case SessionEventKind.Expired:
       return {
