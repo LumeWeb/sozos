@@ -2,8 +2,16 @@ import { useRef, useState } from 'react'
 import type { PickRequest } from '@sozos/cloud'
 import type { LocalTree } from '@sozos/local-files'
 import { Button } from '@/components/ui/button'
-import { openPicker, treeOfDrop, treeOfInput } from '@/lib/local-pick'
-import { mergeSelection } from '@/lib/local-selection'
+import { openPicker } from '@/lib/local-pick'
+import {
+  addToSelection,
+  PickAddState,
+  PickReadState,
+  readDrop,
+  readPick,
+  type Picker,
+  type PickRead
+} from '@/lib/pick-selection'
 import { ERROR_CLASS, HELP_CLASS } from './sign-in-form'
 
 /**
@@ -27,7 +35,7 @@ export function PickSource({
   onPicked: (tree: LocalTree) => void
   onCancel: () => void
   /** The native picker, so a screen can be driven without one. */
-  pick?: (request: PickRequest, folders: boolean) => Promise<File[] | null>
+  pick?: Picker
 }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -41,62 +49,37 @@ export function PickSource({
    */
   const added = useRef<LocalTree | null>(null)
 
-  /**
-   * Adds a pick to what is held, or says why it could not be added.
-   *
-   * The merge runs here rather than inside the state update: a refusal thrown while
-   * rendering escapes the screen and takes the error boundary with it, when what the
-   * person needs is the path that collided and the selection they still have.
-   */
-  function add(tree: LocalTree) {
+  /** Reads a pick or a drop, then adds what arrived to the selection. */
+  function take(read: PickRead) {
+    if (read.at === PickReadState.Dismissed) return
     setProblem(null)
-    try {
-      const merged = mergeSelection(added.current, tree)
-      added.current = merged
-      setHeld(merged)
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
+    if (read.at === PickReadState.Empty) {
+      setProblem(read.problem)
+      return
     }
+    const grown = addToSelection(added.current, read.tree)
+    if (grown.at === PickAddState.Refused) {
+      setProblem(grown.problem)
+      return
+    }
+    added.current = grown.selection
+    setHeld(grown.selection)
   }
 
   async function choose(folders: boolean) {
     setProblem(null)
-    try {
-      const files = await pick(request, folders)
-      // A dismissal is not a failure: nothing was chosen and nothing is said.
-      if (files === null) return
-      // A picker that answered with no files chose a folder that holds none.
-      if (files.length === 0) {
-        setProblem('Nothing that can be copied was in that pick.')
-        return
-      }
-      add(treeOfInput(files))
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
-    }
+    take(await readPick(pick, request, folders))
   }
 
   async function drop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setDragging(false)
-    setProblem(null)
-    try {
-      const tree = await treeOfDrop({
+    take(
+      await readDrop({
         items: [...event.dataTransfer.items],
         files: [...event.dataTransfer.files]
       })
-      // A browser that hands over no entries and no files, or a folder that held
-      // none, would otherwise connect a drive with nothing to review in it.
-      if (tree.files.size === 0) {
-        setProblem('Nothing that can be copied was dropped.')
-        return
-      }
-      add(tree)
-    } catch (error) {
-      // Two different folders that resolve to one path arrive here, and the
-      // message names the path so the person can tell which pick to undo.
-      setProblem(error instanceof Error ? error.message : String(error))
-    }
+    )
   }
 
   const chosen = held?.files.size ?? 0
