@@ -4,6 +4,7 @@ import { cloudRegistry } from '@/plugins'
 import { driveLabel } from '@/lib/drive-names'
 import { driveAction, driveActionLabel, driveHint } from './copy'
 import { SourceState, type SourceConnection } from './use-source-connection'
+import { picksFor } from './SourceCardShell'
 
 const row =
   'flex w-full flex-wrap items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-3.25 text-left hover:border-accent-line'
@@ -67,7 +68,8 @@ export function SourceDriveList({
           connected,
           isResuming,
           needsReconnect: expired,
-          hasConnectedDrive: connectedName !== null
+          hasConnectedDrive: connectedName !== null,
+          picks: picksFor(key)
         })
         return (
           <div
