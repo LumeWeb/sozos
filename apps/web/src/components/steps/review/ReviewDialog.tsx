@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { getLogger } from '@logtape/logtape'
 import { messageOf } from '@sozos/contracts'
 import {
   Dialog,
@@ -66,6 +67,15 @@ import { FinishConfirmDialog } from './FinishConfirmDialog'
  * written until that press.
  */
 
+/**
+ * The review's own failures.
+ *
+ * A preparation that failed is shown to the person as the reason it gave, and the
+ * same reason goes to the log: the sentence on screen is the only other record, and
+ * a report of it can name nothing that a person could act on.
+ */
+const log = getLogger(['sozos', 'app', 'ui'])
+
 export function ReviewDialog({
   open,
   onOpenChange
@@ -112,28 +122,37 @@ export function ReviewDialog({
   const [finishOpen, setFinishOpen] = useState(false)
   const writer = destinationWriter
 
-  useEffect(() => {
-    if (isResuming) return
-    let active = true
+  // The press that asks for the review again and the effect that asks on arrival are
+  // one ask: the last one made is the one whose answer is shown, so a retry's failure
+  // does not race the answer it replaced.
+  const asked = useRef(0)
+  const ask = useCallback(() => {
+    const generation = ++asked.current
     void prepareMigration().then(
       () => {
-        if (active) setAnswer({ asked: prepareMigration, preparation: READY })
+        if (asked.current === generation)
+          setAnswer({ asked: prepareMigration, preparation: READY })
       },
       (cause: unknown) => {
-        if (active)
-          setAnswer({
-            asked: prepareMigration,
-            preparation: {
-              state: PreparationState.Failed,
-              message: messageOf(cause)
-            }
-          })
+        if (asked.current !== generation) return
+        log.warning('a review could not be prepared: {reason}', {
+          reason: `${cause instanceof Error ? cause.name : 'Error'}: ${messageOf(cause)}`
+        })
+        setAnswer({
+          asked: prepareMigration,
+          preparation: {
+            state: PreparationState.Failed,
+            message: messageOf(cause)
+          }
+        })
       }
     )
-    return () => {
-      active = false
-    }
-  }, [isResuming, prepareMigration])
+  }, [prepareMigration])
+
+  useEffect(() => {
+    if (isResuming) return
+    ask()
+  }, [isResuming, ask])
 
   // The same press that asks the destination for another check asks the account
   // again: a person who freed the space the refusal named would otherwise stay

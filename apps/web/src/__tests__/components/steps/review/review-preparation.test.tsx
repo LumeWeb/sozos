@@ -21,6 +21,8 @@ import { ReviewDialog } from '@/components/steps/review/ReviewDialog'
 import { installTestLocks } from '@/__tests__/test-utils/locks'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
+import { configureSync, resetSync } from '@logtape/logtape'
+import { createLogRecorder } from '@logtape/testing/recorder'
 vi.mock('@sozos/persist', async (importOriginal) => {
   const actual = await importOriginal<typeof persist>()
   const storage = await actual.createTransferStorage('test')
@@ -32,6 +34,17 @@ vi.mock('@sozos/persist', async (importOriginal) => {
     })
   }
 })
+function collect() {
+  const logs = createLogRecorder()
+  configureSync({
+    sinks: { logs: logs.sink },
+    loggers: [
+      { category: ['logtape', 'meta'], sinks: [] },
+      { category: ['sozos'], lowestLevel: 'debug', sinks: ['logs'] }
+    ]
+  })
+  return logs
+}
 let context: ReturnType<typeof useMigration>
 let restore: (() => void) | undefined
 function Probe() {
@@ -130,6 +143,7 @@ async function setup(strict = false, descriptor?: FileWriter['describe']) {
   return { source, target, engine, view }
 }
 afterEach(async () => {
+  resetSync()
   restore?.()
   await (await createTransferStorage('test')).clear()
 })
@@ -379,4 +393,21 @@ it('suppresses obsolete preparation errors after the owning context unmounts', a
   pending.reject(new Error('unmounted preparation'))
   await expect(work).resolves.toBeUndefined()
   expect(source.readFile).not.toHaveBeenCalled()
+})
+
+it('records why a review could not be prepared', async () => {
+  const logs = collect()
+  await setup(true, async () => {
+    throw new Error('network error')
+  })
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared: network error/))
+    .toBeVisible()
+  // The sentence on screen is the only other record of this failure, and a report
+  // of it names nothing a reader can act on.
+  logs.assertLogged({
+    category: 'sozos.app.ui',
+    level: 'warning',
+    properties: { reason: 'Error: network error' }
+  })
 })
