@@ -4,7 +4,8 @@ import {
   consentOf,
   declarationOf,
   keepsSession,
-  picksFor
+  picksFor,
+  SignInNeed
 } from '@/lib/sign-in-kinds'
 import { cloudRegistry, registerAllPlugins } from '@/plugins'
 
@@ -48,17 +49,17 @@ describe('what a kind answers before any work starts', () => {
     // A new kind compiles everywhere else; only this makes somebody decide what it
     // asks for before a connection begins.
     for (const kind of Object.values(SignInKind)) {
-      expect(['values', 'pick', 'nothing']).toContain(declarationOf(kind).needs)
+      expect(Object.values(SignInNeed)).toContain(declarationOf(kind).needs)
       expect(typeof declarationOf(kind).explains).toBe('boolean')
       expect(typeof keepsSession(kind)).toBe('boolean')
     }
   })
 
   it('asks a form for values and a folder for a pick, and asks a window for nothing', () => {
-    expect(declarationOf(SignInKind.Prompt).needs).toBe('values')
-    expect(declarationOf(SignInKind.Pick).needs).toBe('pick')
-    expect(declarationOf(SignInKind.Popup).needs).toBe('nothing')
-    expect(declarationOf(SignInKind.Redirect).needs).toBe('nothing')
+    expect(declarationOf(SignInKind.Prompt).needs).toBe(SignInNeed.Values)
+    expect(declarationOf(SignInKind.Pick).needs).toBe(SignInNeed.Pick)
+    expect(declarationOf(SignInKind.Popup).needs).toBe(SignInNeed.Nothing)
+    expect(declarationOf(SignInKind.Redirect).needs).toBe(SignInNeed.Nothing)
   })
 
   it('explains itself first only where the drive can write a permission', () => {

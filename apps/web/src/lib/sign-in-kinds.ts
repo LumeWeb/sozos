@@ -5,10 +5,20 @@ import {
 } from '@sozos/cloud'
 import { cloudRegistry } from '@/plugins'
 
+/** The answer a connection is made of, before any work starts. */
+export enum SignInNeed {
+  /** Values typed into a form the drive described. */
+  Values = 'values',
+  /** A folder on this machine, which is the connection itself. */
+  Pick = 'pick',
+  /** Nothing: the drive opens its own window or leaves the page. */
+  Nothing = 'nothing'
+}
+
 /** What a kind asks of a person before its connection can begin. */
 export interface KindDeclaration {
   /** The answer the connection is made of, or nothing when the drive starts alone. */
-  needs: 'values' | 'pick' | 'nothing'
+  needs: SignInNeed
   /** Whether a permission screen can precede it, read once per page load. */
   explains: boolean
 }
@@ -20,10 +30,10 @@ export interface KindDeclaration {
  * that names kinds in an `if`, and fails here until somebody says what it asks for.
  */
 const KIND: Record<SignInKind, KindDeclaration> = {
-  [SignInKind.Prompt]: { needs: 'values', explains: false },
-  [SignInKind.Pick]: { needs: 'pick', explains: false },
-  [SignInKind.Popup]: { needs: 'nothing', explains: true },
-  [SignInKind.Redirect]: { needs: 'nothing', explains: true }
+  [SignInKind.Prompt]: { needs: SignInNeed.Values, explains: false },
+  [SignInKind.Pick]: { needs: SignInNeed.Pick, explains: false },
+  [SignInKind.Popup]: { needs: SignInNeed.Nothing, explains: true },
+  [SignInKind.Redirect]: { needs: SignInNeed.Nothing, explains: true }
 }
 
 export function declarationOf(kind: SignInKind): KindDeclaration {

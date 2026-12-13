@@ -24,7 +24,12 @@ import {
   type ProviderProblem
 } from '@/lib/build-provider'
 import { renewableDrives } from '@/lib/drive-names'
-import { consentOf, declarationOf, keepsSession } from '@/lib/sign-in-kinds'
+import {
+  consentOf,
+  declarationOf,
+  keepsSession,
+  SignInNeed
+} from '@/lib/sign-in-kinds'
 import {
   clearDriveSession,
   clearDriveSessions,
@@ -359,7 +364,7 @@ export function useSourceConnection() {
     // needs (asked again from the same dialog when they were wrong), the folder a
     // drive on this machine points at, or a permission screen read once per load.
     const declared = declarationOf(request.kind)
-    if (!credentials && declared.needs !== 'nothing') {
+    if (!credentials && declared.needs !== SignInNeed.Nothing) {
       openForm(plugin, request)
       return
     }
