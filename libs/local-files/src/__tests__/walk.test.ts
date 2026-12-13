@@ -181,4 +181,41 @@ describe('reading a pick that is still going', () => {
       }
     ])
   })
+
+  it('stops reading pages the moment it is told to', async () => {
+    let pages = 0
+    const many = directory(
+      '/Many',
+      Array.from({ length: 250 }, (_, index) => file(`/Many/f${index}.txt`))
+    )
+    const reader = many.createReader
+    const stop = new AbortController()
+    const walked = await walk(
+      [
+        {
+          ...many,
+          createReader: () => {
+            const inner = reader()
+            return {
+              readEntries: (ok: (entries: EntryLike[]) => void) => {
+                pages += 1
+                inner.readEntries(ok)
+              }
+            }
+          }
+        }
+      ],
+      () => {},
+      {
+        signal: stop.signal,
+        onProgress: (count) => {
+          if (count === 1) stop.abort()
+        }
+      }
+    )
+    // A stopped reading is finished with the drive: asking for the remaining pages
+    // keeps the walk unsettled after the press that ended it.
+    expect(pages).toBeLessThanOrEqual(2)
+    expect(walked.files.length).toBeLessThan(250)
+  })
 })

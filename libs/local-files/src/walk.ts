@@ -78,7 +78,7 @@ export function pickedPath(file: PickedFile): string {
 /** Reads one directory completely, one page of at most a hundred entries at a time. */
 async function readDirectory(
   entry: EntryLike,
-  onBatch: (entries: readonly EntryLike[]) => Promise<void>
+  onBatch: (entries: readonly EntryLike[]) => Promise<boolean | void>
 ): Promise<void> {
   const reader = entry.createReader()
   for (;;) {
@@ -88,7 +88,9 @@ async function readDirectory(
     // An empty page is the end of the directory; a page shorter than the cap still
     // needs the next call, because the reader pages by count and not by end.
     if (batch.length === 0) return
-    await onBatch(batch)
+    // A batch that answers false has ended the reading: asking for the next page
+    // would keep the walk unsettled after the press that stopped it.
+    if ((await onBatch(batch)) === false) return
   }
 }
 
@@ -152,9 +154,9 @@ export async function walk(
       await readDirectory(entry, async (batch) => {
         if (stopped()) {
           // A folder half read is not the folder the person picked, so it is named
-          // as left rather than reported as whole.
+          // as left rather than reported as whole, and the reader is left alone.
           nameCut(path)
-          return
+          return false
         }
         for (const child of batch) {
           if (files.length >= MAX_FILES) {

@@ -272,7 +272,9 @@ export function PickSource({
         </Button>
         <Button
           type="button"
-          disabled={files === 0}
+          // A reading still running holds files this press would not send, so the
+          // copy waits for the reading to end rather than send half a folder.
+          disabled={files === 0 || reading !== null}
           onClick={() => held && onPicked(held)}
         >
           {files === 1 ? 'Copy 1 file' : `Copy ${files} files`}

@@ -318,3 +318,29 @@ it('ignores a drop that arrives while a reading is still running', async () => {
   expect(reads).toHaveLength(1)
   await expect.element(page.getByText('Reading… 5 files')).toBeVisible()
 })
+
+it('will not copy a reading it is still taking', async () => {
+  const reading = (_data: DroppedData, follow: Reading): Promise<PickRead> => {
+    follow.onProgress?.(2)
+    return new Promise((resolve) => {
+      follow.signal?.addEventListener('abort', () =>
+        resolve({ at: PickReadState.Empty, problem: 'Reading stopped.' })
+      )
+    })
+  }
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      readDrop={reading}
+    />
+  )
+  dropOn(zone(), [picked('Big/a.txt')])
+  await expect.element(page.getByText('Reading… 2 files')).toBeVisible()
+  const copy = page.getByRole('button', { name: /^Copy/ }).element()
+  // Copying while a folder is still being read sends the half that arrived, and the
+  // rest is lost with nothing on screen to say so.
+  expect((copy as HTMLButtonElement).disabled).toBe(true)
+})
