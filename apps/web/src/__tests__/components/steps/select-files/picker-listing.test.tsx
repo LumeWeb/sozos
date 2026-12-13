@@ -301,3 +301,86 @@ it('lists what it can and names the entry the drive could not hand over', async 
     .element(page.getByText(/Rename it in your drive and reload this page/))
     .toBeVisible()
 })
+
+it('keeps the way out of a walk reachable while the list is inert', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  const provider = {
+    name: 'synthetic',
+    listFolder: () =>
+      (async function* () {
+        calls += 1
+        // The first listing paints the screen; every later one is the walk, and it
+        // waits so the scan stays visible.
+        if (calls > 1) await gate
+        yield file('a', '/a')
+      })()
+  } as unknown as CloudProvider
+  await mount(provider)
+  await expect
+    .element(page.getByRole('button', { name: 'Select all files' }))
+    .toBeVisible()
+  await userEvent.click(page.getByRole('button', { name: 'Select all files' }))
+  const card = document.querySelector('[data-slot="picker"]')!
+  const stop = page.getByRole('button', { name: 'Stop selecting' })
+  await expect.element(stop).toBeVisible()
+  // The card takes no clicks while it is inert, so the press that ends the walk
+  // cannot live inside it: a control nobody can reach is not a way out.
+  expect(card.contains(stop.element())).toBe(false)
+  await userEvent.click(stop)
+  await expect.element(page.getByText(/Selection stopped/)).toBeVisible()
+  await act(async () => {
+    release()
+  })
+})
+
+it('offers the way out of a folder walk, which makes the list wait too', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let held = false
+  const provider = {
+    name: 'synthetic',
+    listFolder: (folderId: string) =>
+      (async function* () {
+        if (held) await gate
+        if (folderId === 'root') {
+          yield folder('Photos', '/Photos')
+          yield file('z', '/z')
+          return
+        }
+        // Empty, so the first visit leaves the folder unselected and its row keeps
+        // the press that starts a walk of it.
+        return
+      })()
+  } as unknown as CloudProvider
+  await mount(provider)
+  // The first visit walks the drive by itself; wait for that to finish so the press
+  // below is the only walk running.
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="selection-walk"]')).toBeNull()
+  )
+  held = true
+  const row = page
+    .getByRole('checkbox', { name: 'Select Photos folder' })
+    .element()
+    .closest('[data-slot="folder-row"]') as HTMLElement
+  await userEvent.click(
+    page
+      .elementLocator(row)
+      .getByRole('button', { name: 'Select all files in Photos' })
+  )
+  // A folder walk disables the same controls as a whole-drive walk, so the press
+  // that ends it belongs beside the list rather than inside it.
+  const stop = page.getByRole('button', { name: 'Stop selecting' })
+  await expect.element(stop).toBeVisible()
+  await userEvent.click(stop)
+  await expect.element(page.getByText(/Selection stopped/)).toBeVisible()
+  await act(async () => {
+    release()
+  })
+})

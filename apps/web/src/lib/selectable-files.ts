@@ -81,8 +81,9 @@ export async function collectSelectableFiles(
         )
       seenIds.add(child.id)
       seenPaths.add(path)
-      if (++count > 5_000)
-        throw new Error('More than 5,000 items found. Choose a smaller folder.')
+      count += 1
+      // The count is reported, not enforced: a folder somebody pointed at is not
+      // made safer by refusing it, and the review is what tells them what they chose.
       options.onProgress?.(count)
       if (isFolder(child)) folders.push(child)
       else if (canSelectFile(child)) files.push(child)

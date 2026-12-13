@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { useNavigate } from 'react-router-dom'
 import { RefreshCwIcon } from 'lucide-react'
 import { Page } from '@/components/layout/Page'
@@ -120,7 +121,22 @@ export function SelectFiles({
               Your selection will appear when this finishes. Nothing is being
               copied.
             </p>
+            {selection.scanning && <StopWalk onStop={selection.stopScan} />}
           </div>
+        </div>
+      )}
+      {selection.busyFolderId !== null && !waiting && (
+        // A folder walk disables the same controls as a whole-drive walk without
+        // taking the list away, so its way out sits beside the list rather than in
+        // a card that is only there while a whole drive is read.
+        <div
+          data-slot="folder-walk"
+          className="my-4 flex items-center justify-between gap-3 rounded-control border border-line-soft bg-panel-soft px-4.5 py-3 text-ink-strong"
+        >
+          <span className="text-xs leading-body text-ink-medium">
+            Reading this folder. Nothing is being copied.
+          </span>
+          <StopWalk onStop={selection.stopScan} />
         </div>
       )}
       <div
@@ -225,5 +241,14 @@ function SkippedEntries({
         rest without it.
       </p>
     </div>
+  )
+}
+
+/** The press that ends a walk, said the same wherever a walk is reported. */
+function StopWalk({ onStop }: { onStop: () => void }) {
+  return (
+    <Button variant="soft" size="sm" data-slot="stop-scan" onClick={onStop}>
+      Stop selecting
+    </Button>
   )
 }

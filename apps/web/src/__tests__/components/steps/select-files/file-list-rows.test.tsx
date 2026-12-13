@@ -55,6 +55,7 @@ function selection(overrides: Partial<FileSelection> = {}): FileSelection {
     selectFolder: vi.fn(async () => {}),
     removeFolder: vi.fn(),
     selectEverything: vi.fn(async () => {}),
+    stopScan: vi.fn(),
     replaceSelection: vi.fn(),
     clear: vi.fn(),
     ...overrides

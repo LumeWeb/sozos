@@ -51,6 +51,7 @@ function selection(overrides: Partial<FileSelection> = {}): FileSelection {
     selectFolder: vi.fn(async () => {}),
     removeFolder: vi.fn(),
     selectEverything: vi.fn(async () => {}),
+    stopScan: vi.fn(),
     replaceSelection: vi.fn(),
     clear: vi.fn(),
     ...overrides
@@ -227,4 +228,19 @@ it('leaves select-all and clear to the walk, and the search box always live', as
     'x'
   )
   expect(onSearch).toHaveBeenCalledWith('x')
+})
+
+it('offers the walk as a press that can be taken back', async () => {
+  const selectEverything = vi.fn(async () => {})
+  await render(
+    <BrowseToolbar
+      selection={selection({ selectEverything })}
+      itemCount={2}
+      waiting={false}
+      search=""
+      onSearch={vi.fn()}
+    />
+  )
+  await userEvent.click(page.getByRole('button', { name: 'Select all files' }))
+  expect(selectEverything).toHaveBeenCalledOnce()
 })
