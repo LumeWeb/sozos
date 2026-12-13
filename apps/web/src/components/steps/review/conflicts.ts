@@ -29,6 +29,8 @@ export interface ConflictGroup {
   /** The folder the paths land in; '/' for the pick's own top level. */
   directory: string
   paths: string[]
+  /** The paths in this folder nothing has answered yet, in the same order. */
+  unanswered: string[]
   unresolved: number
   skipped: number
   replaced: number
@@ -74,6 +76,7 @@ export function conflictGroups(
       group = {
         directory,
         paths: [],
+        unanswered: [],
         unresolved: 0,
         skipped: 0,
         replaced: 0,
@@ -91,6 +94,10 @@ export function conflictGroups(
   const groups = [...byDirectory.values()]
   for (const group of groups) {
     group.paths.sort((left, right) => left.localeCompare(right))
+    group.unanswered = group.paths.filter(
+      (path) =>
+        !skipped.has(path) && !replaced.has(path) && !versioned.has(path)
+    )
     const held = ANSWERS.filter((entry) => group[entry.at] > 0)
     // One answer across the whole folder is the answer; a folder holding two is
     // mixed, and a mixed folder asks the person to say which files they mean.

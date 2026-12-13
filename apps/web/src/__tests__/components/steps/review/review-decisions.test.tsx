@@ -412,3 +412,84 @@ it('shows the paths inside a folder when it is expanded, and finds one in it', a
   await expect.element(page.getByText('/Big/f29.txt')).toBeVisible()
   expect(page.getByText('/Big/f0.txt').elements()).toHaveLength(0)
 })
+
+it('asks before a folder answers replace, the same as the bulk press does', async () => {
+  const choosePaths = vi.fn(async () => {})
+  const unresolved = ['/Photos/a.jpg', '/Photos/b.jpg', '/Other/c.txt']
+  await render(
+    <DecisionList
+      choices={choices({ unresolved, choosePaths })}
+      existingCount={3}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  await userEvent.click(page.getByRole('button', { name: 'Replace 2 here' }))
+  // The folder press marks as many files as the bulk press, so it asks the same
+  // question rather than being the one path to a write without a confirmation.
+  const dialog = page.getByRole('dialog', { name: 'Replace 2 files?' })
+  await expect.element(dialog).toBeVisible()
+  expect(choosePaths).not.toHaveBeenCalled()
+  await userEvent.click(dialog.getByRole('button', { name: 'Set to replace' }))
+  expect(choosePaths).toHaveBeenCalledWith(
+    ['/Photos/a.jpg', '/Photos/b.jpg'],
+    Decision.Replace
+  )
+})
+
+it('stops narrowing a folder once its find field is gone', async () => {
+  const unresolved = Array.from(
+    { length: 25 },
+    (_, index) => `/Big/f${index}.txt`
+  )
+  const { rerender } = await render(
+    <DecisionList
+      choices={choices({ unresolved })}
+      existingCount={25}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  await userEvent.click(page.getByRole('button', { name: /\/Big/ }))
+  await userEvent.fill(
+    page.getByRole('searchbox', { name: 'Find a file in /Big' }),
+    'f2'
+  )
+  expect(page.getByText('/Big/f0.txt').elements()).toHaveLength(0)
+
+  // The folder is resolved elsewhere and shrinks below the size that carries a find
+  // field: a narrowing nobody can see or clear would hide paths with no way back.
+  const fewer = unresolved.slice(0, 3)
+  await rerender(
+    <DecisionList
+      choices={choices({ unresolved: fewer, skipped: [] })}
+      existingCount={3}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  // The folder stays expanded across the answer, so the paths are shown again —
+  // all of them, because the field that narrowed them is gone.
+  await expect.element(page.getByText('/Big/f0.txt')).toBeVisible()
+})
+
+it('mounts a folder one page at a time, and offers the rest', async () => {
+  const unresolved = Array.from(
+    { length: 45 },
+    (_, index) => `/Big/f${index}.txt`
+  )
+  await render(
+    <DecisionList
+      choices={choices({ unresolved })}
+      existingCount={45}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  await userEvent.click(page.getByRole('button', { name: /\/Big/ }))
+  // Expanding a folder of thousands is not one render of thousands of rows.
+  const rows = () => document.querySelectorAll('[data-slot="conflict-row"]')
+  expect(rows()).toHaveLength(20)
+  await userEvent.click(page.getByRole('button', { name: 'Show 20 more' }))
+  expect(rows()).toHaveLength(40)
+})

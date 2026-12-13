@@ -176,6 +176,39 @@ export function chosenLists(
   }
 }
 
+/**
+ * The three lists after one answer for a folder's worth of paths.
+ *
+ * One file at a time would rebuild every list for every path, which is quadratic in
+ * a folder that holds a thousand. Each path is still taken out of every list first,
+ * so a path can only ever hold one answer; the union is built once.
+ */
+export function chosenListsFor(
+  decision: Decision,
+  paths: readonly string[],
+  current: { skipped: string[]; versioned: string[]; replaced: string[] }
+): ChoiceLists {
+  if (paths.length === 0)
+    return {
+      skips: current.skipped,
+      versions: current.versioned,
+      replacements: current.replaced
+    }
+  const changing = new Set(paths)
+  const keep = (list: string[]) => list.filter((entry) => !changing.has(entry))
+  const add = (list: string[]) => [...list, ...paths]
+  const lists = {
+    skips: keep(current.skipped),
+    versions: keep(current.versioned),
+    replacements: keep(current.replaced)
+  }
+  if (decision === Decision.Skip) lists.skips = add(lists.skips)
+  else if (decision === Decision.Replace)
+    lists.replacements = add(lists.replacements)
+  else if (decision === Decision.Version) lists.versions = add(lists.versions)
+  return lists
+}
+
 export function useReviewChoices({
   plan,
   coordinator,

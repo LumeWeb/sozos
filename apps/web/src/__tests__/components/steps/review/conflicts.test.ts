@@ -51,6 +51,17 @@ describe('grouping conflicts by the folder they land in', () => {
     expect(groups[0]!.answer).toBe(DirectoryAnswer.None)
   })
 
+  it('hands back the paths a folder still needs an answer for', () => {
+    const groups = conflictGroups(['/Mix/a', '/Mix/b', '/Mix/c'], {
+      skipped: ['/Mix/a'],
+      replaced: [],
+      versioned: []
+    })
+    // The folder's own answer is written from this list, so it is the same fact the
+    // row prints rather than a rescan of every answer list.
+    expect(groups[0]!.unanswered).toEqual(['/Mix/b', '/Mix/c'])
+  })
+
   it('counts every answer a folder holds, not just the first', () => {
     const groups = conflictGroups(['/Mix/a', '/Mix/b', '/Mix/c', '/Mix/d'], {
       skipped: ['/Mix/a'],

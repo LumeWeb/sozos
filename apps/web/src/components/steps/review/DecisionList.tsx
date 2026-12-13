@@ -70,11 +70,21 @@ export function DecisionList({
     replaced: replaced.length,
     canReplace: capabilities.replace
   })
-  const [replaceAllOpen, setReplaceAllOpen] = useState(false)
+  /**
+   * The replace question, and what it is about.
+   *
+   * A folder's press marks as many files as the bulk press, so both come through
+   * here: `all` for the bulk answer, the folder's own undecided paths for a folder.
+   */
+  const [replacing, setReplacing] = useState<
+    { paths: readonly string[] } | 'all' | null
+  >(null)
   const groups = conflictGroups(rows, choices)
   const [opened, setOpened] = useState<readonly string[]>([])
   /** What a folder's expanded list is narrowed to, per folder. */
   const [finding, setFinding] = useState<Record<string, string>>({})
+  /** How many of a folder's paths are mounted, per folder. */
+  const [revealed, setRevealed] = useState<Record<string, number>>({})
   if (!existingCount && !rows.length) return null
   return (
     <section
@@ -139,7 +149,7 @@ export function DecisionList({
               disabled={busy}
               onClick={() =>
                 action.confirms
-                  ? setReplaceAllOpen(true)
+                  ? setReplacing('all')
                   : void choices.chooseAll(action.decision, action.undoes)
               }
             >
@@ -151,10 +161,17 @@ export function DecisionList({
       <ul className="mt-3 list-none p-0">
         {groups.map((group) => {
           const open = opened.includes(group.directory)
-          const found = finding[group.directory] ?? ''
+          // The find field is only there for a folder that does not fit one page, so
+          // a narrowing is only read while it can be seen and cleared.
+          const canFind = group.paths.length > ROWS_PER_PAGE
+          const found = canFind ? (finding[group.directory] ?? '') : ''
           const paths = found
             ? group.paths.filter((path) => path.includes(found))
             : group.paths
+          const shown = paths.slice(
+            0,
+            revealed[group.directory] ?? ROWS_PER_PAGE
+          )
           return (
             <li key={group.directory} data-slot="conflict-group">
               <div className="flex flex-col items-stretch gap-2 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
@@ -181,11 +198,15 @@ export function DecisionList({
                   </span>
                   <span className="text-ink-faint">{holding(group)}</span>
                 </Button>
-                <DirectoryAnswers group={group} choices={choices} />
+                <DirectoryAnswers
+                  group={group}
+                  choices={choices}
+                  onReplace={() => setReplacing({ paths: group.unanswered })}
+                />
               </div>
               {open && (
                 <div className="mb-2 ml-5.5 grid gap-2">
-                  {group.paths.length > ROWS_PER_PAGE && (
+                  {canFind && (
                     <Input
                       type="search"
                       value={found}
@@ -200,7 +221,7 @@ export function DecisionList({
                     />
                   )}
                   <ul className="list-none p-0">
-                    {paths.map((path) => (
+                    {shown.map((path) => (
                       <li
                         key={path}
                         data-slot="conflict-row"
@@ -216,6 +237,27 @@ export function DecisionList({
                       </li>
                     ))}
                   </ul>
+                  {paths.length > shown.length && (
+                    // A folder of thousands is mounted a page at a time: one render
+                    // of every row would block the dialog it is drawn in.
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      className="justify-self-start"
+                      onClick={() =>
+                        setRevealed((held) => ({
+                          ...held,
+                          [group.directory]:
+                            (held[group.directory] ?? ROWS_PER_PAGE) +
+                            ROWS_PER_PAGE
+                        }))
+                      }
+                    >
+                      Show{' '}
+                      {Math.min(ROWS_PER_PAGE, paths.length - shown.length)}{' '}
+                      more
+                    </Button>
+                  )}
                   {paths.length === 0 && (
                     <p className="text-ink-faint">
                       No file in this folder matches that.
@@ -249,11 +291,24 @@ export function DecisionList({
           {choices.result.message}
         </p>
       )}
-      <Dialog open={replaceAllOpen} onOpenChange={setReplaceAllOpen}>
+      <Dialog
+        open={replacing !== null}
+        onOpenChange={(open) => {
+          if (!open) setReplacing(null)
+        }}
+      >
         <DialogContent showCloseButton={false} data-slot="replace-all-confirm">
           <DialogHeader>
             <DialogTitle>
-              Replace {plural(unresolved.length, 'file', 'files')}?
+              Replace{' '}
+              {plural(
+                replacing === 'all'
+                  ? unresolved.length
+                  : (replacing?.paths.length ?? 0),
+                'file',
+                'files'
+              )}
+              ?
             </DialogTitle>
             <DialogDescription
               render={<div className="flex flex-col gap-2.5" />}
@@ -283,14 +338,17 @@ export function DecisionList({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setReplaceAllOpen(false)}>
+            <Button variant="outline" onClick={() => setReplacing(null)}>
               Not now
             </Button>
             <Button
               disabled={busy}
               onClick={() => {
-                setReplaceAllOpen(false)
-                void choices.chooseAll(Decision.Replace)
+                const answer = replacing
+                setReplacing(null)
+                if (answer === 'all' || answer === null)
+                  void choices.chooseAll(Decision.Replace)
+                else void choices.choosePaths(answer.paths, Decision.Replace)
               }}
             >
               Set to replace
@@ -341,25 +399,24 @@ function countOf(
  */
 function DirectoryAnswers({
   group,
-  choices
+  choices,
+  onReplace
 }: {
   group: ConflictGroup
   choices: ReviewChoices
+  /** Asks the same replace question the bulk press asks. */
+  onReplace: () => void
 }) {
   if (group.unresolved === 0) return null
-  const undecided = group.paths.filter(
-    (path) =>
-      !choices.skipped.includes(path) &&
-      !choices.replaced.includes(path) &&
-      !choices.versioned.includes(path)
-  )
-  const answers: { decision: Decision; label: string }[] = [
+  const undecided = group.unanswered
+  const answers: { decision: Decision; label: string; asks?: boolean }[] = [
     { decision: Decision.Skip, label: `Skip ${undecided.length} here` }
   ]
   if (choices.capabilities.replace)
     answers.push({
       decision: Decision.Replace,
-      label: `Replace ${undecided.length} here`
+      label: `Replace ${undecided.length} here`,
+      asks: true
     })
   if (choices.capabilities.version)
     answers.push({
@@ -374,7 +431,11 @@ function DirectoryAnswers({
           variant="plain"
           size="sm"
           disabled={choices.busy}
-          onClick={() => void choices.choosePaths(undecided, answer.decision)}
+          onClick={() =>
+            answer.asks
+              ? onReplace()
+              : void choices.choosePaths(undecided, answer.decision)
+          }
         >
           {answer.label}
         </Button>
