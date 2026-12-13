@@ -157,8 +157,10 @@ export function DecisionList({
               onClick={() =>
                 downloadFile(
                   'sozos-conflicts.csv',
-                  conflictCsv(rows, choices),
-                  'text/csv'
+                  conflictCsv(rows, { ...choices, stale }),
+                  // The charset is stated for the reader that trusts the type rather
+                  // than the mark at the head of the file.
+                  'text/csv;charset=utf-8'
                 )
               }
             >

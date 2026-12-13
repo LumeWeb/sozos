@@ -9,6 +9,15 @@
 
 export const CONFLICT_CSV_HEADER = 'path,answer,folder'
 
+/**
+ * A byte-order mark, so a spreadsheet reads the file as UTF-8.
+ *
+ * Excel decodes a bare CSV with the system codepage, which turns an accented path
+ * into something nobody can compare with the list on screen — in the file that exists
+ * to make that comparison.
+ */
+export const CONFLICT_CSV_BOM = '\uFEFF'
+
 /** The folder a reviewed path lands in. */
 function directoryOf(path: string): string {
   const cut = path.lastIndexOf('/')
@@ -61,11 +70,14 @@ export function conflictCsv(
     replaced: readonly string[]
     versioned: readonly string[]
     unresolved: readonly string[]
+    /** Replacements the destination no longer shows, which no run will carry out. */
+    stale?: readonly string[]
   }
 ): string {
   const skipped = new Set(answers.skipped)
   const replaced = new Set(answers.replaced)
   const versioned = new Set(answers.versioned)
+  const stale = new Set(answers.stale ?? [])
   const lines = [...paths]
     .map((path) => ({ path, folder: directoryOf(path) }))
     .sort(
@@ -76,9 +88,13 @@ export function conflictCsv(
     .map(({ path, folder }) => {
       return [
         field(path),
-        answerOf(path, { skipped, replaced, versioned }),
+        // A stale replacement is one the import refuses to carry out, so the file says
+        // the answer it needs rather than the answer it holds.
+        stale.has(path)
+          ? ConflictAnswer.Unanswered
+          : answerOf(path, { skipped, replaced, versioned }),
         field(folder)
       ].join(',')
     })
-  return [CONFLICT_CSV_HEADER, ...lines].join('\n') + '\n'
+  return `${CONFLICT_CSV_BOM}${[CONFLICT_CSV_HEADER, ...lines].join('\n')}\n`
 }
