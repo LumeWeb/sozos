@@ -290,3 +290,31 @@ it('shows how far a large drop has read, and stops when told to', async () => {
     .element(page.getByText('Reading… 1,200 files'))
     .not.toBeInTheDocument()
 })
+
+it('ignores a drop that arrives while a reading is still running', async () => {
+  const reads: number[] = []
+  const reading = (_data: DroppedData, follow: Reading): Promise<PickRead> => {
+    reads.push(1)
+    follow.onProgress?.(5)
+    return new Promise((resolve) => {
+      follow.signal?.addEventListener('abort', () =>
+        resolve({ at: PickReadState.Empty, problem: 'Reading stopped.' })
+      )
+    })
+  }
+  await render(
+    <PickSource
+      request={request}
+      onPicked={vi.fn()}
+      onCancel={vi.fn()}
+      readDrop={reading}
+    />
+  )
+  dropOn(zone(), [picked('One/a.txt')])
+  await expect.element(page.getByText('Reading… 5 files')).toBeVisible()
+  dropOn(zone(), [picked('Two/b.txt')])
+  // A second read would replace the one Stop can reach, and the first would go on
+  // reading with nothing able to end it.
+  expect(reads).toHaveLength(1)
+  await expect.element(page.getByText('Reading… 5 files')).toBeVisible()
+})

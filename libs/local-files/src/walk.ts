@@ -112,10 +112,29 @@ export async function walk(
   let capped = false
 
   const stopped = () => reading.signal?.aborted === true
+  /** The folders already named as left short, so one stop names each once. */
+  const cut = new Set<string>()
+  const nameCut = (path: string) => {
+    if (cut.has(path)) return
+    cut.add(path)
+    skipped.push({
+      path,
+      reason: 'reading was stopped before this folder was finished'
+    })
+  }
 
   const take = async (entry: EntryLike, depth: number): Promise<void> => {
     const path = reviewedPath(entry.fullPath)
-    if (stopped()) return
+    if (stopped()) {
+      // A root the stop arrived before is a folder nobody read, and saying so is
+      // what keeps a tree from claiming a folder it never opened.
+      if (depth === 1)
+        skipped.push({
+          path,
+          reason: 'reading was stopped before this folder was read'
+        })
+      return
+    }
     if (entry.isDirectory) {
       if (visited.has(path)) {
         skipped.push({
@@ -134,10 +153,7 @@ export async function walk(
         if (stopped()) {
           // A folder half read is not the folder the person picked, so it is named
           // as left rather than reported as whole.
-          skipped.push({
-            path,
-            reason: 'reading was stopped before this folder was finished'
-          })
+          nameCut(path)
           return
         }
         for (const child of batch) {
@@ -155,6 +171,9 @@ export async function walk(
           await take(child, depth + 1)
         }
       })
+      // The last page has no page after it to notice a stop, so the folder is named
+      // here: a folder cut short is never reported as whole.
+      if (stopped()) nameCut(path)
       return
     }
     if (!entry.isFile) return

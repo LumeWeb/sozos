@@ -6,7 +6,8 @@ import {
   PickAddState,
   PickReadState,
   readDrop,
-  readPick
+  readPick,
+  PICK_STOPPED
 } from '@/lib/pick-selection'
 
 const request: PickRequest = {
@@ -123,5 +124,43 @@ describe('what adding to a selection answers', () => {
     expect([...added.selection.files.keys()]).toEqual([
       '/Synthetic Folder/a.txt'
     ])
+  })
+})
+
+it('says a reading was stopped, rather than that the drop held nothing', async () => {
+  const stop = new AbortController()
+  stop.abort()
+  const read = await readDrop(
+    {
+      items: [
+        {
+          webkitGetAsEntry: () => ({
+            name: 'Big',
+            fullPath: '/Big',
+            isDirectory: true,
+            isFile: false,
+            file: () => Promise.reject(new Error('a folder has no bytes')),
+            createReader: () => ({
+              readEntries: (ok: (entries: unknown[]) => void) =>
+                ok([
+                  {
+                    name: 'a',
+                    fullPath: '/Big/a',
+                    isDirectory: false,
+                    isFile: true
+                  }
+                ])
+            })
+          })
+        }
+      ]
+    },
+    { signal: stop.signal }
+  )
+  // A person who stopped the reading knows nothing arrived because they stopped it;
+  // telling them the drop held nothing describes a different event.
+  expect(read).toEqual({
+    at: PickReadState.Empty,
+    problem: PICK_STOPPED
   })
 })

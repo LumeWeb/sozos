@@ -141,4 +141,44 @@ describe('reading a pick that is still going', () => {
       'reading was stopped before this folder was finished'
     )
   })
+
+  it('names a folder it stopped in, even when that folder was its only page', async () => {
+    const stop = new AbortController()
+    const walked = await walk(
+      [directory('/Photos', [file('/Photos/a.jpg'), file('/Photos/b.jpg')])],
+      () => {},
+      {
+        signal: stop.signal,
+        onProgress: (count) => {
+          if (count === 1) stop.abort()
+        }
+      }
+    )
+    // The folder is a page long, so no later page would ever arrive to notice the
+    // stop: the folder is named when the reading ends, not when the next page fails.
+    expect(walked.files).toHaveLength(1)
+    expect(walked.skipped).toEqual([
+      {
+        path: '/Photos',
+        reason: 'reading was stopped before this folder was finished'
+      }
+    ])
+  })
+
+  it('names a root it never opened when the reading stopped first', async () => {
+    const stop = new AbortController()
+    stop.abort()
+    const walked = await walk(
+      [directory('/Music', [file('/Music/a.mp3')])],
+      () => {},
+      { signal: stop.signal }
+    )
+    expect(walked.files).toEqual([])
+    expect(walked.skipped).toEqual([
+      {
+        path: '/Music',
+        reason: 'reading was stopped before this folder was read'
+      }
+    ])
+  })
 })

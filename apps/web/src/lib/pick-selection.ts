@@ -73,12 +73,17 @@ export async function readPick(
  * A browser that hands over no entries and no files, or a folder that held none,
  * would otherwise connect a drive with nothing to review in it.
  */
+/** What a reading that was stopped before it read anything says. */
+export const PICK_STOPPED = 'Reading stopped before any file was read.'
+
 export async function readDrop(
   data: DroppedData,
   reading: Reading = {}
 ): Promise<PickRead> {
   try {
     const tree = await treeOfDrop(data, reading)
+    if (tree.files.size === 0 && reading.signal?.aborted)
+      return { at: PickReadState.Empty, problem: PICK_STOPPED }
     if (tree.files.size === 0)
       return {
         at: PickReadState.Empty,

@@ -3,6 +3,7 @@ import { Upload } from 'lucide-react'
 import type { PickRequest } from '@sozos/cloud'
 import { removeRoot, type LocalTree } from '@sozos/local-files'
 import { Button } from '@/components/ui/button'
+import { frameProgress } from '@/lib/frame-progress'
 import { openPicker, type DroppedData, type Reading } from '@/lib/local-pick'
 import {
   addToSelection,
@@ -123,9 +124,17 @@ export function PickSource({
   async function dropped(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setDragging(false)
+    // One reading at a time: a second would take the Stop away from the first and
+    // leave it running with nothing able to end it.
+    if (reading !== null) return
     const stop = new AbortController()
     stopReading.current = stop
     setReading(0)
+    // A reading reports every file it takes; the screen can paint once a frame, so
+    // the count is shown at that boundary rather than once per file.
+    const shown = frameProgress((files) => {
+      if (!stop.signal.aborted) setReading(files)
+    })
     try {
       take(
         await readDrop(
@@ -133,15 +142,11 @@ export function PickSource({
             items: [...event.dataTransfer.items],
             files: [...event.dataTransfer.files]
           },
-          {
-            signal: stop.signal,
-            onProgress: (files) => {
-              if (!stop.signal.aborted) setReading(files)
-            }
-          }
+          { signal: stop.signal, onProgress: shown }
         )
       )
     } finally {
+      shown.cancel()
       if (stopReading.current === stop) stopReading.current = null
       setReading(null)
     }
