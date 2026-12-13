@@ -231,3 +231,29 @@ it('keeps both of two picks made before the screen could redraw', async () => {
     '/Photos/b.txt'
   ])
 })
+
+it('shows one row for a name two picks share, and removes all of it', async () => {
+  const onPicked = vi.fn()
+  await render(
+    <PickSource
+      request={request}
+      onPicked={onPicked}
+      onCancel={vi.fn()}
+      pick={async () => [picked('Photos/2024/b.txt', 'bb')]}
+    />
+  )
+  dropOn(zone(), [picked('Photos/a.txt')])
+  await page.getByRole('button', { name: 'Choose files' }).click()
+  // Both picks sit under one top-level name, so the list has one line for it and
+  // Remove takes everything under that name rather than half of it.
+  await expect.element(page.getByText('2 files')).toBeVisible()
+  expect(
+    page.getByRole('button', { name: 'Remove Photos' }).elements()
+  ).toHaveLength(1)
+  await page.getByRole('button', { name: 'Remove Photos' }).click()
+  await expect.element(page.getByText('Nothing chosen yet.')).toBeVisible()
+  await expect
+    .element(page.getByRole('button', { name: 'Copy 0 files' }))
+    .toBeDisabled()
+  expect(onPicked).not.toHaveBeenCalled()
+})

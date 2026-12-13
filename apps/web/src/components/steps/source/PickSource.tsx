@@ -28,12 +28,13 @@ const row =
   'flex items-center justify-between gap-3 rounded-control border border-line-soft bg-card px-3 py-2 text-left'
 
 /**
- * Holds the selected top-level entries, counting the files under each.
+ * Holds the selected top-level names, counting the files under each.
  *
- * A selection is a union of whole picks, so what a person can undo is a pick: the
- * folder or file they pointed at, with everything the walk found inside it. A row
- * per file would be a list of a thousand lines and a worse question than the one the
- * person is answering.
+ * A row is a name, not a pick: two picks that both land under `/Photos` are one line
+ * with both their files, because a person looking for what they chose four presses
+ * ago is looking for a folder they recognise. Undoing a row therefore takes
+ * everything under that name. A row per file would be a list of a thousand lines and
+ * a worse question than the one the person is answering.
  */
 function chosenOf(tree: LocalTree | null): Chosen[] {
   if (!tree) return []
@@ -59,8 +60,8 @@ function fileCount(tree: LocalTree | null): number {
  * and the chosen entries listed beneath with the count and the way to the copy. The
  * words come from the drive's own declaration, so this file names no provider.
  *
- * A pick adds to what is held. A row is undone on its own, because the pick that put
- * it there is the thing a person can still identify later.
+ * A pick adds to what is held, and each top-level name it lands under becomes one row
+ * that can be taken back whole.
  */
 export function PickSource({
   request,
