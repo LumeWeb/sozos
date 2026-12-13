@@ -51,6 +51,7 @@ function selection(overrides: Partial<FileSelection> = {}): FileSelection {
     selectFolder: vi.fn(async () => {}),
     removeFolder: vi.fn(),
     selectEverything: vi.fn(async () => {}),
+    stopScan: vi.fn(),
     replaceSelection: vi.fn(),
     clear: vi.fn(),
     ...overrides
@@ -227,4 +228,25 @@ it('leaves select-all and clear to the walk, and the search box always live', as
     'x'
   )
   expect(onSearch).toHaveBeenCalledWith('x')
+})
+
+it('lets a whole-drive walk be stopped while it runs', async () => {
+  const stopScan = vi.fn()
+  await render(
+    <BrowseToolbar
+      selection={selection({ scanning: true, stopScan })}
+      itemCount={2}
+      waiting={false}
+      search=""
+      onSearch={vi.fn()}
+    />
+  )
+  // A walk that can take minutes is a walk somebody changes their mind about, and
+  // the only press that stopped it before was Clear, which is disabled until
+  // something is selected.
+  await expect
+    .element(page.getByRole('button', { name: 'Stop selecting' }))
+    .toBeVisible()
+  await userEvent.click(page.getByRole('button', { name: 'Stop selecting' }))
+  expect(stopScan).toHaveBeenCalledOnce()
 })

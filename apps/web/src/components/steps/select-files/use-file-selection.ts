@@ -14,6 +14,7 @@ import type {
   ResourceEntry
 } from '@sozos/contracts'
 import { useMigration } from '@/context'
+import { frameProgress } from '@/lib/frame-progress'
 import { plural } from '@/lib/many'
 import { canSelectFile, collectSelectableFiles } from '@/lib/selectable-files'
 import {
@@ -103,6 +104,8 @@ export interface FileSelection {
   removeFolder(folder: FolderResource): void
   /** Everything importable from `folder`, in one press. */
   selectEverything(firstChildren?: ResourceEntry[]): Promise<void>
+  /** Abandons a whole-drive walk, leaving the selection as it was. */
+  stopScan(): void
   /** Replace the selection with files another part of the screen found. */
   replaceSelection(files: FileResource[]): void
   clear(): void
@@ -255,6 +258,16 @@ export function useFileSelection(): FileSelection {
       setNotice(null)
       setWalk({ kind: WalkKind.All, scanned: 0 })
       setSkipped([])
+      // The walk counts every file; the screen can paint once a frame, so the
+      // count is shown at that boundary instead of spending the walk on renders.
+      const shown = frameProgress((count) => {
+        if (!controller.signal.aborted)
+          setWalk((running) =>
+            running?.kind === WalkKind.All
+              ? { kind: WalkKind.All, scanned: count }
+              : running
+          )
+      })
       try {
         const { files, skipped: left } = await collectSelectableFiles(
           sourceProvider,
@@ -262,14 +275,7 @@ export function useFileSelection(): FileSelection {
           {
             ...(firstChildren ? { firstChildren } : {}),
             signal: controller.signal,
-            onProgress: (count) => {
-              if (!controller.signal.aborted)
-                setWalk((running) =>
-                  running?.kind === WalkKind.All
-                    ? { kind: WalkKind.All, scanned: count }
-                    : running
-                )
-            }
+            onProgress: shown
           }
         )
         if (controller.signal.aborted || turn !== epoch.current) return
@@ -289,6 +295,7 @@ export function useFileSelection(): FileSelection {
           })
         }
       } finally {
+        shown.cancel()
         if (walking.current === controller) walking.current = null
         if (!controller.signal.aborted && turn === epoch.current) setWalk(null)
       }
@@ -313,6 +320,21 @@ export function useFileSelection(): FileSelection {
     [setSelectedFiles]
   )
 
+  /**
+   * Stops the whole-drive walk where it is.
+   *
+   * A walk over a large drive takes long enough that somebody changes their mind
+   * during it, and the selection it would have replaced is still the one they have:
+   * stopping leaves that untouched rather than committing half a drive.
+   */
+  const stopScan = useCallback(() => {
+    abandon()
+    setNotice({
+      tone: SelectionTone.Ok,
+      message: 'Selection stopped. Your selection is as it was.'
+    })
+  }, [abandon])
+
   const clear = useCallback(() => {
     replaceSelection([])
     setNotice(null)
@@ -332,6 +354,7 @@ export function useFileSelection(): FileSelection {
     selectFolder,
     removeFolder,
     selectEverything,
+    stopScan,
     replaceSelection,
     clear
   }
