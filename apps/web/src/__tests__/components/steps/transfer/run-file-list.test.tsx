@@ -324,3 +324,32 @@ it('names each overflow by the list it belongs to', async () => {
     )
     .toBeVisible()
 })
+
+it('draws a page of the files one bin holds, not every file in it', async () => {
+  // A bin packs small files together, so one row can hold a thousand of them: a page
+  // of twenty rows would mount twenty thousand file rows.
+  const packed = Array.from({ length: 40 }, (_, index) => ({
+    ...file(`small${index}`, 1_000),
+    state: index === 0 ? ItemState.InProgress : ItemState.Pending
+  }))
+  await render(
+    <RunFileList
+      items={packed as FileTransferItem[]}
+      isExecuting
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  const rows = () => document.querySelectorAll('[data-slot="run-file"]')
+  expect(document.querySelectorAll('[data-slot="run-group"]')).toHaveLength(1)
+  expect(rows()).toHaveLength(ROWS_PER_PAGE)
+  await userEvent.click(
+    page.getByRole('button', {
+      name: `Show ${40 - ROWS_PER_PAGE} more files in this group`
+    })
+  )
+  expect(rows()).toHaveLength(40)
+})

@@ -1,4 +1,7 @@
+import { useState } from 'react'
 import type { SendingProgress, TransferProgress } from '@sozos/contracts'
+import { Button } from '@/components/ui/button'
+import { ROWS_PER_PAGE } from '@/lib/page-size'
 import { BlockField } from './BlockField'
 import { PartsField } from './PartsField'
 import { Explanation } from './Measure'
@@ -55,6 +58,14 @@ export function RunGroup({
   /** Buffered bytes one slab occupies: what a block costs. */
   slabBytes: number
 }) {
+  /**
+   * How many of this group's files are drawn.
+   *
+   * One bin packs small files together, so a group row can hold thousands of them:
+   * the group's head states how many it holds, and the rows behind it are mounted a
+   * page at a time rather than one per file.
+   */
+  const [shown, setShown] = useState(ROWS_PER_PAGE)
   const members = bin.members
   const block = members.map((member) => blockOf.get(member.id)).find(Boolean)
   const readings = groupState(members, {
@@ -158,7 +169,19 @@ export function RunGroup({
           </small>
         </div>
       )}
-      <div className="mt-2.5 border-t border-border">{members.map(row)}</div>
+      <div className="mt-2.5 border-t border-border">
+        {members.slice(0, shown).map(row)}
+        {members.length > shown && (
+          <Button
+            variant="plain"
+            size="sm"
+            aria-label={`Show ${Math.min(ROWS_PER_PAGE, members.length - shown)} more files in this group`}
+            onClick={() => setShown((held) => held + ROWS_PER_PAGE)}
+          >
+            Show {Math.min(ROWS_PER_PAGE, members.length - shown)} more
+          </Button>
+        )}
+      </div>
     </section>
   )
 }
