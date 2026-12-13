@@ -175,7 +175,7 @@ export function RunGroup({
           <Button
             variant="plain"
             size="sm"
-            aria-label={`Show ${Math.min(ROWS_PER_PAGE, members.length - shown)} more files in this group`}
+            aria-label={`Show ${Math.min(ROWS_PER_PAGE, members.length - shown)} more files in ${groupLabel.toLowerCase()}`}
             onClick={() => setShown((held) => held + ROWS_PER_PAGE)}
           >
             Show {Math.min(ROWS_PER_PAGE, members.length - shown)} more

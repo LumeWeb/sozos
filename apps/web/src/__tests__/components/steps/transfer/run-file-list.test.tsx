@@ -348,8 +348,37 @@ it('draws a page of the files one bin holds, not every file in it', async () => 
   expect(rows()).toHaveLength(ROWS_PER_PAGE)
   await userEvent.click(
     page.getByRole('button', {
-      name: `Show ${40 - ROWS_PER_PAGE} more files in this group`
+      name: `Show ${40 - ROWS_PER_PAGE} more files in group`
     })
   )
   expect(rows()).toHaveLength(40)
+})
+
+it('names the overflow of a group by the group it belongs to', async () => {
+  // Two bins of the same size overflow by the same amount, so one wording would be
+  // two presses a reader cannot tell apart. Both are settled, so both are drawn
+  // rather than folded into the queue.
+  const packed = Array.from({ length: 60 }, (_, index) => ({
+    ...file(`five${index}`, 5 * 1024 * 1024),
+    state: ItemState.Completed,
+    outcome: { kind: 'committed' as const }
+  }))
+  await render(
+    <RunFileList
+      items={packed as FileTransferItem[]}
+      isExecuting={false}
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  expect(document.querySelectorAll('[data-slot="run-group"]')).toHaveLength(2)
+  await expect
+    .element(page.getByRole('button', { name: /more files in group 1 of 2$/ }))
+    .toBeVisible()
+  await expect
+    .element(page.getByRole('button', { name: /more files in group 2 of 2$/ }))
+    .toBeVisible()
 })
