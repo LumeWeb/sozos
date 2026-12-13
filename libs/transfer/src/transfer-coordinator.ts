@@ -119,17 +119,6 @@ function resourceSize(item: TransferItem) {
     ? item.selection.file.size
     : item.selection.object.size
 }
-/**
- * Replaces a conversion's planning bound with the length it produces.
- *
- * A source that converts a native document cannot report a length it has not
- * produced, and the destination rejects a stream that disagrees with the reviewed
- * size. Measuring before review lets the plan, the grouping and the progress totals
- * use one real number for every file.
- *
- * One at a time: each measurement holds a whole conversion in memory, and a source
- * rate limit is easier to respect than to discover.
- */
 /** The reviewed paths, for the checks that ask whether a choice names one of them. */
 function reviewedPaths(plan: ByteTransferPlan): Set<string> {
   return new Set(plan.items.map((item) => item.selection.file.path))
@@ -151,6 +140,49 @@ function everyChoiceReviewed<T>(
   return choices.every((choice) => paths.has(pathOfChoice(choice)))
 }
 
+/**
+ * How many reviewed files are inspected at once.
+ *
+ * Every inspection holds an open stream on the source for the length of one sample,
+ * so a selection of thousands asked for all at once opens thousands of them. A
+ * browser's file handles are the limit there, and it reports having run out with an
+ * error of its own that names neither a file nor a cause. A sample is small and
+ * independent, so a few run together and the rest wait their turn.
+ */
+export const INSPECTION_READS = 8
+
+/** Runs `work` over every entry with at most `limit` in flight, in order. */
+async function mapBounded<T, R>(
+  entries: readonly T[],
+  limit: number,
+  work: (entry: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(entries.length)
+  let next = 0
+  const worker = async () => {
+    for (;;) {
+      const index = next++
+      if (index >= entries.length) return
+      results[index] = await work(entries[index]!)
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, entries.length) }, worker)
+  )
+  return results
+}
+
+/**
+ * Replaces a conversion's planning bound with the length it produces.
+ *
+ * A source that converts a native document cannot report a length it has not
+ * produced, and the destination rejects a stream that disagrees with the reviewed
+ * size. Measuring before review lets the plan, the grouping and the progress totals
+ * use one real number for every file.
+ *
+ * One at a time: each measurement holds a whole conversion in memory, and a source
+ * rate limit is easier to respect than to discover.
+ */
 async function measureConversions(
   reader: Pick<FileReader, 'measureFile'>,
   files: readonly FileResource[],
@@ -1304,8 +1336,10 @@ export class TransferCoordinator {
     if (!validBinding(source) || !validBinding(destination))
       throw new Error('Authenticated endpoint binding is incomplete')
     const now = Date.now()
-    const items: FileTransferItem[] = await Promise.all(
-      selected.map(async (file) => ({
+    const items: FileTransferItem[] = await mapBounded(
+      selected,
+      INSPECTION_READS,
+      async (file) => ({
         id: crypto.randomUUID(),
         selection: {
           kind: SelectionKind.File as const,
@@ -1314,7 +1348,7 @@ export class TransferCoordinator {
         },
         state: ItemState.Pending,
         retryCount: 0
-      }))
+      })
     )
     return (await this.#create({
       id,

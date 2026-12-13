@@ -11,7 +11,7 @@ import memoryDriver from 'unstorage/drivers/memory'
 import { readStoredCheckpoint } from '@sozos/persist'
 import type { FileResource, EndpointBinding } from '@sozos/contracts'
 import type { ReferenceCopyClient } from '@sozos/contracts'
-import { TransferCoordinator } from '../transfer-coordinator'
+import { INSPECTION_READS, TransferCoordinator } from '../transfer-coordinator'
 import type { FileReader, FileWriter } from '@sozos/contracts'
 import { createTestLease } from './test-lease'
 const stores: Storage[] = []
@@ -555,4 +555,46 @@ it('refuses a conversion that produced nothing', async () => {
       [document]
     )
   ).rejects.toThrow(/produced no bytes/)
+})
+
+it('inspects a large selection a few files at a time', async () => {
+  const f = fixture()
+  // A selection of thousands is read one sample at a time per file, and every sample
+  // holds an open stream on the source: asking for all of them at once is what a
+  // browser refuses, with an error of its own that names no file.
+  const files = Array.from({ length: INSPECTION_READS * 3 }, (_, index) => ({
+    ...f.file,
+    id: `file-${index}`,
+    name: `file-${index}.bin`,
+    path: `/Folder/file-${index}.bin`
+  }))
+  let inFlight = 0
+  let peak = 0
+  const project = vi.fn(async (file: FileResource) => {
+    inFlight += 1
+    peak = Math.max(peak, inFlight)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    inFlight -= 1
+    return {
+      name: file.name,
+      type: 'application/octet-stream',
+      size: file.size,
+      directory: '/Folder',
+      createdAt: 7,
+      updatedAt: 7,
+      typeBasis: 'reported' as const,
+      timeBasis: 'source' as const
+    }
+  })
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    files,
+    'chosen',
+    project
+  )
+  expect(plan.itemCount).toBe(files.length)
+  expect(peak).toBeLessThanOrEqual(INSPECTION_READS)
+  // One at a time would still be a review nobody waits for.
+  expect(peak).toBeGreaterThan(1)
 })
