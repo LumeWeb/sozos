@@ -1,11 +1,14 @@
+import { useState } from 'react'
 import { ItemState, OUTCOME, SelectionKind } from '@sozos/contracts'
 import type {
   FileTransferItem,
   TransferItem,
   TransferProgress
 } from '@sozos/contracts'
+import { Button } from '@/components/ui/button'
 import { FOCUS_RING_CLASS } from '@/components/ui/focus-ring'
 import { binLayout, type Bin } from '@/lib/bins'
+import { ROWS_PER_PAGE } from '@/lib/page-size'
 import { many } from '@/lib/many'
 import type { PreviewStates } from '@/lib/thumbnail-jobs'
 import { RunFileRow } from './RunFileRow'
@@ -153,11 +156,41 @@ export function RunFileList({
       )
     return null
   }
+  /**
+   * How many rows of a list are drawn, per section.
+   *
+   * A run of tens of thousands draws one row per file, and the browser pays for
+   * every one of them whether or not anybody scrolls that far. Each list draws a
+   * page and offers the rest, so the cost of a settled file is a count.
+   */
+  const [revealed, setRevealed] = useState<Partial<Record<Section, number>>>({})
+  const pageOf = (section: Section) => revealed[section] ?? ROWS_PER_PAGE
+  const more = (section: Section, held: number) =>
+    setRevealed((current) => ({
+      ...current,
+      [section]: pageOf(section) + held
+    }))
+  const drawRows = (section: Section, rows: Row[], folded: boolean) => {
+    const page = rows.slice(0, pageOf(section))
+    return (
+      <>
+        {page.map((row) => render(row, folded))}
+        {rows.length > page.length && (
+          // The words are the section's, because two lists can overflow by the same
+          // amount and two presses reading the same are two a reader cannot tell apart.
+          <Button
+            variant="plain"
+            size="sm"
+            aria-label={`Show ${Math.min(ROWS_PER_PAGE, rows.length - page.length)} more ${heading[section].toLowerCase()}`}
+            onClick={() => more(section, ROWS_PER_PAGE)}
+          >
+            Show {Math.min(ROWS_PER_PAGE, rows.length - page.length)} more
+          </Button>
+        )}
+      </>
+    )
+  }
   const sections: Section[] = [Section.Copying, Section.Attention, Section.Done]
-  const moved =
-    grouped[Section.Copying].length +
-    grouped[Section.Attention].length +
-    grouped[Section.Done].length
 
   return (
     <section aria-label="Files in this import">
@@ -181,20 +214,22 @@ export function RunFileList({
                     {countLabel(grouped[section])}
                   </span>
                 </h4>
-                {grouped[section].map((row) => render(row, false))}
+                {drawRows(section, grouped[section], false)}
               </section>
             )
         )}
         {grouped[Section.Waiting].length > 0 && (
           <details
             data-slot="waiting-groups"
-            className={`${moved > 0 ? 'mt-5' : 'mt-4.5'} border-t border-line-soft [&>summary]:cursor-pointer [&>summary]:py-3.25 [&>summary]:text-body [&>summary]:font-semibold [&>summary]:text-accent-ink`}
+            className={
+              'mt-5 border-t border-line-soft [&>summary]:cursor-pointer [&>summary]:py-3.25 [&>summary]:text-body [&>summary]:font-semibold [&>summary]:text-accent-ink'
+            }
           >
             <summary className={FOCUS_RING_CLASS}>
               {countLabel(grouped[Section.Waiting])} waiting
             </summary>
             <div className="pb-1">
-              {grouped[Section.Waiting].map((row) => render(row, true))}
+              {drawRows(Section.Waiting, grouped[Section.Waiting], true)}
             </div>
           </details>
         )}

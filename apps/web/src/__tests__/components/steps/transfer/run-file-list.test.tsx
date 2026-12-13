@@ -9,8 +9,9 @@ import {
   type TransferProgress
 } from '@sozos/contracts'
 import { RunFileList } from '@/components/steps/transfer/RunFileList'
+import { ROWS_PER_PAGE } from '@/lib/page-size'
 import { render } from 'vitest-browser-react'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 /**
  * Every planned file is on screen from the first render, and a copying file
@@ -216,4 +217,168 @@ it("states a group's blocks inside the group, and no blocks for the run", async 
       .getByRole('progressbar', { name: /^Blocks/ })
       .all()
   ).toHaveLength(1)
+})
+
+it('does not draw a thousand settled files to say they settled', async () => {
+  // Each file fills a bin by itself, so one settled file is one row.
+  const confirmed = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`done${index}`, 150_000_000),
+    state: ItemState.Completed,
+    outcome: { kind: 'committed' as const }
+  }))
+  const copying = file('copying', 150_000_000)
+  await render(
+    <RunFileList
+      items={[...confirmed, copying].map((entry) => entry as FileTransferItem)}
+      isExecuting
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  const groups = () => document.querySelectorAll('[data-slot="run-group"]')
+  // The copying file is the question; the thirty settled ones are a record, and a
+  // record that draws every row costs the browser a row per settled file.
+  expect(groups()).toHaveLength(1 + ROWS_PER_PAGE)
+  await userEvent.click(
+    page.getByRole('button', {
+      name: `Show ${30 - ROWS_PER_PAGE} more copied`
+    })
+  )
+  expect(groups()).toHaveLength(1 + 30)
+})
+
+it('draws only a page of the files that are still waiting', async () => {
+  const waiting = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`waiting${index}`, 150_000_000),
+    state: ItemState.Pending
+  }))
+  await render(
+    <RunFileList
+      items={waiting as FileTransferItem[]}
+      isExecuting={false}
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  const groups = () => document.querySelectorAll('[data-slot="run-group"]')
+  // Thirty waiting files cost a page, not thirty rows, whether or not the list is
+  // open: a queued file is not worth a row nobody has asked to see.
+  expect(groups()).toHaveLength(ROWS_PER_PAGE)
+  await userEvent.click(
+    page.getByText(/30 groups · 30 files waiting/).element() as HTMLElement
+  )
+  expect(groups()).toHaveLength(ROWS_PER_PAGE)
+  await expect
+    .element(
+      page.getByRole('button', {
+        name: `Show ${30 - ROWS_PER_PAGE} more waiting`
+      })
+    )
+    .toBeVisible()
+})
+
+it('names each overflow by the list it belongs to', async () => {
+  const done = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`done${index}`, 150_000_000),
+    state: ItemState.Completed,
+    outcome: { kind: 'committed' as const }
+  }))
+  const waiting = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`waiting${index}`, 150_000_000),
+    state: ItemState.Pending
+  }))
+  await render(
+    <RunFileList
+      items={[...done, ...waiting] as FileTransferItem[]}
+      isExecuting={false}
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  // Two lists overflow by the same amount, so the same words would be two presses a
+  // reader cannot tell apart. The waiting list is folded, so it is opened first.
+  await userEvent.click(
+    page.getByText(/30 groups · 30 files waiting/).element() as HTMLElement
+  )
+  await expect
+    .element(
+      page.getByRole('button', {
+        name: `Show ${30 - ROWS_PER_PAGE} more copied`
+      })
+    )
+    .toBeVisible()
+  await expect
+    .element(
+      page.getByRole('button', {
+        name: `Show ${30 - ROWS_PER_PAGE} more waiting`
+      })
+    )
+    .toBeVisible()
+})
+
+it('draws a page of the files one bin holds, not every file in it', async () => {
+  // A bin packs small files together, so one row can hold a thousand of them: a page
+  // of twenty rows would mount twenty thousand file rows.
+  const packed = Array.from({ length: 40 }, (_, index) => ({
+    ...file(`small${index}`, 1_000),
+    state: index === 0 ? ItemState.InProgress : ItemState.Pending
+  }))
+  await render(
+    <RunFileList
+      items={packed as FileTransferItem[]}
+      isExecuting
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  const rows = () => document.querySelectorAll('[data-slot="run-file"]')
+  expect(document.querySelectorAll('[data-slot="run-group"]')).toHaveLength(1)
+  expect(rows()).toHaveLength(ROWS_PER_PAGE)
+  await userEvent.click(
+    page.getByRole('button', {
+      name: `Show ${40 - ROWS_PER_PAGE} more files in group`
+    })
+  )
+  expect(rows()).toHaveLength(40)
+})
+
+it('names the overflow of a group by the group it belongs to', async () => {
+  // Two bins of the same size overflow by the same amount, so one wording would be
+  // two presses a reader cannot tell apart. Both are settled, so both are drawn
+  // rather than folded into the queue.
+  const packed = Array.from({ length: 60 }, (_, index) => ({
+    ...file(`five${index}`, 5 * 1024 * 1024),
+    state: ItemState.Completed,
+    outcome: { kind: 'committed' as const }
+  }))
+  await render(
+    <RunFileList
+      items={packed as FileTransferItem[]}
+      isExecuting={false}
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  expect(document.querySelectorAll('[data-slot="run-group"]')).toHaveLength(2)
+  await expect
+    .element(page.getByRole('button', { name: /more files in group 1 of 2$/ }))
+    .toBeVisible()
+  await expect
+    .element(page.getByRole('button', { name: /more files in group 2 of 2$/ }))
+    .toBeVisible()
 })
