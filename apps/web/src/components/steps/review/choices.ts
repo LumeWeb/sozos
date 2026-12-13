@@ -73,6 +73,8 @@ export interface ReviewChoices {
   result: ChoiceResult | null
   decisionFor(path: string): Decision
   choose(path: string, decision: Decision): Promise<void>
+  /** The same answer for one folder's worth of paths. */
+  choosePaths(paths: readonly string[], decision: Decision): Promise<void>
   /** The same answer for every undecided path. */
   chooseAll(
     decision: Decision,
@@ -127,6 +129,14 @@ function activityFor(decision: Decision, count: number): ChoiceActivity {
 }
 
 /** What the screen says after a bulk answer, in the tense of what it did. */
+/** One sentence for one answer, whether it was saved for one path or for a folder. */
+function choiceSentence(decision: Decision): string {
+  if (decision === Decision.None) return 'Choice cleared.'
+  if (decision === Decision.Skip) return 'Skip choice saved.'
+  if (decision === Decision.Replace) return 'Replacement choice saved.'
+  return 'Version choice saved.'
+}
+
 function bulkSentence(
   decision: Decision,
   undoes?: 'skips' | 'replacements'
@@ -327,8 +337,30 @@ export function useReviewChoices({
         lists.replacements.join() !== replaced.join()
       await run(
         () => decide(lists.skips, lists.versions, lists.replacements),
-        decision === Decision.None ? 'Choice cleared.' : 'Choice saved.',
+        choiceSentence(decision),
         activityFor(decision, changed ? 1 : 0)
+      )
+    },
+    [decide, replaced, run, skipped, versioned]
+  )
+
+  const choosePaths = useCallback(
+    async (paths: readonly string[], decision: Decision) => {
+      let lists = {
+        skips: skipped,
+        versions: versioned,
+        replacements: replaced
+      }
+      for (const path of paths)
+        lists = chosenLists(decision, path, {
+          skipped: lists.skips,
+          versioned: lists.versions,
+          replaced: lists.replacements
+        })
+      await run(
+        () => decide(lists.skips, lists.versions, lists.replacements),
+        choiceSentence(decision),
+        activityFor(decision, paths.length)
       )
     },
     [decide, replaced, run, skipped, versioned]
@@ -371,6 +403,7 @@ export function useReviewChoices({
     result,
     decisionFor,
     choose,
+    choosePaths,
     chooseAll
   }
 }

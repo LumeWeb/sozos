@@ -86,6 +86,7 @@ function choices(overrides: Partial<ReviewChoices> = {}): ReviewChoices {
     result: null,
     decisionFor: () => Decision.None,
     choose: vi.fn(async () => {}),
+    choosePaths: vi.fn(async () => {}),
     chooseAll: vi.fn(async () => {}),
     ...overrides
   }
@@ -345,4 +346,69 @@ it('replaces the copy the destination shows, not the first version it listed', a
     { path: '/a', observedId: 'now:/a' },
     { path: '/b', observedId: 'now:/b' }
   ])
+})
+
+it('folds a long conflict list into the folders it came from', async () => {
+  const unresolved = [
+    '/Photos/2023/a.jpg',
+    '/Photos/2023/b.jpg',
+    '/Archive/2024/c.txt'
+  ]
+  await render(
+    <DecisionList
+      choices={choices({ unresolved })}
+      existingCount={unresolved.length}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  // The folder is the line: a thousand paths collapse to the handful of folders a
+  // person chose, and no path is printed until somebody asks for it.
+  await expect.element(page.getByText('/Photos/2023')).toBeVisible()
+  await expect.element(page.getByText('/Archive/2024')).toBeVisible()
+  expect(page.getByText('/Photos/2023/a.jpg').elements()).toHaveLength(0)
+  expect(page.getByText('2 files · 2 to resolve').elements()).toHaveLength(1)
+})
+
+it('answers one folder without touching the others', async () => {
+  const choosePaths = vi.fn(async () => {})
+  await render(
+    <DecisionList
+      choices={choices({
+        unresolved: ['/Photos/a.jpg', '/Photos/b.jpg', '/Archive/c.txt'],
+        choosePaths
+      })}
+      existingCount={3}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  await userEvent.click(page.getByRole('button', { name: 'Skip 2 here' }))
+  expect(choosePaths).toHaveBeenCalledWith(
+    ['/Photos/a.jpg', '/Photos/b.jpg'],
+    Decision.Skip
+  )
+})
+
+it('shows the paths inside a folder when it is expanded, and finds one in it', async () => {
+  const unresolved = Array.from(
+    { length: 30 },
+    (_, index) => `/Big/f${index}.txt`
+  )
+  await render(
+    <DecisionList
+      choices={choices({ unresolved })}
+      existingCount={unresolved.length}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  await userEvent.click(page.getByRole('button', { name: /\/Big/ }))
+  await expect.element(page.getByText('/Big/f0.txt')).toBeVisible()
+  // A folder whose paths do not fit one page is the one that needs finding in.
+  const find = page.getByRole('searchbox', { name: 'Find a file in /Big' })
+  await expect.element(find).toBeVisible()
+  await userEvent.fill(find, 'f29')
+  await expect.element(page.getByText('/Big/f29.txt')).toBeVisible()
+  expect(page.getByText('/Big/f0.txt').elements()).toHaveLength(0)
 })
