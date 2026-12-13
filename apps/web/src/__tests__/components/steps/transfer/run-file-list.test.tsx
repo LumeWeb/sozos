@@ -243,7 +243,9 @@ it('does not draw a thousand settled files to say they settled', async () => {
   // record that draws every row costs the browser a row per settled file.
   expect(groups()).toHaveLength(1 + ROWS_PER_PAGE)
   await userEvent.click(
-    page.getByRole('button', { name: `Show ${30 - ROWS_PER_PAGE} more` })
+    page.getByRole('button', {
+      name: `Show ${30 - ROWS_PER_PAGE} more copied`
+    })
   )
   expect(groups()).toHaveLength(1 + 30)
 })
@@ -274,7 +276,51 @@ it('draws only a page of the files that are still waiting', async () => {
   expect(groups()).toHaveLength(ROWS_PER_PAGE)
   await expect
     .element(
-      page.getByRole('button', { name: `Show ${30 - ROWS_PER_PAGE} more` })
+      page.getByRole('button', {
+        name: `Show ${30 - ROWS_PER_PAGE} more waiting`
+      })
+    )
+    .toBeVisible()
+})
+
+it('names each overflow by the list it belongs to', async () => {
+  const done = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`done${index}`, 150_000_000),
+    state: ItemState.Completed,
+    outcome: { kind: 'committed' as const }
+  }))
+  const waiting = Array.from({ length: 30 }, (_, index) => ({
+    ...file(`waiting${index}`, 150_000_000),
+    state: ItemState.Pending
+  }))
+  await render(
+    <RunFileList
+      items={[...done, ...waiting] as FileTransferItem[]}
+      isExecuting={false}
+      pausing={false}
+      progress={null}
+      previewStates={{}}
+      slabBytes={40 * 1024 * 1024}
+      groupedReplacements
+    />
+  )
+  // Two lists overflow by the same amount, so the same words would be two presses a
+  // reader cannot tell apart. The waiting list is folded, so it is opened first.
+  await userEvent.click(
+    page.getByText(/30 groups · 30 files waiting/).element() as HTMLElement
+  )
+  await expect
+    .element(
+      page.getByRole('button', {
+        name: `Show ${30 - ROWS_PER_PAGE} more copied`
+      })
+    )
+    .toBeVisible()
+  await expect
+    .element(
+      page.getByRole('button', {
+        name: `Show ${30 - ROWS_PER_PAGE} more waiting`
+      })
     )
     .toBeVisible()
 })

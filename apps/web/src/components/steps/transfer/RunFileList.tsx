@@ -176,9 +176,12 @@ export function RunFileList({
       <>
         {page.map((row) => render(row, folded))}
         {rows.length > page.length && (
+          // The words are the section's, because two lists can overflow by the same
+          // amount and two presses reading the same are two a reader cannot tell apart.
           <Button
             variant="plain"
             size="sm"
+            aria-label={`Show ${Math.min(ROWS_PER_PAGE, rows.length - page.length)} more ${heading[section].toLowerCase()}`}
             onClick={() => more(section, ROWS_PER_PAGE)}
           >
             Show {Math.min(ROWS_PER_PAGE, rows.length - page.length)} more
