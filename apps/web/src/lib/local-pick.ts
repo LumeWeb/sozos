@@ -1,4 +1,9 @@
-import { treeOfEntries, treeOfPicked, type LocalTree } from '@sozos/local-files'
+import {
+  treeOfEntries,
+  treeOfPicked,
+  type LocalTree,
+  type Reading
+} from '@sozos/local-files'
 import type { PickRequest } from '@sozos/cloud'
 import type { EntryLike } from '@sozos/local-files'
 
@@ -10,6 +15,9 @@ import type { EntryLike } from '@sozos/local-files'
  * answers with entries that must be walked. Both arrive here so the rest of the
  * app sees one thing.
  */
+
+/** How a screen follows a walk and how it stops one. */
+export type { Reading }
 
 /** The parts of a drop this module reads. */
 export interface DroppedData {
@@ -40,10 +48,19 @@ export function droppedEntries(data: DroppedData): EntryLike[] {
   return entries
 }
 
-/** The tree a drop describes: entries when the browser has them, files otherwise. */
-export async function treeOfDrop(data: DroppedData): Promise<LocalTree> {
+/**
+ * The tree a drop describes: entries when the browser has them, files otherwise.
+ *
+ * A drop is the only pick that can describe a folder large enough to take a while,
+ * so the reading it reports and the signal that stops it are passed through; a file
+ * input hands its whole list over at once and has nothing to report.
+ */
+export async function treeOfDrop(
+  data: DroppedData,
+  reading: Reading = {}
+): Promise<LocalTree> {
   const entries = droppedEntries(data)
-  if (entries.length > 0) return treeOfEntries(entries)
+  if (entries.length > 0) return treeOfEntries(entries, reading)
   return treeOfPicked(fileList(data))
 }
 
