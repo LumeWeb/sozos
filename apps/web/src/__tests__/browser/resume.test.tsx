@@ -349,7 +349,7 @@ for (const withOutput of [false, true])
         </MemoryRouter>
       </ThemeProvider>
     )
-    await page.getByRole('button', { name: 'Continue saved import' }).click()
+    await page.getByRole('button', { name: /^Continue saved import/ }).click()
     // A resume reconnects: the screen does not offer a new account.
     expect(document.body.textContent).not.toContain('Create new access')
     expect(googleRequests).toEqual([])
@@ -386,7 +386,7 @@ for (const withOutput of [false, true])
       .toBeVisible()
     await expect.element(page.getByRole('checkbox')).not.toBeInTheDocument()
     await page
-      .getByRole('button', { name: 'Continue saved import', exact: true })
+      .getByRole('button', { name: /^Continue saved import/, exact: true })
       .click()
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await expect

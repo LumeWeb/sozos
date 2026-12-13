@@ -39,7 +39,14 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useReviewRun } from './use-review-run'
 import { useDestinationInventory } from './use-destination-inventory'
 import { reviewFacts } from './facts'
-import { ReviewMode, reviewMode, REVIEW_MODE_COPY, startBlocked } from './mode'
+import { countSentence, importCounts } from './counts'
+import {
+  ReviewMode,
+  reviewMode,
+  REVIEW_MODE_COPY,
+  startBlocked,
+  startLabel
+} from './mode'
 import { StartConfirmDialog } from './StartConfirmDialog'
 import { FinishConfirmDialog } from './FinishConfirmDialog'
 
@@ -152,6 +159,7 @@ export function ReviewDialog({
     onPlan: setTransferPlan
   })
   const facts = reviewFacts(migrationPlan, inventory.matches)
+  const counts = importCounts(facts, choices)
   // What this run needs against what the account can hold. Measured here because
   // only the review has the destination's answer with each replaced copy's size.
   const account = accountOf(space)
@@ -253,6 +261,13 @@ export function ReviewDialog({
               inventory={inventory}
               onRetry={() => setInspectionVersion((version) => version + 1)}
             />
+
+            <p
+              data-slot="import-counts"
+              className="text-xs leading-body text-ink-medium"
+            >
+              {countSentence(counts)}
+            </p>
 
             <ReviewSummary
               plan={migrationPlan}
@@ -366,11 +381,12 @@ export function ReviewDialog({
               disabled={startBlocked(mode, {
                 ready,
                 running: run.busy,
-                pending: facts.runnable.length
+                pending: facts.runnable.length,
+                unanswered: counts.unanswered
               })}
               onClick={() => setConfirmOpen(true)}
             >
-              {copy.start}
+              {startLabel(copy.start, counts)}
             </Button>
           )}
         </DialogFooter>
@@ -393,6 +409,7 @@ export function ReviewDialog({
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
           pending={facts.runnable.length}
+          replacing={counts.replace}
           destination={destination}
           busy={run.busy}
           onConfirm={() => {

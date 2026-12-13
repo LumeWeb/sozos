@@ -1,4 +1,4 @@
-import { many } from '@/lib/many'
+import { many, plural } from '@/lib/many'
 
 /**
  * Which review this is, and what each one says.
@@ -58,17 +58,41 @@ export const REVIEW_MODE_COPY: Record<ReviewMode, ReviewModeCopy> = {
  */
 export function startConfirmBody(
   mode: ReviewMode,
-  facts: { pending: number; destination: string }
+  facts: { pending: number; destination: string; replacing?: number }
 ): string[] {
   if (mode === ReviewMode.Previews)
     return [
       'Only eligible image previews will be created. Already confirmed originals and uncertain previews will not be copied again.'
     ]
   const noun = mode === ReviewMode.Resume ? 'pending file' : 'file'
+  const replacing = facts.replacing ?? 0
   return [
     `${many(facts.pending, noun)} will be copied into ${facts.destination}.`,
+    ...(replacing > 0
+      ? [
+          `${plural(replacing, 'of them replaces', 'of them replace')} a file your app already holds. Older versions stay.`
+        ]
+      : []),
     'Your originals remain in the old drive. Keep this tab open.'
   ]
+}
+
+/**
+ * What the press that ends the review says it will do.
+ *
+ * The verb is the mode's, because a resume and a fresh import are different presses;
+ * the number is the review's, because a press that writes four thousand files should
+ * not read the same as one that writes four.
+ */
+export function startLabel(
+  verb: string,
+  counts: { copy: number; replace: number }
+): string {
+  if (counts.copy + counts.replace === 0) return verb
+  const copied = many(counts.copy, 'file')
+  return counts.replace > 0
+    ? `${verb} · ${copied}, ${counts.replace} replaced`
+    : `${verb} · ${copied}`
 }
 
 /**
@@ -79,11 +103,18 @@ export function startConfirmBody(
  */
 export function startBlocked(
   mode: ReviewMode,
-  facts: { ready: boolean; running: boolean; pending: number }
+  facts: {
+    ready: boolean
+    running: boolean
+    pending: number
+    /** Conflicts nobody has answered: a run cannot choose for the person. */
+    unanswered?: number
+  }
 ): boolean {
   return (
     !facts.ready ||
     facts.running ||
+    (facts.unanswered ?? 0) > 0 ||
     (mode !== ReviewMode.Previews && facts.pending === 0)
   )
 }

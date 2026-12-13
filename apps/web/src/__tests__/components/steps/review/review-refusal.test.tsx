@@ -141,7 +141,7 @@ afterEach(() => {
 
 const start = () =>
   page
-    .getByRole('button', { name: 'Continue saved import' })
+    .getByRole('button', { name: /^Continue saved import/ })
     .element() as HTMLButtonElement
 
 it('says which session to restore, and will not start without it', async () => {
