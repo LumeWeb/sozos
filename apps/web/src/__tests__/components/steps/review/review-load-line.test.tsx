@@ -130,6 +130,6 @@ it('says it is reading on its own first load, not only on a press', async () => 
     expect(document.querySelector('[data-slot="review-activity"]')).toBeNull()
   )
   await expect
-    .element(page.getByRole('button', { name: 'Start import' }))
+    .element(page.getByRole('button', { name: /^Start import/ }))
     .toBeVisible()
 })

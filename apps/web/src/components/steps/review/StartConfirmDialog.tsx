@@ -21,6 +21,7 @@ export function StartConfirmDialog({
   open,
   onOpenChange,
   pending,
+  replacing,
   destination,
   busy,
   onConfirm
@@ -30,6 +31,8 @@ export function StartConfirmDialog({
   onOpenChange: (open: boolean) => void
   /** Files a run would copy from here. */
   pending: number
+  /** How many of them replace a file the app already holds. */
+  replacing: number
   /** The app the files land in, as the destination names itself. */
   destination: string
   busy: boolean
@@ -43,11 +46,13 @@ export function StartConfirmDialog({
           <DialogDescription
             render={<div className="grid gap-3 [&>p]:leading-body" />}
           >
-            {startConfirmBody(mode, { pending, destination }).map(
-              (sentence) => (
-                <p key={sentence}>{sentence}</p>
-              )
-            )}
+            {startConfirmBody(mode, {
+              pending,
+              replacing,
+              destination
+            }).map((sentence) => (
+              <p key={sentence}>{sentence}</p>
+            ))}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

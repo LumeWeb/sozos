@@ -198,7 +198,7 @@ it('coalesces actual StrictMode review effects with a delayed, non-overlapping d
     expect(
       (
         page
-          .getByRole('button', { name: 'Start import' })
+          .getByRole('button', { name: /^Start import/ })
           .element() as HTMLButtonElement
       ).disabled
     ).toBe(false)

@@ -11,7 +11,9 @@
  * importable files are selected".
  */
 export function plural(count: number, one: string, other: string): string {
-  return `${count} ${count === 1 ? one : other}`
+  // Grouped above a thousand: a review of thousands is read as a number a person
+  // compares with another number, and `4812` is counted digit by digit.
+  return `${count.toLocaleString()} ${count === 1 ? one : other}`
 }
 
 /** A count and its noun, agreeing in number. */

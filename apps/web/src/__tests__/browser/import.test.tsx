@@ -265,11 +265,11 @@ for (const viewport of [
         .element(page.getByRole('heading', { name: 'Check before importing.' }))
         .toBeVisible()
       await expect
-        .element(page.getByRole('button', { name: 'Start import' }))
+        .element(page.getByRole('button', { name: /^Start import/ }))
         .toBeEnabled()
       expect(downloaded).toEqual(['/drive/v3/files/file-1'])
 
-      await page.getByRole('button', { name: 'Start import' }).click()
+      await page.getByRole('button', { name: /^Start import/ }).click()
       // The press is confirmed once more before anything is copied.
       await page.getByRole('button', { name: 'Continue', exact: true }).click()
       await expect.element(page.getByText('Import complete')).toBeVisible()
