@@ -5,7 +5,15 @@ import { Button } from '@/components/ui/button'
 import { useMigration } from '@/context'
 import { picksFor } from '@/lib/sign-in-kinds'
 import { ProviderProblemNote } from './ProviderProblemNote'
-import { sourceBadge, sourceLead, sourceTitle } from './copy'
+import {
+  PRIVACY_NOTE,
+  RELOAD_NOTE,
+  RESUME_NOTE,
+  savedImportOffer,
+  sourceBadge,
+  sourceLead,
+  sourceTitle
+} from './copy'
 import type { SourceConnection } from './use-source-connection'
 
 const card =
@@ -51,6 +59,7 @@ export function SourceCardShell({
     resumeAdapter: migrationPlan?.source.adapter,
     resumePicks: picksFor(migrationPlan?.source.adapter)
   }
+  const offer = savedImportOffer(copy.resumePicks)
   return (
     <section className={card} aria-labelledby="source-title">
       <header className="flex items-start justify-between gap-3">
@@ -89,17 +98,14 @@ export function SourceCardShell({
       {isResuming && (
         <Alert variant="note" role="note">
           <AlertDescription>
-            <p>
-              Not ready to connect? Your saved import will still be here when
-              you return.
-            </p>
+            <p>{RESUME_NOTE.message}</p>
             <Button
               variant="plain"
               size="app"
               disabled={busy}
               onClick={() => void connection.leave()}
             >
-              Back to start
+              {RESUME_NOTE.action}
             </Button>
           </AlertDescription>
         </Alert>
@@ -107,10 +113,7 @@ export function SourceCardShell({
       {hasIncompleteMigration && !isResuming && (
         <Alert variant="note" role="note">
           <AlertDescription>
-            <p>
-              You have a saved import. Reconnect the same accounts to see which
-              files still need attention.
-            </p>
+            <p>{offer.message}</p>
             <div className="mt-6 flex flex-wrap gap-2.75">
               <Button
                 variant="soft"
@@ -118,7 +121,7 @@ export function SourceCardShell({
                 disabled={busy}
                 onClick={() => void connection.resume()}
               >
-                Review saved import
+                {offer.review}
               </Button>
               <Button
                 variant="plain"
@@ -126,7 +129,7 @@ export function SourceCardShell({
                 disabled={busy}
                 onClick={dismissIncompleteMigration}
               >
-                Hide reminder
+                {offer.hide}
               </Button>
             </div>
           </AlertDescription>
@@ -135,25 +138,14 @@ export function SourceCardShell({
       {children}
       <Alert variant="note" role="note">
         <AlertDescription>
-          <p>
-            Sozos runs in your browser. No Sozos server handles your passwords,
-            encryption keys, or file contents. Your browser sends sign-in
-            details straight to the drive: the service you chose, or the server
-            you pointed it at.
-          </p>
-          <p>
-            When you import, files you choose are encrypted on your device
-            before they’re uploaded to Sia.
-          </p>
+          <p>{PRIVACY_NOTE.run}</p>
+          <p>{PRIVACY_NOTE.import}</p>
         </AlertDescription>
       </Alert>
       {!isResuming && (
         <p className={quietNote}>
           <Info size={16} aria-hidden="true" />
-          <span>
-            This drive stays connected when you reload, and asks again once you
-            close the tab.
-          </span>
+          <span>{RELOAD_NOTE}</span>
         </p>
       )}
     </section>

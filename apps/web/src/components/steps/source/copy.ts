@@ -105,3 +105,44 @@ export function driveActionLabel(input: {
   if (input.readyToContinue) return `Continue ${input.label} sign-in`
   return `${input.hasConnectedDrive ? 'Switch to' : 'Connect'} ${input.label}`
 }
+
+/** The sentence a saved import offers, and the two ways to answer it. */
+export interface SavedImportOffer {
+  message: string
+  review: string
+  hide: string
+}
+
+/**
+ * A saved import found on this device.
+ *
+ * The same import was started against one drive, and a drive that picks a folder
+ * has no account to reconnect: what has to come back is the folder.
+ */
+export function savedImportOffer(picks: boolean): SavedImportOffer {
+  return {
+    message: picks
+      ? 'You have a saved import. Choose the same folder to see which files still need attention.'
+      : 'You have a saved import. Reconnect the same accounts to see which files still need attention.',
+    review: 'Review saved import',
+    hide: 'Hide reminder'
+  }
+}
+
+/** The line a resume leaves on the card, so leaving the screen is not losing work. */
+export const RESUME_NOTE = {
+  message:
+    'Not ready to connect? Your saved import will still be here when you return.',
+  action: 'Back to start'
+} as const
+
+/** What the frame says in every state, and never repeats per state. */
+export const PRIVACY_NOTE = {
+  run: 'Sozos runs in your browser. No Sozos server handles your passwords, encryption keys, or file contents. Your browser sends sign-in details straight to the drive: the service you chose, or the server you pointed it at.',
+  import:
+    'When you import, files you choose are encrypted on your device before they’re uploaded to Sia.'
+} as const
+
+/** How long a connected drive stays connected, in one sentence. */
+export const RELOAD_NOTE =
+  'This drive stays connected when you reload, and asks again once you close the tab.'
