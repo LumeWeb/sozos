@@ -1,6 +1,11 @@
 import type { PickRequest } from '@sozos/cloud'
 import type { LocalTree } from '@sozos/local-files'
-import { treeOfDrop, treeOfInput, type DroppedData } from './local-pick'
+import {
+  treeOfDrop,
+  treeOfInput,
+  type DroppedData,
+  type Reading
+} from './local-pick'
 import { mergeSelection } from './local-selection'
 
 /**
@@ -68,9 +73,12 @@ export async function readPick(
  * A browser that hands over no entries and no files, or a folder that held none,
  * would otherwise connect a drive with nothing to review in it.
  */
-export async function readDrop(data: DroppedData): Promise<PickRead> {
+export async function readDrop(
+  data: DroppedData,
+  reading: Reading = {}
+): Promise<PickRead> {
   try {
-    const tree = await treeOfDrop(data)
+    const tree = await treeOfDrop(data, reading)
     if (tree.files.size === 0)
       return {
         at: PickReadState.Empty,

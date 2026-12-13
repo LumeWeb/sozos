@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 import { PickSource } from '@/components/steps/source/PickSource'
+import { PickReadState, type PickRead } from '@/lib/pick-selection'
+import type { DroppedData, Reading } from '@/lib/local-pick'
 import { SignInDialog } from '@/components/steps/source/SignInDialog'
 import type { PickRequest } from '@sozos/cloud'
 
@@ -256,4 +258,35 @@ it('shows one row for a name two picks share, and removes all of it', async () =
     .element(page.getByRole('button', { name: 'Copy 0 files' }))
     .toBeDisabled()
   expect(onPicked).not.toHaveBeenCalled()
+})
+
+it('shows how far a large drop has read, and stops when told to', async () => {
+  let stopped: AbortSignal | undefined
+  const reading = (_data: DroppedData, follow: Reading): Promise<PickRead> => {
+    stopped = follow.signal
+    follow.onProgress?.(1_200)
+    return new Promise((resolve) => {
+      follow.signal?.addEventListener('abort', () =>
+        resolve({ at: PickReadState.Empty, problem: 'Reading stopped.' })
+      )
+    })
+  }
+  await render(
+    <PickSource
+      request={request}
+      onPicked={vi.fn()}
+      onCancel={vi.fn()}
+      readDrop={reading}
+    />
+  )
+  dropOn(zone(), [picked('Big/a.txt')])
+  // A folder large enough to take a while says so while it reads, rather than
+  // looking like a page that did nothing.
+  await expect.element(page.getByText('Reading… 1,200 files')).toBeVisible()
+  await page.getByRole('button', { name: 'Stop' }).click()
+  expect(stopped?.aborted).toBe(true)
+  await expect.element(page.getByText('Reading stopped.')).toBeVisible()
+  await expect
+    .element(page.getByText('Reading… 1,200 files'))
+    .not.toBeInTheDocument()
 })

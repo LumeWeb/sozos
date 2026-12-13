@@ -3,12 +3,12 @@ import { Upload } from 'lucide-react'
 import type { PickRequest } from '@sozos/cloud'
 import { removeRoot, type LocalTree } from '@sozos/local-files'
 import { Button } from '@/components/ui/button'
-import { openPicker } from '@/lib/local-pick'
+import { openPicker, type DroppedData, type Reading } from '@/lib/local-pick'
 import {
   addToSelection,
   PickAddState,
   PickReadState,
-  readDrop,
+  readDrop as readDropInto,
   readPick,
   type Picker,
   type PickRead
@@ -67,13 +67,16 @@ export function PickSource({
   request,
   onPicked,
   onCancel,
-  pick = openPicker
+  pick = openPicker,
+  readDrop = readDropInto
 }: {
   request: PickRequest
   onPicked: (tree: LocalTree) => void
   onCancel: () => void
   /** The native picker, so a screen can be driven without one. */
   pick?: Picker
+  /** The drop reader, so a reading can be followed without a real folder. */
+  readDrop?: (data: DroppedData, reading: Reading) => Promise<PickRead>
 }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -86,6 +89,14 @@ export function PickSource({
    * replace the earlier one and its files would be copied by nobody.
    */
   const added = useRef<LocalTree | null>(null)
+  /**
+   * How many files the walk has read, or null when nothing is being read.
+   *
+   * A folder can hold enough files that reading it is visible, and reading it is the
+   * one thing here that can be abandoned without losing what already arrived.
+   */
+  const [reading, setReading] = useState<number | null>(null)
+  const stopReading = useRef<AbortController | null>(null)
 
   /** Reads a pick or a drop, then adds what arrived to the selection. */
   function take(read: PickRead) {
@@ -109,15 +120,36 @@ export function PickSource({
     take(await readPick(pick, request, folders))
   }
 
-  async function drop(event: React.DragEvent<HTMLDivElement>) {
+  async function dropped(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setDragging(false)
-    take(
-      await readDrop({
-        items: [...event.dataTransfer.items],
-        files: [...event.dataTransfer.files]
-      })
-    )
+    const stop = new AbortController()
+    stopReading.current = stop
+    setReading(0)
+    try {
+      take(
+        await readDrop(
+          {
+            items: [...event.dataTransfer.items],
+            files: [...event.dataTransfer.files]
+          },
+          {
+            signal: stop.signal,
+            onProgress: (files) => {
+              if (!stop.signal.aborted) setReading(files)
+            }
+          }
+        )
+      )
+    } finally {
+      if (stopReading.current === stop) stopReading.current = null
+      setReading(null)
+    }
+  }
+
+  /** Abandons a walk, keeping the files it had already read. */
+  function halt() {
+    stopReading.current?.abort()
   }
 
   /** Undoes one picked entry, keeping everything else that was picked. */
@@ -146,7 +178,7 @@ export function PickSource({
           setDragging(true)
         }}
         onDragLeave={() => setDragging(false)}
-        onDrop={(event) => void drop(event)}
+        onDrop={(event) => void dropped(event)}
         data-testid="pick-source"
         className={dragging ? zoneOver : zone}
       >
@@ -158,6 +190,7 @@ export function PickSource({
             <Button
               type="button"
               variant="soft"
+              disabled={reading !== null}
               onClick={() => void choose(false)}
             >
               {request.targets === 'both' ? 'Choose files' : request.label}
@@ -167,6 +200,7 @@ export function PickSource({
             <Button
               type="button"
               variant="soft"
+              disabled={reading !== null}
               onClick={() => void choose(true)}
             >
               {request.targets === 'both' ? 'Choose a folder' : request.label}
@@ -174,6 +208,23 @@ export function PickSource({
           )}
         </div>
       </div>
+
+      {reading !== null && (
+        <div className={`${row} border-accent-line bg-panel-soft`}>
+          <span className="min-w-0">
+            <b className="block truncate text-sm font-bold">
+              Reading…{' '}
+              {reading === 1 ? '1 file' : `${reading.toLocaleString()} files`}
+            </b>
+            <small className="block text-xs text-ink-faint">
+              Everything read so far is kept.
+            </small>
+          </span>
+          <Button type="button" variant="plain" size="sm" onClick={halt}>
+            Stop
+          </Button>
+        </div>
+      )}
 
       <div className="grid gap-2">
         <p className="m-0 text-caption font-extrabold tracking-kicker text-ink-faint uppercase">

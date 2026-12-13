@@ -37,6 +37,18 @@ export interface Skipped {
   readonly reason: string
 }
 
+/**
+ * How a screen follows a walk and how it stops one.
+ *
+ * A pick of a large folder takes long enough that the person needs to see it moving,
+ * and long enough that they may change their mind. Stopping keeps what arrived and
+ * names the folder it cut short.
+ */
+export interface Reading {
+  readonly onProgress?: (files: number) => void
+  readonly signal?: AbortSignal
+}
+
 export interface Walked {
   readonly files: readonly { readonly path: string; readonly file: File }[]
   readonly folders: readonly string[]
@@ -90,7 +102,8 @@ async function readDirectory(
  */
 export async function walk(
   roots: readonly EntryLike[],
-  onFile: (path: string, file: File) => void
+  onFile: (path: string, file: File) => void,
+  reading: Reading = {}
 ): Promise<Walked> {
   const files: { path: string; file: File }[] = []
   const folders = new Set<string>()
@@ -98,8 +111,11 @@ export async function walk(
   const visited = new Set<string>()
   let capped = false
 
+  const stopped = () => reading.signal?.aborted === true
+
   const take = async (entry: EntryLike, depth: number): Promise<void> => {
     const path = reviewedPath(entry.fullPath)
+    if (stopped()) return
     if (entry.isDirectory) {
       if (visited.has(path)) {
         skipped.push({
@@ -115,6 +131,15 @@ export async function walk(
       visited.add(path)
       folders.add(path)
       await readDirectory(entry, async (batch) => {
+        if (stopped()) {
+          // A folder half read is not the folder the person picked, so it is named
+          // as left rather than reported as whole.
+          skipped.push({
+            path,
+            reason: 'reading was stopped before this folder was finished'
+          })
+          return
+        }
         for (const child of batch) {
           if (files.length >= MAX_FILES) {
             // A pick larger than the cap reads what it can and says so: a tree
@@ -147,6 +172,7 @@ export async function walk(
     })
     files.push({ path, file })
     onFile(path, file)
+    reading.onProgress?.(files.length)
   }
 
   for (const root of roots) await take(root, 1)

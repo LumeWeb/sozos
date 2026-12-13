@@ -22,7 +22,8 @@ import {
   pickedPath,
   walk,
   type EntryLike,
-  type PickedFile
+  type PickedFile,
+  type Reading
 } from './walk'
 
 const log = getLogger(['sozos', 'local'])
@@ -265,13 +266,16 @@ export function treeOfPicked(files: readonly PickedFile[]): LocalTree {
   return tree
 }
 
-/** Walks a drop into the same shape. */
+/** Walks a drop into the same shape, reporting what it has read as it goes. */
 export async function treeOfEntries(
-  roots: readonly EntryLike[]
+  roots: readonly EntryLike[],
+  reading: Reading = {}
 ): Promise<LocalTree> {
   const tree = emptyTree()
-  const walked = await walk(roots, (path, file) =>
-    addFile(tree, path, file as PickedFile)
+  const walked = await walk(
+    roots,
+    (path, file) => addFile(tree, path, file as PickedFile),
+    reading
   )
   for (const folder of walked.folders) addFolder(tree, folder)
   if (walked.skipped.length > 0)
@@ -310,4 +314,4 @@ export {
   removeRoot,
   type LocalTree
 } from './tree'
-export type { EntryLike } from './walk'
+export type { EntryLike, Reading } from './walk'
