@@ -26,6 +26,8 @@ import {
 import { Decision } from '@sozos/contracts'
 import { ChoiceTone, type ReviewChoices } from './choices'
 import { ROWS_PER_PAGE } from './rows'
+import { conflictCsv } from './conflict-csv'
+import { downloadFile } from '@/lib/download-file'
 
 /** The words a folder's own answer carries. */
 const GROUP_WORD: Record<DirectoryAnswer | 'open', string> = {
@@ -144,8 +146,25 @@ export function DecisionList({
           destination confirms them again.
         </p>
       )}
-      {actions.length > 0 && (
+      {(rows.length > 0 || actions.length > 0) && (
         <div className="mt-3 flex flex-wrap gap-2.75">
+          {rows.length > 0 && (
+            // A list this long is read in a spreadsheet, or it is not read: the
+            // export is the same list with the answer each path holds.
+            <Button
+              variant="plain"
+              size="sm"
+              onClick={() =>
+                downloadFile(
+                  'sozos-conflicts.csv',
+                  conflictCsv(rows, choices),
+                  'text/csv'
+                )
+              }
+            >
+              Download the list ({rows.length})
+            </Button>
+          )}
           {actions.map((action) => (
             <Button
               key={bulkActionKey(action)}

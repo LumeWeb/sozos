@@ -505,3 +505,31 @@ it('answers nothing when the replace question was already dismissed', () => {
     paths: ['/Photos/a.jpg']
   })
 })
+
+it('hands the whole conflict list over as a file', async () => {
+  const hrefs: string[] = []
+  const create = vi
+    .spyOn(URL, 'createObjectURL')
+    .mockImplementation(() => 'blob:conflicts')
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      hrefs.push(`${this.download}`)
+    })
+  await render(
+    <DecisionList
+      choices={choices({ unresolved: ['/Photos/a.jpg', '/Photos/b.jpg'] })}
+      existingCount={2}
+      unobstructedCount={0}
+      paused={false}
+    />
+  )
+  await userEvent.click(
+    page.getByRole('button', { name: 'Download the list (2)' })
+  )
+  // The page shows a folder summary; the file is what a person checks the summary
+  // against, so the press produces one.
+  expect(hrefs).toEqual(['sozos-conflicts.csv'])
+  create.mockRestore()
+  click.mockRestore()
+})
