@@ -13,17 +13,24 @@ import type { Inventory } from './use-destination-inventory'
 export function ReviewNotices({
   bindingError,
   inventory,
-  onRetry
+  onRetry,
+  onPrepare
 }: {
   bindingError: string | null
   inventory: Inventory
+  /** Asks the destination for another check of what it already holds. */
   onRetry: () => void
+  /** Asks for the review to be prepared again, from the same selection. */
+  onPrepare: () => void
 }) {
   return (
     <>
       {bindingError && (
         <Alert variant="note" role="alert">
           <p>Review couldn’t be prepared: {bindingError}</p>
+          <Button variant="outline" size="sm" onClick={onPrepare}>
+            Try again
+          </Button>
         </Alert>
       )}
       {inventory.state === InventoryState.Error && (

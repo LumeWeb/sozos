@@ -154,6 +154,13 @@ export function ReviewDialog({
     ask()
   }, [isResuming, ask])
 
+  // Asking again clears the refusal first, so the screen says it is preparing rather
+  // than leaving the last reason up while a new answer is on its way.
+  const askAgain = useCallback(() => {
+    setAnswer(null)
+    ask()
+  }, [ask])
+
   // The same press that asks the destination for another check asks the account
   // again: a person who freed the space the refusal named would otherwise stay
   // refused until the review remounted.
@@ -279,6 +286,7 @@ export function ReviewDialog({
               bindingError={bindingError}
               inventory={inventory}
               onRetry={() => setInspectionVersion((version) => version + 1)}
+              onPrepare={askAgain}
             />
 
             {migrationPlan && (
