@@ -294,6 +294,24 @@ export function partlyRefused(id: string): ByteCheckpoint {
   return partial
 }
 
+/** A run that copied what it could and ended: one file landed, one was never read. */
+export function refusedRun(id: string): ByteCheckpoint {
+  const run = partlyRefused(id)
+  run.status = ExecutionStatus.CompletedWithErrors
+  run.plan.items = run.plan.items.slice(0, 2)
+  run.plan.itemCount = 2
+  // The total is what a run sends, and the refused file sends nothing.
+  run.plan.totalSize = 10
+  run.progress = {
+    ...run.progress,
+    completedCount: 1,
+    skippedCount: 1,
+    pendingCount: 0,
+    totalBytes: 10
+  }
+  return run
+}
+
 export function neverStarted(id: string) {
   const item = structuredClone(checkpoint('template').plan.items[0]!)
   item.id = id

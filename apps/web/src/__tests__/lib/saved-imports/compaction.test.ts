@@ -23,6 +23,7 @@ import {
   checkpoint,
   imageCheckpoint,
   refusedReview,
+  refusedRun,
   partlyFinished,
   previewOf,
   recording,
@@ -308,6 +309,57 @@ it('compacts a finished review whose every file the source would not open', asyn
     expect(
       (await storage.getKeys()).some((k) => k === headerKey('refused'))
     ).toBe(false)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('compacts a run that copied what it could and ended', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, refusedRun('refused-run'))
+    // The engine ended the run with one file the source would not read. Nothing is
+    // owed, so the record is what a pass may collect — and the file that landed keeps
+    // its confirmation.
+    expect(await compactFinishedImports(storage)).toEqual([])
+    const keys = await storage.getKeys()
+    expect(keys).not.toContain(headerKey('refused-run'))
+    expect(keys.filter((key) => key.startsWith('confirmed:'))).toHaveLength(1)
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('keeps a run that ended with a file nobody can vouch for', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    const uncertain = refusedRun('uncertain-run')
+    // The same status, but one file failed at the destination: the item check is what
+    // separates a settled run from one that needs checking.
+    uncertain.plan.items[1] = {
+      ...uncertain.plan.items[1]!,
+      state: ItemState.Failed,
+      outcome: {
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.destinationRejected
+      },
+      retryable: false
+    }
+    // A failed file is in the plan's total: it was a file the run meant to send.
+    uncertain.plan.totalSize = 20
+    uncertain.progress = {
+      ...uncertain.progress,
+      failedCount: 1,
+      skippedCount: 0,
+      totalBytes: 20
+    }
+    await writeFixture(storage, uncertain)
+    expect(await compactFinishedImports(storage)).toEqual(['uncertain-run'])
+    expect(await storage.hasItem(headerKey('uncertain-run'))).toBe(true)
   } finally {
     restore()
     await storage.dispose()

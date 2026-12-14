@@ -55,8 +55,15 @@ export async function terminal(
 ): Promise<boolean> {
   // Asked of any record: a copy this screen cannot resume is still finished or
   // unfinished, and a finished one is a record every pass may compact.
+  //
+  // `CompletedWithErrors` is the engine saying the run ended without every file
+  // landing, and the item check below is what says whether anything is still owed: a
+  // failed, unknown, or unanswered file breaks it, while a file the source would not
+  // read does not. Reading that status as unfinished offered a cancel over an import
+  // with nothing left to cancel and kept the record forever.
   return (
     (checkpoint.status === ExecutionStatus.Completed ||
+      checkpoint.status === ExecutionStatus.CompletedWithErrors ||
       (await isFinishedReview(storage, checkpoint))) &&
     // A finished record is one where every file landed or was settled by the review
     // itself: the collision a person chose and the file the source would not open.
