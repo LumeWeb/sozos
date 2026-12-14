@@ -6,6 +6,7 @@ import { assertSiaMetadataDraft, encodeFileMetadata } from './metadata'
 import {
   checkSourceSize,
   countedSource,
+  createWritePool,
   OPTIMAL_DATA_BYTES,
   SECTOR_BYTES
 } from '@lumeweb/sia-upload-pool'
@@ -21,6 +22,18 @@ import {
   type SendingProgress
 } from '@sozos/contracts'
 import { destinationAccountOf } from './account'
+
+/** Objects being recorded and pinned together. See `pinPermit`. */
+const PIN_PERMITS = 4
+
+/**
+ * What a refusal with nothing to say is called.
+ *
+ * A port that rejects with no value still refused the write, and the reason it gives
+ * is what a screen shows; `undefined` is not a reason.
+ */
+const REFUSED_WITHOUT_A_REASON =
+  'The destination refused this file without saying why'
 
 interface WritableObject {
   id(): string
@@ -346,15 +359,59 @@ export function createPackedWriter<Object extends WritableObject>(
     }
   }
 
-  async function complete(
+  /**
+   * How many objects may be recorded and pinned at once.
+   *
+   * A pin is two requests to the indexer per object and holds no bytes, so this is
+   * a request count rather than a memory budget: the same four the upload pool runs
+   * its own pins at, so the destination sees one figure for this work however it is
+   * reached.
+   */
+  const pinPermit = createWritePool(() => PIN_PERMITS)
+
+  /**
+   * Records and pins one object, and answers how long that took.
+   *
+   * The two requests are the same whether the object came from a group or from a
+   * copy of one file, so the permit is taken here rather than around a group's
+   * tail: a limit that only covered groups would let single-file copies ask the
+   * indexer past it. The milliseconds are measured inside the permit, so a wait for
+   * one does not read as time the destination spent.
+   */
+  async function record(
     object: Object,
     metadata: PackedMetadataDraft,
     contentHash: `sha256:${string}`
-  ): Promise<void> {
-    const completed = encodeFileMetadata({ ...metadata, hash: contentHash })
-    object.updateMetadata(Buffer.from(completed))
-    await sdk.updateObjectMetadata(object)
-    await sdk.pinObject(object)
+  ): Promise<
+    { ok: true; pinMs: number } | { ok: false; pinMs: number; failure: unknown }
+  > {
+    return pinPermit(async () => {
+      const started = clock()
+      try {
+        const completed = encodeFileMetadata({ ...metadata, hash: contentHash })
+        object.updateMetadata(Buffer.from(completed))
+        await sdk.updateObjectMetadata(object)
+        await sdk.pinObject(object)
+        return { ok: true, pinMs: since(started) }
+      } catch (failure) {
+        // A refused pin still spent its time, and a run whose pins time out is the
+        // run whose indexer time is worth reporting. `ok` is what says it was
+        // refused: a port may reject with no value at all, and that value is what a
+        // clean run has for a reason.
+        // Told, not merely thrown: `new Error()` and an empty string are reasons
+        // with nothing in them, and a blank reason is what a screen shows as nothing
+        // at all.
+        const said =
+          failure !== undefined &&
+          failure !== null &&
+          messageOf(failure).trim() !== ''
+        return {
+          ok: false,
+          pinMs: since(started),
+          failure: said ? failure : new Error(REFUSED_WITHOUT_A_REASON)
+        }
+      }
+    })
   }
 
   // Wall-clock per step, measured where the work happens. Rounded to whole
@@ -436,9 +493,18 @@ export function createPackedWriter<Object extends WritableObject>(
           )
         const contentHash = source.digest()
         commits.onCommitted?.()
-        const pinStart = clock()
-        await complete(object, snapshot, contentHash)
-        const pinMs = since(pinStart)
+        const pinned = await record(object, snapshot, contentHash)
+        // The object exists and is sealed, so a refusal keeps the id it was given and
+        // the time the attempt took; only the record and the pin are missing.
+        if (!pinned.ok)
+          return {
+            success: false,
+            retryable: false,
+            acknowledgedObjectIds: ids,
+            timings: { addMs, sealMs, pinMs: pinned.pinMs },
+            error: messageOf(pinned.failure)
+          }
+        const pinMs = pinned.pinMs
         return {
           success: true,
           objectId: ids[0]!,
@@ -501,6 +567,21 @@ export function createPackedWriter<Object extends WritableObject>(
           }
         }
       }
+      /**
+       * The outcome for one write, or a loud failure when there is none.
+       *
+       * Every path in this group decides its index, so a missing one is a defect in
+       * this function rather than a fact about the destination. Reported as a thrown
+       * failure, which the caller turns into an uncertain block: the same answer a
+       * commit that cannot say what it wrote gets.
+       */
+      const undecided = (index: number): PackedWriteResult => {
+        const result = outcomes[index]
+        if (result) return result
+        throw new Error(
+          `Sia Storage decided no outcome for ${writes[index]?.metadata.id ?? 'a file'}`
+        )
+      }
       // A refused admission never began, so nothing was sent. Anything else that
       // escapes from here has no declared contract, so it stays uncertain.
       const refuse = (error: unknown): PackedWriteResult =>
@@ -536,7 +617,7 @@ export function createPackedWriter<Object extends WritableObject>(
             })
           else pending.push(index)
         }
-        if (!pending.length) return writes.map((_, index) => outcomes[index]!)
+        if (!pending.length) return writes.map((_, index) => undecided(index))
 
         /**
          * Gives up on the group before a commit point.
@@ -571,7 +652,7 @@ export function createPackedWriter<Object extends WritableObject>(
             // oxlint-disable-next-line no-await-in-loop
             await write.data.cancel(error).catch(() => {})
           }
-          return writes.map((_, index) => outcomes[index]!)
+          return writes.map((_, index) => undecided(index))
         }
 
         const payload = pending.reduce(
@@ -665,7 +746,7 @@ export function createPackedWriter<Object extends WritableObject>(
           // Nothing was accepted, so there is nothing to seal: every item
           // already has its own refusal and no commit exists to fail.
           if (!accepted.length)
-            return writes.map((_, index) => outcomes[index]!)
+            return writes.map((_, index) => undecided(index))
           // The commit is credited with what the upload took, not with what the
           // group was asked to take.
           commit?.move(carried)
@@ -690,33 +771,63 @@ export function createPackedWriter<Object extends WritableObject>(
               `Expected ${accepted.length} packed objects, received ${originals.length}`
             )
           commits.onCommitted?.()
-          for (const [position, entry] of accepted.entries()) {
+          // The tail is per object: two round trips to the indexer to record the
+          // file and pin it. Nothing about it is width-bound, so it runs at the
+          // count `@lumeweb/sia-upload-pool` runs its own pins at rather than one
+          // after another, and a library of small files pays its latency four ways
+          // instead of every time.
+          const pinning = accepted.map((entry, position) => {
             const object = originals[position]!
-            const { index, source } = entry
-            const contentHash = source.digest()
-            const pinStart = clock()
-            try {
-              // oxlint-disable-next-line no-await-in-loop
-              await complete(object, writes[index]!.metadata, contentHash)
-              decided(index, {
-                success: true,
-                objectId: object.id(),
-                contentHash,
-                timings: { pinMs: since(pinStart) }
-              })
-            } catch (error) {
-              // The object exists and is sealed; only its metadata or pin failed.
-              // Record the ID so nobody can mistake this for a write that never
-              // happened.
-              decided(index, {
-                success: false,
-                retryable: false,
-                acknowledgedObjectIds: [object.id()],
-                timings: { pinMs: since(pinStart) },
-                error: messageOf(error)
-              })
-            }
-          }
+            return (async () => {
+              const { index, source } = entry
+              // The object is named once, and the name it gave is what a failure
+              // reports: asking again inside the refusal would let a handle that
+              // cannot name itself leave this index without an answer at all.
+              let objectId: string | undefined
+              try {
+                objectId = object.id()
+                const contentHash = source.digest()
+                const pinned = await record(
+                  object,
+                  writes[index]!.metadata,
+                  contentHash
+                )
+                const timings = { pinMs: pinned.pinMs }
+                if (!pinned.ok)
+                  // The object exists and is sealed; only its metadata or pin
+                  // failed. Record the ID so nobody can mistake this for a write
+                  // that never happened, and the time the attempt took.
+                  decided(index, {
+                    success: false,
+                    retryable: false,
+                    acknowledgedObjectIds: objectId ? [objectId] : [],
+                    timings,
+                    error: messageOf(pinned.failure)
+                  })
+                else
+                  decided(index, {
+                    success: true,
+                    objectId,
+                    contentHash,
+                    timings
+                  })
+              } catch (error) {
+                // Nothing reached a pin, so there is no pin time to report.
+                decided(index, {
+                  success: false,
+                  retryable: false,
+                  acknowledgedObjectIds: objectId ? [objectId] : [],
+                  error: messageOf(error)
+                })
+              }
+            })()
+          })
+          // `allSettled` rather than `all`: every task decides its own index on both
+          // of its paths, so nothing is expected to reject, and one that did must not
+          // take the other objects' answers with it. The list is checked below, which
+          // is what turns a task that decided nothing into a failure rather than a
+          // silent hole.
+          await Promise.allSettled(pinning)
         } finally {
           if (!committed) {
             try {
@@ -733,7 +844,7 @@ export function createPackedWriter<Object extends WritableObject>(
           uploads.delete(upload)
           commit?.end()
         }
-        return writes.map((_, index) => outcomes[index]!)
+        return writes.map((_, index) => undecided(index))
       } catch (error) {
         // Nothing reached a commit point: refusing the group as a whole is the
         // only answer the SDK supports, so no per-object outcome is invented. Every source
