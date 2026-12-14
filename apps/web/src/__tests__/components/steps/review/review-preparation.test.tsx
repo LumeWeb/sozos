@@ -435,3 +435,30 @@ it('asks for the review again after a preparation failure', async () => {
     .element(page.getByText(/Review couldn’t be prepared/))
     .not.toBeInTheDocument()
 })
+
+it('clears the refusal before asking for the review again', async () => {
+  const second = deferred<EndpointBinding>()
+  const descriptor = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('network error'))
+    .mockImplementation(() => second.promise)
+  await setup(false, descriptor, true)
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared: network error/))
+    .toBeVisible()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  // The refusal describes the ask that failed. While the new one is running it is
+  // stale, and a screen that keeps it up says the retry did nothing.
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared/))
+    .not.toBeInTheDocument()
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-slot="review-activity"]')
+    ).not.toBeNull()
+  )
+  await act(async () => {
+    second.resolve(destination)
+  })
+  await vi.waitFor(() => expect(context.migrationPlan).not.toBeNull())
+})
