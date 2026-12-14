@@ -207,6 +207,10 @@ async function mapBounded<T, R>(
       const index = next++
       if (index >= entries.length) return
       try {
+        // The next entry is taken only once this one settles, which is what makes the
+        // limit a limit: awaiting every entry together is the shape that opens one
+        // stream per file and exhausts the browser's handles.
+        // oxlint-disable-next-line no-await-in-loop -- bounded concurrency runs one entry per worker at a time
         results[index] = await work(entries[index]!)
       } catch (cause) {
         stopped = true
