@@ -12,6 +12,7 @@ import {
   type ByteSize,
   type ByteTransferPlan,
   type TransferCheckpoint,
+  NOT_COMMITTED,
   OUTCOME
 } from '@sozos/contracts'
 
@@ -233,6 +234,82 @@ export function unstarted(id: string): ByteCheckpoint {
   draft.plan.items[0]!.state = ItemState.Pending
   delete draft.plan.items[0]!.outcome
   return draft
+}
+
+/** A finished review whose only selected file the source would not open. */
+export function refusedReview(id: string): ByteCheckpoint {
+  const refused = checkpoint(id)
+  const item = refused.plan.items[0]!
+  refused.status = ExecutionStatus.Ready
+  refused.plan.items = [
+    {
+      ...item,
+      state: ItemState.Skipped,
+      retryCount: 0,
+      outcome: {
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.sourceReadFailed
+      },
+      error: 'The source would not read this file'
+    }
+  ]
+  refused.plan.totalSize = 0
+  refused.plan.itemCount = 1
+  refused.lastCompletedIndex = -1
+  refused.progress = {
+    completedCount: 0,
+    failedCount: 0,
+    skippedCount: 1,
+    pendingCount: 0,
+    unknownCount: 0,
+    bytesTransferred: 0,
+    totalBytes: 0,
+    transferRate: 0
+  }
+  return refused
+}
+
+/** A stopped import of three files, one of which the source would not open. */
+export function partlyRefused(id: string): ByteCheckpoint {
+  const partial = partlyFinished(id)
+  const refused = partial.plan.items[1]!
+  partial.plan.items[1] = {
+    ...refused,
+    state: ItemState.Skipped,
+    outcome: {
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.sourceReadFailed
+    },
+    error: 'The source would not read this file'
+  }
+  partial.plan.totalSize = 20
+  partial.progress = {
+    ...partial.progress,
+    completedCount: 1,
+    skippedCount: 1,
+    pendingCount: 1,
+    bytesTransferred: 10,
+    totalBytes: 20
+  }
+  return partial
+}
+
+/** A run that copied what it could and ended: one file landed, one was never read. */
+export function refusedRun(id: string): ByteCheckpoint {
+  const run = partlyRefused(id)
+  run.status = ExecutionStatus.CompletedWithErrors
+  run.plan.items = run.plan.items.slice(0, 2)
+  run.plan.itemCount = 2
+  // The total is what a run sends, and the refused file sends nothing.
+  run.plan.totalSize = 10
+  run.progress = {
+    ...run.progress,
+    completedCount: 1,
+    skippedCount: 1,
+    pendingCount: 0,
+    totalBytes: 10
+  }
+  return run
 }
 
 export function neverStarted(id: string) {

@@ -171,6 +171,33 @@ export function isCollisionSkip(item: TransferItemBase): boolean {
     item.outcome.reason === NOT_COMMITTED.collisionSkipped
   )
 }
+/**
+ * Whether the source would not open this file while the review was prepared.
+ *
+ * The item is skipped, not failed: nothing about it is the destination's problem, and
+ * no run will ask the source for it again. Recording it as an item rather than beside
+ * the plan is what keeps `items` the selection a person made — the counts, the start
+ * check, the finish question and the saved-import list all read one list.
+ */
+export function isSourceReadFailure(item: TransferItemBase): boolean {
+  return (
+    item.state === ItemState.Skipped &&
+    item.outcome?.kind === OUTCOME.knownNotCommitted &&
+    item.outcome.reason === NOT_COMMITTED.sourceReadFailed
+  )
+}
+
+/**
+ * Whether a skip settles the item, whichever reason produced it.
+ *
+ * A collision the person chose and a file the source would not read are both settled:
+ * neither is a decision the review still owes, and a run has nothing to do for either.
+ * A skip that also claims an attempt settles nothing — something was tried and its
+ * outcome is what the record would have to describe.
+ */
+export function isSettledSkip(item: TransferItemBase): boolean {
+  return !item.attemptId && (isCollisionSkip(item) || isSourceReadFailure(item))
+}
 
 /**
  * What a destination confirmed about one write: the metadata identity it assigned

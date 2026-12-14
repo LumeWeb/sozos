@@ -20,7 +20,8 @@ import {
   type TransferItem,
   type TransferPlan,
   type TransferCheckpoint,
-  NOT_COMMITTED
+  isSettledSkip,
+  isSourceReadFailure
 } from '@sozos/contracts'
 import { count, planId, text } from './shape'
 const common = [
@@ -315,9 +316,14 @@ function byteShape(value: unknown): value is ByteTransferPlan {
       return false
   }
   const items = value.items as FileTransferItem[]
+  // The total is what a run will send, so it adds up the files it can read. A file the
+  // source would not open stays in the plan as a settled skip and contributes no bytes.
   if (
-    items.reduce((total, item) => total + item.selection.file.size, 0) !==
-    value.totalSize
+    items.reduce(
+      (total, item) =>
+        isSourceReadFailure(item) ? total : total + item.selection.file.size,
+      0
+    ) !== value.totalSize
   )
     return false
   const paths = new Set<string>()
@@ -488,18 +494,14 @@ export function parseTransferCheckpoint(
     (cp.status === ExecutionStatus.CompletedWithErrors &&
       (!terminal || committed.length === items.length)) ||
     (cp.status === ExecutionStatus.NeedsReconciliation && !unknown) ||
+    // A record waiting to run holds untouched files, and the two skips the review
+    // itself settled: a collision the person chose and a file the source would not
+    // open. Nothing has been attempted for either, so neither needs a resume.
     (cp.status === ExecutionStatus.Ready &&
       items.some(
         (i) =>
           i.state !== State.Pending &&
-          !(
-            i.state === State.Skipped &&
-            i.outcome?.kind === OUTCOME.knownNotCommitted &&
-            i.outcome.reason === NOT_COMMITTED.collisionSkipped &&
-            i.attemptId === undefined &&
-            i.receipt === undefined &&
-            i.retryCount === 0
-          )
+          !(isSettledSkip(i) && i.receipt === undefined && i.retryCount === 0)
       ))
   )
     throw new Error('Inconsistent transfer status or progress')

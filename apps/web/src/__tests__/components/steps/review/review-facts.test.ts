@@ -84,9 +84,48 @@ it('has nothing to say before a plan exists', () => {
     collided: 0,
     completed: 0,
     skipped: 0,
+    unreadable: 0,
+    unreadablePaths: [],
     blocked: 0,
     settled: false
   })
+})
+
+it('counts a file the source would not read as settled, and names it', () => {
+  const facts = reviewFacts(
+    plan([
+      item('copy'),
+      item('gone', ItemState.Skipped, {
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.sourceReadFailed
+      })
+    ]),
+    []
+  )
+  // The file is settled, not blocked: nobody can do anything about it from this
+  // screen, and counting it as blocked would disable the press for a review of the
+  // one file that can be copied.
+  expect(facts.unreadable).toBe(1)
+  expect(facts.unreadablePaths).toEqual(['/gone'])
+  expect(facts.blocked).toBe(0)
+  expect(facts.skipped).toBe(0)
+  expect(facts.runnable).toHaveLength(1)
+  expect(facts.settled).toBe(false)
+})
+
+it('settles a review whose every file the source would not read', () => {
+  const facts = reviewFacts(
+    plan([
+      item('gone', ItemState.Skipped, {
+        kind: OUTCOME.knownNotCommitted,
+        reason: NOT_COMMITTED.sourceReadFailed
+      })
+    ]),
+    []
+  )
+  expect(facts.runnable).toHaveLength(0)
+  expect(facts.unreadable).toBe(1)
+  expect(facts.settled).toBe(true)
 })
 
 it('counts a fresh plan as all runnable and nothing settled', () => {
@@ -131,6 +170,8 @@ it('calls a review with nothing left to copy settled', () => {
 })
 
 it('does not count an item skipped for another reason as settled work', () => {
+  // A skip that leaves the item open — the review has to ask again — is work nobody
+  // can start, which is what blocked means.
   const facts = reviewFacts(
     plan([
       item('done', ItemState.Completed),

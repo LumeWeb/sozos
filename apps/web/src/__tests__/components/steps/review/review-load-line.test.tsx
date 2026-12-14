@@ -129,7 +129,9 @@ it('says it is reading on its own first load, not only on a press', async () => 
   await vi.waitFor(() =>
     expect(document.querySelector('[data-slot="review-activity"]')).toBeNull()
   )
+  // Nothing here can be copied — the source returns no bytes for the only selected
+  // file — so the review's press is the one that closes it, not the one that starts.
   await expect
-    .element(page.getByRole('button', { name: /^Start import/ }))
+    .element(page.getByRole('button', { name: 'Finish review' }))
     .toBeVisible()
 })

@@ -18,6 +18,8 @@ export interface ImportCounts {
   version: number
   /** Files a person chose to leave alone. */
   skip: number
+  /** Files the source would not open, which no run asks for again. */
+  unreadable: number
   /** Conflicts nobody has answered yet; a run cannot start over these. */
   unanswered: number
   /** Files nothing can copy without somebody checking them. */
@@ -40,6 +42,8 @@ export function countSentence(counts: ImportCounts): string {
   if (counts.version > 0)
     parts.push(`${counts.version.toLocaleString()} as new versions`)
   if (counts.skip > 0) parts.push(`${counts.skip.toLocaleString()} to skip`)
+  if (counts.unreadable > 0)
+    parts.push(`${counts.unreadable.toLocaleString()} couldn’t be read`)
   if (counts.unanswered > 0)
     parts.push(`${counts.unanswered.toLocaleString()} need an answer`)
   if (counts.failed > 0) parts.push(`${counts.failed.toLocaleString()} failed`)
@@ -55,6 +59,7 @@ export function counted(counts: ImportCounts): number {
     counts.replace +
     counts.version +
     counts.skip +
+    counts.unreadable +
     counts.unanswered +
     counts.failed +
     counts.completed
@@ -90,6 +95,7 @@ export function importCounts(
     replace,
     version,
     skip: facts.skipped,
+    unreadable: facts.unreadable,
     unanswered,
     failed: facts.blocked,
     completed: facts.completed

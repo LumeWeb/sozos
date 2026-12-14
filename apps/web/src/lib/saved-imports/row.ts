@@ -2,6 +2,7 @@ import { getLogger } from '@logtape/logtape'
 import type { Storage } from 'unstorage'
 import {
   ItemState,
+  isSourceReadFailure,
   messageOf,
   type ByteTransferPlan,
   type TransferCheckpoint
@@ -103,6 +104,8 @@ export type SavedImportRow = {
   source: string | null
   fileCount: number | null
   confirmed: number
+  /** Files in the selection the source would not open. */
+  unreadable: number
   /** Files this screen resumes, objects the destination keeps, or nothing readable. */
   holds: Holds | null
   progress: SavedImportProgress | null
@@ -128,6 +131,7 @@ function objectRow(id: string, finished: boolean): SavedImportRow {
     source: null,
     fileCount: null,
     confirmed: 0,
+    unreadable: 0,
     holds: HOLDS.Objects,
     progress: finished ? PROGRESS.Complete : PROGRESS.Stopped,
     removal: { kind: RemovalAction.Discard },
@@ -154,6 +158,7 @@ function unreadableRow(
     source: null,
     fileCount: null,
     confirmed: 0,
+    unreadable: 0,
     holds: null,
     progress: null,
     removal,
@@ -264,6 +269,7 @@ async function fileRow(
     confirmed: checkpoint.plan.items.filter(
       (item) => itemOutcome(item) === 'committed'
     ).length,
+    unreadable: checkpoint.plan.items.filter(isSourceReadFailure).length,
     holds: HOLDS.Files,
     progress,
     removal: removalFor(judgement),

@@ -16,6 +16,8 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 import {
   checkpoint,
   partlyFinished,
+  partlyRefused,
+  refusedRun,
   previewOf,
   previewStoredAs,
   recording,
@@ -240,11 +242,15 @@ it('reads each preview record once for a whole listing', async () => {
   try {
     await writeFixture(storage, checkpoint('first'))
     await writeFixture(storage, checkpoint('second'))
-    for (const id of ['child-a', 'child-b'])
-      await writeFixture(
-        previewStorage(storage),
-        previewOf('first', checkpoint('first'), id)
+    // Two records about different items, so they land together rather than in turn.
+    await Promise.all(
+      ['child-a', 'child-b'].map((id) =>
+        writeFixture(
+          previewStorage(storage),
+          previewOf('first', checkpoint('first'), id)
+        )
       )
+    )
     const previewReads: string[] = []
     const counted = new Proxy(storage, {
       get(object, key, receiver) {
@@ -531,4 +537,44 @@ it('refuses the list when the store cannot name what it holds', async () => {
     }
   })
   await expect(listSavedImports(failing)).rejects.toThrow(/the store went away/)
+})
+
+it('says how many of a stopped import’s files the source would not open', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, partlyRefused('refused'))
+    const row = (await listSavedImports(storage))[0]!
+    // The refused file was chosen and stays part of the selection, so the count is
+    // three and the row separates what landed from what nothing could copy.
+    expect(row).toMatchObject({
+      fileCount: 3,
+      confirmed: 1,
+      unreadable: 1,
+      progress: 'stopped'
+    })
+  } finally {
+    restore()
+  }
+})
+
+it('calls a run that copied what it could finished, not stopped', async () => {
+  // The run ended: one file landed, one the source would not read, nothing left to do.
+  // A status of CompletedWithErrors is how the engine says the run ended without every
+  // file landing, and the row's job is to say whether anything is still owed.
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, refusedRun('refused-run'))
+    const row = (await listSavedImports(storage))[0]!
+    expect(row).toMatchObject({
+      fileCount: 2,
+      confirmed: 1,
+      unreadable: 1,
+      progress: 'complete',
+      canResume: false
+    })
+  } finally {
+    restore()
+  }
 })

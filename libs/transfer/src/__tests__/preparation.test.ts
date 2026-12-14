@@ -3,6 +3,7 @@ import {
   ItemState,
   ExecutionStatus,
   OUTCOME,
+  NOT_COMMITTED,
   SelectionKind
 } from '@sozos/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -11,7 +12,11 @@ import memoryDriver from 'unstorage/drivers/memory'
 import { readStoredCheckpoint } from '@sozos/persist'
 import type { FileResource, EndpointBinding } from '@sozos/contracts'
 import type { ReferenceCopyClient } from '@sozos/contracts'
-import { INSPECTION_READS, TransferCoordinator } from '../transfer-coordinator'
+import {
+  INSPECTION_READS,
+  REFUSAL_RUN,
+  TransferCoordinator
+} from '../transfer-coordinator'
 import type { FileReader, FileWriter } from '@sozos/contracts'
 import { createTestLease } from './test-lease'
 const stores: Storage[] = []
@@ -599,42 +604,162 @@ it('inspects a large selection a few files at a time', async () => {
   expect(peak).toBeGreaterThan(1)
 })
 
-it('stops inspecting once one file has failed the review', async () => {
-  const f = fixture()
-  const files = Array.from({ length: 200 }, (_, index) => ({
+function selection(
+  f: ReturnType<typeof fixture>,
+  length: number
+): FileResource[] {
+  return Array.from({ length }, (_, index) => ({
     ...f.file,
     id: `file-${index}`,
     name: `file-${index}.bin`,
     path: `/Folder/file-${index}.bin`
   }))
-  let started = 0
-  const plan = f.jobs.prepareBytes(
+}
+
+/** The review's own inspection, refusing exactly the files it is handed. */
+function refusing(refuse: (file: FileResource) => boolean) {
+  return async (file: FileResource) => {
+    if (refuse(file)) throw new TypeError('The source returned no bytes')
+    return {
+      name: file.name,
+      type: 'application/octet-stream',
+      size: file.size,
+      directory: '/Folder',
+      createdAt: 7,
+      updatedAt: 7,
+      typeBasis: 'reported' as const,
+      timeBasis: 'source' as const
+    }
+  }
+}
+
+it('keeps a file the source would not open as a skipped item and reviews the rest', async () => {
+  const f = fixture()
+  const files = selection(f, 3)
+  const project = vi.fn(refusing((file) => file.id === 'file-1'))
+  const plan = await f.jobs.prepareBytes(
     f.source,
     f.target,
     files,
     'chosen',
-    async (file) => {
-      started += 1
-      if (file.id === 'file-0') {
-        await Promise.resolve()
-        throw new TypeError('network error')
-      }
-      return {
-        name: file.name,
-        type: 'application/octet-stream',
-        size: file.size,
-        directory: '/Folder',
-        createdAt: 7,
-        updatedAt: 7,
-        typeBasis: 'reported' as const,
-        timeBasis: 'source' as const
-      }
+    project
+  )
+  // The plan is the selection: the file the source would not read is still one of
+  // the three, recorded as settled, so every count that reads items reads 3.
+  expect(plan.itemCount).toBe(3)
+  expect(plan.items.map((item) => item.state)).toEqual([
+    ItemState.Pending,
+    ItemState.Skipped,
+    ItemState.Pending
+  ])
+  expect(plan.items[1]).toMatchObject({
+    outcome: {
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.sourceReadFailed
+    },
+    error: 'The source returned no bytes'
+  })
+  expect(plan.items[1]!.selection).not.toHaveProperty('output')
+  // What a run will send is the two files it can read, so a bar that counted the
+  // third would promise progress nothing can make.
+  expect(plan.totalSize).toBe(f.file.size * 2)
+  const saved = (await readStoredCheckpoint(f.storage, plan.id))!
+  expect(saved.plan.items).toHaveLength(3)
+  expect(saved.plan.items[1]).toMatchObject({
+    state: ItemState.Skipped,
+    outcome: { reason: NOT_COMMITTED.sourceReadFailed }
+  })
+})
+
+it('records a refusal with no message at all as a file it would not read', async () => {
+  const f = fixture()
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    selection(f, 1),
+    'chosen',
+    async () => {
+      throw new Error('')
     }
   )
-  await expect(plan).rejects.toThrow(/network error/i)
-  const told = started
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  // A failed inspection ends the review. Once the caller has been told, every read
-  // started after that is a stream the source opens for a plan nobody will see.
-  expect(started).toBe(told)
+  expect(plan.items[0]).toMatchObject({
+    error: 'The source would not read this file'
+  })
+})
+
+it('finishes a review whose every file the source would not read', async () => {
+  const f = fixture()
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    selection(f, 2),
+    'chosen',
+    refusing(() => true)
+  )
+  expect(plan.items.every((item) => item.state === ItemState.Skipped)).toBe(
+    true
+  )
+  await f.jobs.finishWithoutWrites(plan)
+  expect(await f.storage.getItem(`review-finished:${plan.id}`)).toEqual({
+    version: 1,
+    jobId: plan.id
+  })
+})
+
+it('does not review a cancellation as a folder of unreadable files', async () => {
+  const f = fixture()
+  const controller = new AbortController()
+  const reason = new Error('Review superseded')
+  const plan = f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    selection(f, 4),
+    'chosen',
+    async () => {
+      controller.abort(reason)
+      throw new TypeError('The source returned no bytes')
+    },
+    controller.signal
+  )
+  await expect(plan).rejects.toThrow(reason)
+  // A superseded review saves nothing: the record would be an import for a screen
+  // nobody is looking at, so no write happens at all.
+  expect(await f.storage.getKeys()).toEqual([])
+})
+
+it('stops reviewing once the source refuses a run of files in a row', async () => {
+  const f = fixture()
+  const files = selection(f, REFUSAL_RUN)
+  const project = vi.fn(refusing(() => true))
+  const stopped = await f.jobs
+    .prepareBytes(f.source, f.target, files, 'chosen', project)
+    .catch((error: unknown) => error as Error)
+  expect(stopped).toMatchObject({
+    message: `The source could not read ${REFUSAL_RUN} files in a row, so this review stopped`
+  })
+  // The refusal that ended the review is the reason it ended, so the person can see
+  // what the source actually said.
+  expect((stopped as Error).cause).toBeInstanceOf(TypeError)
+  expect(project).toHaveBeenCalledTimes(REFUSAL_RUN)
+  expect(await f.storage.getKeys()).toEqual([])
+})
+
+it('keeps reviewing when the source refuses files that are not neighbours', async () => {
+  const f = fixture()
+  const files = selection(f, REFUSAL_RUN * 2)
+  // Every other file is refused: a review that is still reading is still reading, so
+  // the run is never reached however many refusals there are in total.
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    files,
+    'chosen',
+    refusing((file) => Number(file.id.split('-')[1]) % 2 === 1)
+  )
+  expect(plan.itemCount).toBe(files.length)
+  expect(
+    plan.items.filter(
+      (item) => item.state === ItemState.Skipped && !item.attemptId
+    )
+  ).toHaveLength(REFUSAL_RUN)
 })
