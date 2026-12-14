@@ -1142,6 +1142,34 @@ describe('Dropbox documents converted on demand', () => {
     expect(urls.filter((url) => url.includes('/files/export'))).toHaveLength(1)
   })
 
+  it('reads the reason inside a failed export instead of calling the source dead', async () => {
+    // Dropbox answers a failed export with a body that names one file's problem, and
+    // the shared client returns that answer so this provider can read it. Classifying
+    // it as "the source is unavailable" would tell the person to reconnect over one
+    // document that is still being prepared.
+    const fetchMock = vi.fn(async (input: FetchInput) => {
+      const url = extractUrl(input)
+      if (url.includes('list_folder'))
+        return Response.json(
+          makeListResponse([paperEntry()], {
+            cursor: 'cursor-1',
+            has_more: false
+          })
+        )
+      if (url.includes('/files/export'))
+        return new Response(JSON.stringify({ error: { retry_error: {} } }), {
+          status: 503
+        })
+      return new Response(null, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+
+    const provider = createAuthenticatedProvider(fetchMock)
+    await collectItems(provider.listFolder(''))
+    await expect(provider.measureFile('id:paper')).rejects.toThrow(
+      'Dropbox is still preparing this export. Try again in a moment.'
+    )
+  })
+
   it('measures an exported document once and reuses it to read', async () => {
     const exports: string[] = []
     const fetchMock = vi.fn(async (input: FetchInput) => {

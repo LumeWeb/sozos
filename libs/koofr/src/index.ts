@@ -20,7 +20,6 @@ import {
   SignInFieldKind,
   SignInKind,
   SourceUnavailable,
-  unavailable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -150,14 +149,15 @@ export class KoofrProvider implements CloudProvider {
       })
       // A refused credential is about the account, not about the file this request
       // named: telling the review that is what stops it asking again for every file.
-      if (response.status === 401 || response.status === 403)
-        throw new SourceUnavailable(response.status, {
+      if (response.status === 401)
+        throw new SourceUnavailable(401, {
           message: 'Koofr rejected this email or app password'
         })
-      if (unavailable(response.status)) {
-        await response.body?.cancel().catch(() => {})
-        throw new SourceUnavailable(response.status)
-      }
+      // A 403 is this account being refused one path, which copying the rest survives.
+      if (response.status === 403)
+        throw new Error(
+          'Koofr will not let this account read that path. Check its permissions.'
+        )
       if (!response.ok)
         throw new Error(`Koofr request failed (${response.status})`)
       return response

@@ -1,6 +1,7 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SourceUnavailable } from '@sozos/cloud'
 import { KoofrProvider, koofrPlugin } from '..'
 
 const base = 'https://app.koofr.net'
@@ -318,6 +319,12 @@ describe('Koofr browser source', () => {
       status: 401
     })
     await expect(denied.authenticate()).rejects.toThrow('app password')
+    // A 403 is this account being refused one path, which copying the rest survives,
+    // so it is not the failure a review stops on.
+    const forbidden = provider(vi.fn(async () => json({}, 403)))
+    const refusal = await forbidden.authenticate().catch((error) => error)
+    expect(refusal).not.toBeInstanceOf(SourceUnavailable)
+    expect(refusal.message).toMatch(/will not let this account read that path/)
     await expect(denied.describe('root')).rejects.toThrow('Connect')
     for (const name of ['../outside', 'duplicate']) {
       const bad = vi.fn(

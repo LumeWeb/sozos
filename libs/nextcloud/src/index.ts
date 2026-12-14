@@ -20,7 +20,6 @@ import {
   SignInFieldKind,
   SignInKind,
   SourceUnavailable,
-  unavailable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -319,15 +318,18 @@ export class NextcloudProvider implements CloudProvider {
       })
       // A refused credential is about the account, not about the path this request
       // named, so it is the failure a caller stops on.
-      if (response.status === 401 || response.status === 403)
-        throw new SourceUnavailable(response.status, {
+      if (response.status === 401)
+        throw new SourceUnavailable(401, {
           message: 'Nextcloud rejected this user ID or app password'
         })
-      // A body this call refuses is not left open: the caller never sees the response,
-      // so cancelling it is this call's to do.
-      if (unavailable(response.status)) {
+      // A 403 is this account being refused one path — a share it may not read, a
+      // folder without permission — which copying the rest survives. A body this call
+      // refuses is not left open, because the caller never sees the response.
+      if (response.status === 403) {
         await response.body?.cancel().catch(() => {})
-        throw new SourceUnavailable(response.status)
+        throw new Error(
+          'Nextcloud will not let this account read that path. Check its permissions.'
+        )
       }
       return response
     } catch (error) {

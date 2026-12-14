@@ -2,6 +2,7 @@ import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { collectItems } from '@sozos/cloud/testing'
+import { SourceUnavailable } from '@sozos/cloud'
 import { NextcloudProvider, nextcloudPlugin } from '..'
 
 const base = 'https://cloud.example.test/subpath'
@@ -124,6 +125,14 @@ describe('Nextcloud browser WebDAV source', () => {
       name: 'SourceUnavailable',
       status: 0
     })
+    // A 403 is this account being refused one path, not the account being refused:
+    // copying the rest survives it, so it is not the failure a review stops on.
+    const forbidden = provider(
+      vi.fn(async () => new Response(null, { status: 403 }))
+    )
+    const refusal = await forbidden.authenticate().catch((error) => error)
+    expect(refusal).not.toBeInstanceOf(SourceUnavailable)
+    expect(refusal.message).toMatch(/will not let this account read that path/)
     await expect(cors.authenticate()).rejects.toThrow(
       'WebDAV endpoint from your browser'
     )

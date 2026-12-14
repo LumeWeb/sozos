@@ -202,12 +202,18 @@ it('ends a renewal that never answers', async () => {
     const settled = await Promise.race([
       pending.then(
         () => 'answered',
-        (reason: Error) => reason.message
+        (reason: Error) => reason
       ),
       vi.advanceTimersByTimeAsync(60_000).then(() => 'still waiting')
     ])
 
-    expect(settled).toBe('Retry timed out')
+    // A renewal that never answers is the source being unreachable, and the reason it
+    // ended carries what the timer said.
+    expect(settled).toBeInstanceOf(SourceUnavailable)
+    expect((settled as SourceUnavailable).status).toBe(0)
+    expect((settled as SourceUnavailable).cause).toMatchObject({
+      message: 'Retry timed out'
+    })
   } finally {
     vi.useRealTimers()
   }
@@ -275,9 +281,9 @@ it('records a server error as a warning, which is what a person asks about', asy
     getAccessToken: () => 'token',
     provider: 'google-drive'
   })
-  await expect(
-    client.get('https://api.example.com/files')
-  ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 503 })
+  // A server error is returned like any other answer: its body can still name one
+  // file's problem, which is the adapter's to read.
+  expect((await client.get('https://api.example.com/files')).status).toBe(503)
 
   logs.assertLogged({
     category: 'sozos.cloud.google-drive.http',
