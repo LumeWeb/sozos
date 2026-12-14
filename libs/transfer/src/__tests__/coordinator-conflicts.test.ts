@@ -796,3 +796,27 @@ it('does not begin a write when destination inventory fails', async () => {
   expect(f.source.readFile).not.toHaveBeenCalled()
   expect(f.target.writeFile).not.toHaveBeenCalled()
 })
+
+it('refuses a conflict choice for a path the plan does not hold', async () => {
+  const f = await fixture()
+  // The check is one set membership per choice now; it still has to refuse a path
+  // that is not in the review, or a press would decide a file nobody saw.
+  await expect(
+    f.engine.setCollisionSkips(f.plan, ['/not-reviewed'])
+  ).rejects.toThrow(/invalid collision skip selection/i)
+  await expect(
+    f.engine.setCollisionReplacements(f.plan, f.target, [
+      { path: '/not-reviewed', observedId: 'observed' }
+    ])
+  ).rejects.toThrow(/invalid collision replacement selection/i)
+  await expect(
+    f.engine.setCollisionVersionAdds(f.plan, f.target, [
+      { path: '/not-reviewed', observedIds: ['observed'] }
+    ])
+  ).rejects.toThrow(/invalid version addition selection/i)
+  await expect(
+    f.engine.setCollisionOverwrites(f.plan, f.target, [
+      { path: '/not-reviewed', observedId: 'observed' }
+    ])
+  ).rejects.toThrow(/invalid collision overwrite selection/i)
+})

@@ -130,6 +130,27 @@ function resourceSize(item: TransferItem) {
  * One at a time: each measurement holds a whole conversion in memory, and a source
  * rate limit is easier to respect than to discover.
  */
+/** The reviewed paths, for the checks that ask whether a choice names one of them. */
+function reviewedPaths(plan: ByteTransferPlan): Set<string> {
+  return new Set(plan.items.map((item) => item.selection.file.path))
+}
+
+/**
+ * Whether every choice names a reviewed file.
+ *
+ * Asked once per choice and answered from a set: scanning the plan per choice makes
+ * a decision about thousands of conflicts quadratic, and a press that takes a third
+ * of a second on the main thread is a press somebody notices.
+ */
+function everyChoiceReviewed<T>(
+  choices: readonly T[],
+  pathOfChoice: (choice: T) => string,
+  reviewed: ByteTransferPlan
+): boolean {
+  const paths = reviewedPaths(reviewed)
+  return choices.every((choice) => paths.has(pathOfChoice(choice)))
+}
+
 async function measureConversions(
   reader: Pick<FileReader, 'measureFile'>,
   files: readonly FileResource[],
@@ -748,10 +769,7 @@ export class TransferCoordinator {
     const chosen = new Set(paths)
     if (
       chosen.size !== paths.length ||
-      paths.some(
-        (path) =>
-          !reviewed.items.some((item) => item.selection.file.path === path)
-      )
+      !everyChoiceReviewed(paths, (path) => path, reviewed)
     )
       throw new Error('Invalid collision skip selection')
     return this.lease.withExclusive(reviewed.id, async (held) => {
@@ -834,12 +852,8 @@ export class TransferCoordinator {
     )
     if (
       chosen.size !== choices.length ||
-      choices.some(
-        ({ path, observedId }) =>
-          !path ||
-          !observedId ||
-          !reviewed.items.some((item) => item.selection.file.path === path)
-      )
+      choices.some(({ path, observedId }) => !path || !observedId) ||
+      !everyChoiceReviewed(choices, (choice) => choice.path, reviewed)
     )
       throw new Error('Invalid collision replacement selection')
     const capability = writer.replacement
@@ -974,12 +988,8 @@ export class TransferCoordinator {
     )
     if (
       chosen.size !== choices.length ||
-      choices.some(
-        ({ path, observedId }) =>
-          !path ||
-          !observedId ||
-          !reviewed.items.some((item) => item.selection.file.path === path)
-      )
+      choices.some(({ path, observedId }) => !path || !observedId) ||
+      !everyChoiceReviewed(choices, (choice) => choice.path, reviewed)
     )
       throw new Error('Invalid collision overwrite selection')
     const capability = writer.overwrite
@@ -1110,9 +1120,9 @@ export class TransferCoordinator {
           !Array.isArray(observedIds) ||
           !observedIds.length ||
           observedIds.some((id) => typeof id !== 'string' || !id) ||
-          new Set(observedIds).size !== observedIds.length ||
-          !reviewed.items.some((item) => item.selection.file.path === path)
-      )
+          new Set(observedIds).size !== observedIds.length
+      ) ||
+      !everyChoiceReviewed(choices, (choice) => choice.path, reviewed)
     )
       throw new Error('Invalid version addition selection')
     const capability = writer.versions
