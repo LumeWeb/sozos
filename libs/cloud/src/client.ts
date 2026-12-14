@@ -1,5 +1,6 @@
 import { getLogger } from '@logtape/logtape'
 import ky, { type KyInstance, type Options } from 'ky'
+import { SourceUnavailable, unavailable } from './unavailable'
 
 export type { KyInstance, Options }
 
@@ -25,8 +26,11 @@ export interface AuthenticatedClientOptions {
 /**
  * A ky client that sends this session's bearer token and renews it once.
  *
- * `throwHttpErrors` is false so a provider reads the status and decides: a 401 or
- * a 404 is an answer about a file.
+ * `throwHttpErrors` is false so a provider reads the status and decides: a 404 or a
+ * 403 is an answer about a file. The exceptions are the answers that are not about a
+ * file at all — a refused sign-in, a server error, a request that never arrived — and
+ * those reject with a `SourceUnavailable` instead, so a caller stops rather than
+ * asking the same question about every file it has.
  */
 export function createAuthenticatedClient(
   options: AuthenticatedClientOptions
@@ -89,11 +93,16 @@ export function createAuthenticatedClient(
         }
         if (response.status >= 500) log.warning(line, detail)
         else log.debug(line, detail)
+        // A server error and a refused sign-in are the source answering about itself:
+        // the next file fails the same way, so the caller is told once.
+        if (unavailable(response.status) && response.status !== 401)
+          throw new SourceUnavailable(response.status)
         // Once per request. A retried request that is refused again is a real
         // 401; re-entering this branch would start a renewal per retry, and each
         // renewal can open a sign-in window.
-        if (response.status !== 401 || !onUnauthorized || renewed.has(request))
-          return response
+        if (response.status !== 401) return response
+        if (!onUnauthorized || renewed.has(request))
+          throw new SourceUnavailable(response.status)
         // A sent body can be replayed only while it is still in hand. A streamed
         // upload is gone, so the request is refused.
         const body = resolved.body
@@ -139,7 +148,11 @@ export function createAuthenticatedClient(
         // One attempt, not a new ky pipeline: re-entering the hooks from inside a
         // hook would renew again on the same refusal.
         try {
-          return await (fetchFn ?? globalThis.fetch)(retried)
+          const answer = await (fetchFn ?? globalThis.fetch)(retried)
+          // A renewal that did not help means the session is gone, not that the file
+          // is: ask the person to reconnect instead of failing every file in turn.
+          if (answer.status === 401) throw new SourceUnavailable(401)
+          return answer
         } finally {
           clearTimeout(timer)
         }
@@ -149,7 +162,24 @@ export function createAuthenticatedClient(
 
   return ky.create({
     ...(fetchFn ? { fetch: fetchFn } : {}),
-    hooks,
+    hooks: {
+      ...hooks,
+      // A request the provider never answered is the source being unreachable, and a
+      // timeout is the same failure with a clock on it. ky names both, so the
+      // distinction the caller needs is made once here.
+      beforeError: [
+        async ({ error }) => {
+          if (error instanceof SourceUnavailable) return error
+          if (
+            error instanceof TypeError ||
+            error.name === 'NetworkError' ||
+            error.name === 'TimeoutError'
+          )
+            return new SourceUnavailable(0, { cause: error })
+          return error
+        }
+      ]
+    },
     retry,
     timeout,
     throwHttpErrors: false,

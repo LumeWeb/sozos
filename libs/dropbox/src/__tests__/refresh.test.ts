@@ -49,7 +49,12 @@ it('terminates a second resource 401 without recursive refresh', async () => {
     reads++
     return Response.json({}, { status: 401 })
   })
-  await expect(collectItems(p.listFolder('root'))).rejects.toThrow(/401/)
+  // The refusal outlived the renewal, so it is the session that is gone and not the
+  // folder that was asked about: the caller stops instead of trying every file.
+  await expect(collectItems(p.listFolder('root'))).rejects.toMatchObject({
+    name: 'SourceUnavailable',
+    status: 401
+  })
   expect(reads).toBe(2)
   expect(refreshes).toBe(1)
 })

@@ -311,6 +311,12 @@ describe('Koofr browser source', () => {
 
   it('fails connection on refused credentials and listings with ambiguous or escaping names', async () => {
     const denied = provider(vi.fn(async () => json({}, 401)))
+    // A refused credential is about the account rather than about one file, which is
+    // the failure a review stops on instead of recording it against every file.
+    await expect(denied.authenticate()).rejects.toMatchObject({
+      name: 'SourceUnavailable',
+      status: 401
+    })
     await expect(denied.authenticate()).rejects.toThrow('app password')
     await expect(denied.describe('root')).rejects.toThrow('Connect')
     for (const name of ['../outside', 'duplicate']) {

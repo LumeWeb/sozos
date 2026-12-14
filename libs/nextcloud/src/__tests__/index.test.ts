@@ -107,6 +107,12 @@ describe('Nextcloud browser WebDAV source', () => {
 
   it('does not connect after bad credentials, broken CORS, or a mismatched DAV root', async () => {
     const bad = provider(vi.fn(async () => new Response(null, { status: 401 })))
+    // A refused credential and a server error are the source answering about itself,
+    // which is the failure a review stops on.
+    await expect(bad.authenticate()).rejects.toMatchObject({
+      name: 'SourceUnavailable',
+      status: 401
+    })
     await expect(bad.authenticate()).rejects.toThrow('app password')
     await expect(bad.describe('root')).rejects.toThrow('Connect')
     const cors = provider(
@@ -114,6 +120,10 @@ describe('Nextcloud browser WebDAV source', () => {
         throw new TypeError('Failed to fetch')
       })
     )
+    await expect(cors.authenticate()).rejects.toMatchObject({
+      name: 'SourceUnavailable',
+      status: 0
+    })
     await expect(cors.authenticate()).rejects.toThrow(
       'WebDAV endpoint from your browser'
     )

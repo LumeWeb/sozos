@@ -476,6 +476,8 @@ describe('DropboxProvider', () => {
 
       const provider = createAuthenticatedProvider(fetchMock)
 
+      // A refused sign-in is the source's answer about the account rather than about
+      // the folder, so the sentence the person reads is the one that says to reconnect.
       await expect(collectItems(provider.listFolder(''))).rejects.toThrow(
         'path evidence'
       )
@@ -613,6 +615,8 @@ describe('DropboxProvider', () => {
 
       const provider = createAuthenticatedProvider(fetchMock)
 
+      // A refused sign-in is the source's answer about the account rather than about
+      // the folder, so the sentence the person reads is the one that says to reconnect.
       await expect(collectItems(provider.listFolder(''))).rejects.toThrow(
         /cursor did not advance/i
       )
@@ -635,8 +639,10 @@ describe('DropboxProvider', () => {
 
       const provider = createAuthenticatedProvider(fetchMock)
 
+      // A refused sign-in is the source's answer about the account rather than about
+      // the folder, so the sentence the person reads is the one that says to reconnect.
       await expect(collectItems(provider.listFolder(''))).rejects.toThrow(
-        "Dropbox couldn't complete list_folder for your home folder (401)"
+        'The source rejected this sign-in. Reconnect it and try again.'
       )
     })
   })

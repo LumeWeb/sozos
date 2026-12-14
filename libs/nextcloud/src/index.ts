@@ -19,6 +19,8 @@ import { logListing, logListingEnd, parseCloudTimestamp } from '@sozos/cloud'
 import {
   SignInFieldKind,
   SignInKind,
+  SourceUnavailable,
+  unavailable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -315,8 +317,18 @@ export class NextcloudProvider implements CloudProvider {
         cache: 'no-store',
         headers
       })
+      // A refused credential is about the account, not about the path this request
+      // named, so it is the failure a caller stops on.
       if (response.status === 401 || response.status === 403)
-        throw new Error('Nextcloud rejected this user ID or app password')
+        throw new SourceUnavailable(response.status, {
+          message: 'Nextcloud rejected this user ID or app password'
+        })
+      // A body this call refuses is not left open: the caller never sees the response,
+      // so cancelling it is this call's to do.
+      if (unavailable(response.status)) {
+        await response.body?.cancel().catch(() => {})
+        throw new SourceUnavailable(response.status)
+      }
       return response
     } catch (error) {
       if (error instanceof TypeError) {
@@ -329,7 +341,10 @@ export class NextcloudProvider implements CloudProvider {
             message: messageOf(error)
           }
         )
-        throw new Error(crossOriginHelp(), { cause: error })
+        throw new SourceUnavailable(0, {
+          cause: error,
+          message: crossOriginHelp()
+        })
       }
       throw error
     }
