@@ -1,6 +1,6 @@
 export { SIGN_IN_CANCELLED, untilAborted } from './abort'
 export { createAuthenticatedClient } from './client'
-export { SourceUnavailable } from './unavailable'
+export { SourceUnavailable, unreachable } from './unavailable'
 export {
   bytesStream,
   ConvertedBytes,

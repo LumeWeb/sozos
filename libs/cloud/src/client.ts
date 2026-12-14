@@ -1,6 +1,6 @@
 import { getLogger } from '@logtape/logtape'
 import ky, { type KyInstance, type Options } from 'ky'
-import { SourceUnavailable } from './unavailable'
+import { SourceUnavailable, unreachable } from './unavailable'
 
 export type { KyInstance, Options }
 
@@ -175,11 +175,7 @@ export function createAuthenticatedClient(
       beforeError: [
         async ({ error }) => {
           if (error instanceof SourceUnavailable) return error
-          if (
-            error instanceof TypeError ||
-            error.name === 'NetworkError' ||
-            error.name === 'TimeoutError'
-          )
+          if (unreachable(error))
             return new SourceUnavailable(0, { cause: error })
           return error
         }

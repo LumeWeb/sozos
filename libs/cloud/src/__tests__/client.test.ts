@@ -317,3 +317,23 @@ it('says the same for a request that never answered in time', async () => {
     client.get('https://api.example.com/files')
   ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 0 })
 })
+
+it('classifies a renewed attempt whose connection drops', async () => {
+  // The renewal worked and the connection failed on the retry. That attempt is a raw
+  // fetch issued from inside a hook, so whether it is classified at all is a claim
+  // about ky's error pipeline, not about the status check above it.
+  let calls = 0
+  const client = createAuthenticatedClient({
+    fetch: (async () => {
+      calls += 1
+      if (calls === 1) return new Response(null, { status: 401 })
+      throw new TypeError('Failed to fetch')
+    }) as unknown as typeof globalThis.fetch,
+    getAccessToken: () => 'stale',
+    onUnauthorized: async () => 'fresh'
+  })
+  await expect(
+    client.get('https://api.example.com/files')
+  ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 0 })
+  expect(calls).toBe(2)
+})

@@ -35,3 +35,20 @@ export class SourceUnavailable extends Error {
     this.status = status
   }
 }
+
+/**
+ * Whether an error is the network stopping a request from being answered at all.
+ *
+ * A `fetch` in a browser rejects with a `TypeError` when it cannot reach the origin —
+ * a missing CORS rule, a blocked request, an offline device — and ky names the same
+ * failure `NetworkError` and its own deadline `TimeoutError`. They are the same thing
+ * to a caller: no provider answered. One predicate, because a change to what counts
+ * has to reach every adapter that asks.
+ */
+export function unreachable(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    (error instanceof Error &&
+      (error.name === 'NetworkError' || error.name === 'TimeoutError'))
+  )
+}

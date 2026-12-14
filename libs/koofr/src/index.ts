@@ -20,6 +20,7 @@ import {
   SignInFieldKind,
   SignInKind,
   SourceUnavailable,
+  unreachable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -147,6 +148,10 @@ export class KoofrProvider implements CloudProvider {
         cache: 'no-store',
         ...(signal ? { signal } : {})
       })
+      // Every refusal below throws instead of returning, so the caller never sees the
+      // response: the body is this call's to close, or its stream holds the connection
+      // for every refused listing and every refused file read in a review.
+      if (!response.ok) await response.body?.cancel().catch(() => {})
       // A refused credential is about the account, not about the file this request
       // named: telling the review that is what stops it asking again for every file.
       if (response.status === 401)
@@ -162,8 +167,7 @@ export class KoofrProvider implements CloudProvider {
         throw new Error(`Koofr request failed (${response.status})`)
       return response
     } catch (error) {
-      if (error instanceof TypeError)
-        throw new SourceUnavailable(0, { cause: error })
+      if (unreachable(error)) throw new SourceUnavailable(0, { cause: error })
       throw error
     }
   }

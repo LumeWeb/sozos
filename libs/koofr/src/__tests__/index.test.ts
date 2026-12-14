@@ -310,6 +310,35 @@ describe('Koofr browser source', () => {
     ).toBe(false)
   })
 
+  it('closes the body of a response it refuses', async () => {
+    // A refusal here throws instead of returning, so nobody downstream can read or
+    // cancel that body: the stream would hold its connection for every refused listing
+    // and every refused file read in a review.
+    const cancelled: string[] = []
+    for (const status of [401, 403, 500]) {
+      const fetch = vi.fn(
+        async () =>
+          new Response(
+            new ReadableStream({
+              cancel() {
+                cancelled.push(String(status))
+              }
+            }),
+            { status }
+          )
+      )
+      // oxlint-disable-next-line no-await-in-loop -- one refusal at a time, sharing the recorder above
+      const refused = await provider(fetch)
+        .authenticate()
+        .then(
+          () => 'connected',
+          (error: Error) => error.message
+        )
+      expect(refused, String(status)).toMatch(/Koofr/)
+    }
+    expect(cancelled).toEqual(['401', '403', '500'])
+  })
+
   it('fails connection on refused credentials and listings with ambiguous or escaping names', async () => {
     const denied = provider(vi.fn(async () => json({}, 401)))
     // A refused credential is about the account rather than about one file, which is

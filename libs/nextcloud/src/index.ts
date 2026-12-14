@@ -20,6 +20,7 @@ import {
   SignInFieldKind,
   SignInKind,
   SourceUnavailable,
+  unreachable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -333,7 +334,7 @@ export class NextcloudProvider implements CloudProvider {
       }
       return response
     } catch (error) {
-      if (error instanceof TypeError) {
+      if (unreachable(error)) {
         // The sentence that replaces this one guesses between a missing CORS rule and
         // a browser that cannot reach the server at all. The guess needs the evidence
         // to be checkable afterwards.
