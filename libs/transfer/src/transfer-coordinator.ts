@@ -159,11 +159,20 @@ async function mapBounded<T, R>(
 ): Promise<R[]> {
   const results = new Array<R>(entries.length)
   let next = 0
+  let stopped = false
   const worker = async () => {
     for (;;) {
+      // One entry that fails ends the call, so the reads still queued behind it
+      // are reads the source opens for a plan nobody will see.
+      if (stopped) return
       const index = next++
       if (index >= entries.length) return
-      results[index] = await work(entries[index]!)
+      try {
+        results[index] = await work(entries[index]!)
+      } catch (cause) {
+        stopped = true
+        throw cause
+      }
     }
   }
   await Promise.all(

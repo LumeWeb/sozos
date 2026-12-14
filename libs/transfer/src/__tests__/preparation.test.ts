@@ -598,3 +598,43 @@ it('inspects a large selection a few files at a time', async () => {
   // One at a time would still be a review nobody waits for.
   expect(peak).toBeGreaterThan(1)
 })
+
+it('stops inspecting once one file has failed the review', async () => {
+  const f = fixture()
+  const files = Array.from({ length: 200 }, (_, index) => ({
+    ...f.file,
+    id: `file-${index}`,
+    name: `file-${index}.bin`,
+    path: `/Folder/file-${index}.bin`
+  }))
+  let started = 0
+  const plan = f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    files,
+    'chosen',
+    async (file) => {
+      started += 1
+      if (file.id === 'file-0') {
+        await Promise.resolve()
+        throw new TypeError('network error')
+      }
+      return {
+        name: file.name,
+        type: 'application/octet-stream',
+        size: file.size,
+        directory: '/Folder',
+        createdAt: 7,
+        updatedAt: 7,
+        typeBasis: 'reported' as const,
+        timeBasis: 'source' as const
+      }
+    }
+  )
+  await expect(plan).rejects.toThrow(/network error/i)
+  const told = started
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  // A failed inspection ends the review. Once the caller has been told, every read
+  // started after that is a stream the source opens for a plan nobody will see.
+  expect(started).toBe(told)
+})
