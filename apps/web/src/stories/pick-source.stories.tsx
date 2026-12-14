@@ -87,6 +87,25 @@ export const FoldersOnly: Story = {
 }
 
 /**
+ * One chosen name with no space in it to break at.
+ *
+ * A long name is one token for as far as the eye goes, and a row that cannot break
+ * it pushes the dialog's edge sideways instead of pulling it in. Press Choose files
+ * to fill the list: the dialog is the width it is, so nothing here may widen it.
+ */
+export const LongName: Story = {
+  args: {
+    request: filesOnly,
+    onCancel: () => undefined,
+    onPicked: () => undefined,
+    pick: async () => [
+      picked('synthetic-file-name-0001-abcdefghijklmnopqrstuvwxyz.md')
+    ]
+  },
+  render: (args) => inDialog(args.request, <PickSource {...args} />)
+}
+
+/**
  * Two entries chosen from two folders, reached the way a person reaches them: each
  * press is a pick, and each pick is one row that can be taken back.
  */

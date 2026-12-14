@@ -176,7 +176,9 @@ export function PickSource({
   const files = fileCount(held)
 
   return (
-    <div className="grid gap-3">
+    // One column of `minmax(0, 1fr)`: an implicit column takes the width of its
+    // widest child, and a chosen name has no space in it to break at.
+    <div className="grid grid-cols-1 gap-3">
       <div
         onDragOver={(event) => {
           event.preventDefault()
@@ -216,7 +218,7 @@ export function PickSource({
 
       {reading !== null && <ReadingStrip files={reading} onStop={halt} />}
 
-      <div className="grid gap-2">
+      <div className="grid grid-cols-1 gap-2">
         <p className="m-0 text-caption font-extrabold tracking-kicker text-ink-faint uppercase">
           Chosen
         </p>
