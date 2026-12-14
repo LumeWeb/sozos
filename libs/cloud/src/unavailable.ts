@@ -1,3 +1,5 @@
+import { isNetworkError, isTimeoutError } from 'ky'
+
 /**
  * A failure about the source as a whole, rather than about one file.
  *
@@ -44,11 +46,13 @@ export class SourceUnavailable extends Error {
  * failure `NetworkError` and its own deadline `TimeoutError`. They are the same thing
  * to a caller: no provider answered. One predicate, because a change to what counts
  * has to reach every adapter that asks.
+ *
+ * ky's errors are matched by class rather than by name, because a browser's own
+ * `AbortSignal.timeout` aborts with a `DOMException` also named `TimeoutError`: that
+ * is one file's slow read, and the review answers it as that file's.
  */
 export function unreachable(error: unknown): boolean {
   return (
-    error instanceof TypeError ||
-    (error instanceof Error &&
-      (error.name === 'NetworkError' || error.name === 'TimeoutError'))
+    error instanceof TypeError || isNetworkError(error) || isTimeoutError(error)
   )
 }

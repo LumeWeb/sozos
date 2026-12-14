@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { NetworkError, TimeoutError } from 'ky'
 import { SourceUnavailable, unreachable } from '../unavailable'
 
 /**
@@ -33,13 +34,26 @@ it('lets an adapter that knows more say its own sentence', () => {
   ).toBe('Nextcloud needs a CORS rule.')
 })
 
-it('calls every name a browser gives a request that never arrived the same thing', () => {
-  // A `fetch` rejection, ky's own name for it, and ky's deadline are one failure to a
+it('calls a request that never arrived unreachable, in ky’s own terms', () => {
+  // A `fetch` rejection, ky's name for it, and ky's deadline are one failure to a
   // caller: no provider answered.
   expect(unreachable(new TypeError('Failed to fetch'))).toBe(true)
-  const named = (name: string) => Object.assign(new Error(name), { name })
-  expect(unreachable(named('NetworkError'))).toBe(true)
-  expect(unreachable(named('TimeoutError'))).toBe(true)
+  const request = new Request('https://example.invalid/file')
+  expect(
+    unreachable(
+      new NetworkError(request, { cause: new TypeError('fetch failed') })
+    )
+  ).toBe(true)
+  expect(unreachable(new TimeoutError(request))).toBe(true)
+})
+
+it('does not read a file’s own timeout as the source being gone', () => {
+  // `AbortSignal.timeout` aborts with a DOMException named `TimeoutError`, which is a
+  // different error with the same name: one slow read, answered as that file's.
+  expect(
+    unreachable(new DOMException('The operation timed out.', 'TimeoutError'))
+  ).toBe(false)
+  expect(unreachable(new DOMException('Aborted', 'AbortError'))).toBe(false)
 })
 
 it('leaves an answer the provider gave alone', () => {

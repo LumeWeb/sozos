@@ -127,6 +127,19 @@ describe('Nextcloud browser WebDAV source', () => {
     })
     // A 403 is this account being refused one path, not the account being refused:
     // copying the rest survives it, so it is not the failure a review stops on.
+    // One file's slow read aborts with a DOMException named TimeoutError, which is not
+    // the source being gone and keeps its own name.
+    const slow = provider(
+      vi.fn(async () => {
+        throw new DOMException('The operation timed out.', 'TimeoutError')
+      })
+    )
+    const timeout = await slow.authenticate().then(
+      () => 'connected',
+      (error: Error) => error
+    )
+    expect(timeout).not.toBeInstanceOf(SourceUnavailable)
+    expect((timeout as Error).name).toBe('TimeoutError')
     const forbidden = provider(
       vi.fn(async () => new Response(null, { status: 403 }))
     )

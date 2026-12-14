@@ -310,6 +310,24 @@ describe('Koofr browser source', () => {
     ).toBe(false)
   })
 
+  it('keeps a slow file’s own timeout as that file’s answer', async () => {
+    // Reviewing one file arms `AbortSignal.timeout`, whose abort reason is a
+    // DOMException named TimeoutError — not ky's class, which is the only thing that
+    // means the provider never answered. Reading it as the source being gone would hide
+    // one slow file behind a connection message.
+    const fetch = vi.fn(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    })
+    const refusal = await provider(fetch)
+      .authenticate()
+      .then(
+        () => 'connected',
+        (error: Error) => error
+      )
+    expect(refusal).not.toBeInstanceOf(SourceUnavailable)
+    expect((refusal as Error).name).toBe('TimeoutError')
+  })
+
   it('closes the body of a response it refuses', async () => {
     // A refusal here throws instead of returning, so nobody downstream can read or
     // cancel that body: the stream would hold its connection for every refused listing
