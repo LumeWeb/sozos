@@ -814,4 +814,9 @@ it('refuses a conflict choice for a path the plan does not hold', async () => {
       { path: '/not-reviewed', observedIds: ['observed'] }
     ])
   ).rejects.toThrow(/invalid version addition selection/i)
+  await expect(
+    f.engine.setCollisionOverwrites(f.plan, f.target, [
+      { path: '/not-reviewed', observedId: 'observed' }
+    ])
+  ).rejects.toThrow(/invalid collision overwrite selection/i)
 })
