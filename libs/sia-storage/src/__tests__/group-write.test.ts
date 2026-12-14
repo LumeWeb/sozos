@@ -143,6 +143,241 @@ it('commits several objects in one packed upload and reports each one', async ()
   expect(new Set(hashes).size).toBe(2)
 })
 
+it('counts a single file’s record and pin against the same permits', async () => {
+  // One file is one commit whose tail is the same two requests a group's tail makes
+  // per object. A limit that only covered groups would let six single-file copies ask
+  // the indexer at once while a group of the same size waited.
+  const uploads: { id(): string; updateMetadata(bytes: Uint8Array): void }[][] =
+    []
+  const uploadPacked = vi.fn(() => {
+    const objects: { id(): string; updateMetadata(bytes: Uint8Array): void }[] =
+      []
+    uploads.push(objects)
+    return {
+      async add(data: ReadableStream<Uint8Array>) {
+        const total = await consume(data)
+        const index = objects.length
+        objects.push({ id: () => `object-${index}`, updateMetadata() {} })
+        return total
+      },
+      async finalize() {
+        return [...objects]
+      }
+    }
+  })
+  let inFlight = 0
+  let peak = 0
+  let release!: () => void
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const pin = vi.fn(async () => {
+    inFlight += 1
+    peak = Math.max(peak, inFlight)
+    await released
+    inFlight -= 1
+  })
+  const writer = createPackedWriter({
+    uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: pin
+  })
+  const writing = Array.from({ length: 6 }, (_, index) =>
+    writer.writePacked(
+      source(bytes(100, index + 1)),
+      metadata(`${index}.jpg`, 100),
+      options
+    )
+  )
+  await vi.waitFor(() => expect(pin).toHaveBeenCalledTimes(4), {
+    timeout: 500
+  })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(pin).toHaveBeenCalledTimes(4)
+  release()
+  const results = await Promise.all(writing)
+  expect(results.every((result) => result.success)).toBe(true)
+  expect(peak).toBe(4)
+})
+
+it('reads a pin refused with no reason as a refusal, not as a clean write', async () => {
+  // A port that hands its rejection no argument — `reject()`, a WASM glue call that
+  // drops it — rejects with `undefined`, and `undefined` is what a clean run's absent
+  // reason looks like too. The answer is carried by a discriminant rather than by the
+  // value's truthiness, so a refusal with nothing to say is still a refusal.
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: () => Promise.reject()
+  })
+  const data = bytes(100)
+  const [result] = await writer.writeGroup!(
+    [{ data: source(data), metadata: metadata('1.jpg', data.byteLength) }],
+    options
+  )
+  expect(result).toMatchObject({
+    success: false,
+    retryable: false,
+    error: 'The destination refused this file without saying why'
+  })
+})
+
+it('names a refusal whose own message is empty', async () => {
+  // `new Error()` and `new Error('')` are reasons with nothing in them, and an empty
+  // string reaches a screen as a blank line where the reason goes. A refusal is named
+  // when it has nothing to say, whichever way it says nothing.
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: () => Promise.reject(new Error(''))
+  })
+  const data = bytes(100)
+  const [result] = await writer.writeGroup!(
+    [{ data: source(data), metadata: metadata('1.jpg', data.byteLength) }],
+    options
+  )
+  expect(result).toMatchObject({
+    success: false,
+    error: 'The destination refused this file without saying why'
+  })
+})
+
+it('reports a refused pin’s time for a single file too', async () => {
+  // A single-file copy ends in the same two requests, and its row shows the same
+  // figure. A pin that times out is exactly the write whose indexer time matters, so
+  // the refusal carries what it spent rather than nothing.
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      throw new Error('the indexer did not answer the pin')
+    }
+  })
+  const result = await writer.writePacked(
+    source(bytes(100)),
+    metadata('1.jpg', 100),
+    options
+  )
+  expect(result).toMatchObject({
+    success: false,
+    retryable: false,
+    error: 'the indexer did not answer the pin'
+  })
+  expect(result.timings?.pinMs).toBeGreaterThanOrEqual(20)
+})
+
+it('reports how long a pin that failed took', async () => {
+  // A pin that times out is the case where indexer time dominates the run, so its
+  // milliseconds are exactly what a report must not drop. The failure leaves the
+  // object committed and unpinned, and the time it spent trying is still time.
+  const sdk = packer()
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      throw new Error('the indexer did not answer the pin')
+    }
+  })
+  const data = bytes(100)
+  const [result] = await writer.writeGroup!(
+    [{ data: source(data), metadata: metadata('1.jpg', data.byteLength) }],
+    options
+  )
+  expect(result).toMatchObject({
+    success: false,
+    retryable: false,
+    error: 'the indexer did not answer the pin'
+  })
+  expect(result!.timings?.pinMs).toBeGreaterThanOrEqual(20)
+})
+
+it('decides an object that cannot name itself instead of leaving its answer empty', async () => {
+  // A task that rejects leaves its slot in the outcome list unset, and the caller
+  // then reads a result with neither an answer nor a reason. An object is named
+  // once, inside the place its outcome is decided, so a name that throws is that
+  // object's refusal rather than a hole in the group.
+  const uploadPacked = vi.fn(() => {
+    const objects = [
+      {
+        id: () => {
+          throw new Error('the object handle is gone')
+        },
+        updateMetadata() {}
+      }
+    ]
+    return {
+      async add(data: ReadableStream<Uint8Array>) {
+        return consume(data)
+      },
+      async finalize() {
+        return objects
+      }
+    }
+  })
+  const writer = createPackedWriter({
+    uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: async () => {}
+  })
+  const data = bytes(100)
+  const results = await writer.writeGroup!(
+    [{ data: source(data), metadata: metadata('1.jpg', data.byteLength) }],
+    options
+  )
+  expect(results).toHaveLength(1)
+  expect(results[0]).toMatchObject({
+    success: false,
+    retryable: false,
+    error: 'the object handle is gone'
+  })
+})
+
+it('records and pins four objects at a time, not one after another', async () => {
+  // The pin is two round trips to the indexer per file, and a library of small files
+  // is thousands of them. One at a time costs the whole library; four at a time is
+  // what `@lumeweb/sia-upload-pool` runs its own pins at, so the tail uses the same
+  // figure rather than inventing another.
+  const sdk = packer()
+  let inFlight = 0
+  let peak = 0
+  let release!: () => void
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const pin = vi.fn(async () => {
+    inFlight += 1
+    peak = Math.max(peak, inFlight)
+    await released
+    inFlight -= 1
+  })
+  const writer = createPackedWriter({
+    uploadPacked: sdk.uploadPacked,
+    updateObjectMetadata: async () => {},
+    pinObject: pin
+  })
+  const size = 100
+  const writes = Array.from({ length: 8 }, (_, index) => ({
+    data: source(bytes(size, index + 1)),
+    metadata: metadata(`${index}.jpg`, size)
+  }))
+  const writing = writer.writeGroup!(writes, options)
+  // Four have started and the fifth waits for a permit: the tail is bounded, and the
+  // bound is the permits rather than the group's size.
+  await vi.waitFor(() => expect(pin).toHaveBeenCalledTimes(4))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(pin).toHaveBeenCalledTimes(4)
+  release()
+  const results = await writing
+  expect(results.every((result) => result.success)).toBe(true)
+  expect(peak).toBe(4)
+  expect(pin).toHaveBeenCalledTimes(8)
+})
+
 it('blames only the object whose source failed, and finishes the rest of the group', async () => {
   // The middle source dies part-way, as a provider reset would. The SDK registers
   // no object for an add that ends in a read error, and still packs the others.
