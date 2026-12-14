@@ -92,7 +92,13 @@ function ReadyReview() {
   const c = useMigration()
   return c.engine ? <ReviewDialog open onOpenChange={() => {}} /> : null
 }
-async function setup(strict = false, descriptor?: FileWriter['describe']) {
+async function setup(
+  strict = false,
+  descriptor?: FileWriter['describe'],
+  // A dialog with no StrictMode around it: a doubled effect makes a fixture whose
+  // second answer differs from its first unreadable.
+  withDialog = strict
+) {
   const source = {
     name: 'source',
     capabilities: { supportsRangeRequests: false },
@@ -122,7 +128,7 @@ async function setup(strict = false, descriptor?: FileWriter['describe']) {
   const content = (
     <MigrationProvider>
       <Probe />
-      {strict && <ReadyReview />}
+      {withDialog && <ReadyReview />}
     </MigrationProvider>
   )
   const view = await render(
@@ -410,4 +416,49 @@ it('records why a review could not be prepared', async () => {
     level: 'warning',
     properties: { reason: 'Error: network error' }
   })
+})
+
+it('asks for the review again after a preparation failure', async () => {
+  const descriptor = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('network error'))
+    .mockResolvedValue(destination)
+  await setup(false, descriptor, true)
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared: network error/))
+    .toBeVisible()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  // The selection is thousands of files, so a failure that can be asked again is the
+  // difference between a wait and choosing everything a second time.
+  await vi.waitFor(() => expect(context.migrationPlan).not.toBeNull())
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared/))
+    .not.toBeInTheDocument()
+})
+
+it('clears the refusal before asking for the review again', async () => {
+  const second = deferred<EndpointBinding>()
+  const descriptor = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('network error'))
+    .mockImplementation(() => second.promise)
+  await setup(false, descriptor, true)
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared: network error/))
+    .toBeVisible()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  // The refusal describes the ask that failed. While the new one is running it is
+  // stale, and a screen that keeps it up says the retry did nothing.
+  await expect
+    .element(page.getByText(/Review couldn’t be prepared/))
+    .not.toBeInTheDocument()
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-slot="review-activity"]')
+    ).not.toBeNull()
+  )
+  await act(async () => {
+    second.resolve(destination)
+  })
+  await vi.waitFor(() => expect(context.migrationPlan).not.toBeNull())
 })
