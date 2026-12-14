@@ -19,6 +19,8 @@ import {
   logListingEnd,
   SignInFieldKind,
   SignInKind,
+  SourceUnavailable,
+  unreachable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -146,17 +148,26 @@ export class KoofrProvider implements CloudProvider {
         cache: 'no-store',
         ...(signal ? { signal } : {})
       })
-      if (response.status === 401 || response.status === 403)
-        throw new Error('Koofr rejected this email or app password')
+      // Every refusal below throws instead of returning, so the caller never sees the
+      // response: the body is this call's to close, or its stream holds the connection
+      // for every refused listing and every refused file read in a review.
+      if (!response.ok) await response.body?.cancel().catch(() => {})
+      // A refused credential is about the account, not about the file this request
+      // named: telling the review that is what stops it asking again for every file.
+      if (response.status === 401)
+        throw new SourceUnavailable(401, {
+          message: 'Koofr rejected this email or app password'
+        })
+      // A 403 is this account being refused one path, which copying the rest survives.
+      if (response.status === 403)
+        throw new Error(
+          'Koofr will not let this account read that path. Check its permissions.'
+        )
       if (!response.ok)
         throw new Error(`Koofr request failed (${response.status})`)
       return response
     } catch (error) {
-      if (error instanceof TypeError)
-        throw new Error(
-          'Couldn’t reach Koofr from this browser. Check your connection and Koofr browser access.',
-          { cause: error }
-        )
+      if (unreachable(error)) throw new SourceUnavailable(0, { cause: error })
       throw error
     }
   }

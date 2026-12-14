@@ -2,6 +2,7 @@ import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { collectItems } from '@sozos/cloud/testing'
+import { SourceUnavailable } from '@sozos/cloud'
 import { NextcloudProvider, nextcloudPlugin } from '..'
 
 const base = 'https://cloud.example.test/subpath'
@@ -107,6 +108,12 @@ describe('Nextcloud browser WebDAV source', () => {
 
   it('does not connect after bad credentials, broken CORS, or a mismatched DAV root', async () => {
     const bad = provider(vi.fn(async () => new Response(null, { status: 401 })))
+    // A refused credential and a server error are the source answering about itself,
+    // which is the failure a review stops on.
+    await expect(bad.authenticate()).rejects.toMatchObject({
+      name: 'SourceUnavailable',
+      status: 401
+    })
     await expect(bad.authenticate()).rejects.toThrow('app password')
     await expect(bad.describe('root')).rejects.toThrow('Connect')
     const cors = provider(
@@ -114,6 +121,31 @@ describe('Nextcloud browser WebDAV source', () => {
         throw new TypeError('Failed to fetch')
       })
     )
+    await expect(cors.authenticate()).rejects.toMatchObject({
+      name: 'SourceUnavailable',
+      status: 0
+    })
+    // A 403 is this account being refused one path, not the account being refused:
+    // copying the rest survives it, so it is not the failure a review stops on.
+    // One file's slow read aborts with a DOMException named TimeoutError, which is not
+    // the source being gone and keeps its own name.
+    const slow = provider(
+      vi.fn(async () => {
+        throw new DOMException('The operation timed out.', 'TimeoutError')
+      })
+    )
+    const timeout = await slow.authenticate().then(
+      () => 'connected',
+      (error: Error) => error
+    )
+    expect(timeout).not.toBeInstanceOf(SourceUnavailable)
+    expect((timeout as Error).name).toBe('TimeoutError')
+    const forbidden = provider(
+      vi.fn(async () => new Response(null, { status: 403 }))
+    )
+    const refusal = await forbidden.authenticate().catch((error) => error)
+    expect(refusal).not.toBeInstanceOf(SourceUnavailable)
+    expect(refusal.message).toMatch(/will not let this account read that path/)
     await expect(cors.authenticate()).rejects.toThrow(
       'WebDAV endpoint from your browser'
     )

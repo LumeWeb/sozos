@@ -19,6 +19,8 @@ import { logListing, logListingEnd, parseCloudTimestamp } from '@sozos/cloud'
 import {
   SignInFieldKind,
   SignInKind,
+  SourceUnavailable,
+  unreachable,
   type CloudProvider,
   type CloudProviderPlugin
 } from '@sozos/cloud'
@@ -315,11 +317,24 @@ export class NextcloudProvider implements CloudProvider {
         cache: 'no-store',
         headers
       })
-      if (response.status === 401 || response.status === 403)
-        throw new Error('Nextcloud rejected this user ID or app password')
+      // A refused credential is about the account, not about the path this request
+      // named, so it is the failure a caller stops on.
+      if (response.status === 401)
+        throw new SourceUnavailable(401, {
+          message: 'Nextcloud rejected this user ID or app password'
+        })
+      // A 403 is this account being refused one path — a share it may not read, a
+      // folder without permission — which copying the rest survives. A body this call
+      // refuses is not left open, because the caller never sees the response.
+      if (response.status === 403) {
+        await response.body?.cancel().catch(() => {})
+        throw new Error(
+          'Nextcloud will not let this account read that path. Check its permissions.'
+        )
+      }
       return response
     } catch (error) {
-      if (error instanceof TypeError) {
+      if (unreachable(error)) {
         // The sentence that replaces this one guesses between a missing CORS rule and
         // a browser that cannot reach the server at all. The guess needs the evidence
         // to be checkable afterwards.
@@ -329,7 +344,10 @@ export class NextcloudProvider implements CloudProvider {
             message: messageOf(error)
           }
         )
-        throw new Error(crossOriginHelp(), { cause: error })
+        throw new SourceUnavailable(0, {
+          cause: error,
+          message: crossOriginHelp()
+        })
       }
       throw error
     }

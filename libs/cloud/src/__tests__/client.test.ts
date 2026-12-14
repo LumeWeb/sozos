@@ -2,6 +2,7 @@ import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder, type LogRecorder } from '@logtape/testing/recorder'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createAuthenticatedClient } from '../client'
+import { SourceUnavailable } from '../unavailable'
 
 afterEach(() => {
   resetSync()
@@ -80,12 +81,13 @@ it('treats a second refusal as the answer instead of renewing again', async () =
     getAccessToken: () => 'stale',
     onUnauthorized
   })
-  const response = await client.get('https://api.example.com/files')
+  // A refusal that a renewal did not fix is not an answer about the file: the
+  // session is gone, and the caller is told once instead of failing every file.
+  await expect(
+    client.get('https://api.example.com/files')
+  ).rejects.toBeInstanceOf(SourceUnavailable)
   expect(onUnauthorized).toHaveBeenCalledTimes(1)
   expect(seen).toHaveLength(2)
-  // The refusal is an answer the caller reads: this client never throws on a
-  // status, including on the retry that a renewal produced.
-  expect(response.status).toBe(401)
 })
 
 it('gives simultaneous refusals one renewal to await', async () => {
@@ -127,7 +129,9 @@ it('returns a refusal without renewing when no renewal is configured', async () 
     fetch: fetchFn,
     getAccessToken: () => 'stale'
   })
-  expect((await client.get('https://api.example.com/files')).status).toBe(401)
+  await expect(
+    client.get('https://api.example.com/files')
+  ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 401 })
   expect(fetchFn).toHaveBeenCalledTimes(1)
 })
 
@@ -198,12 +202,18 @@ it('ends a renewal that never answers', async () => {
     const settled = await Promise.race([
       pending.then(
         () => 'answered',
-        (reason: Error) => reason.message
+        (reason: Error) => reason
       ),
       vi.advanceTimersByTimeAsync(60_000).then(() => 'still waiting')
     ])
 
-    expect(settled).toBe('Retry timed out')
+    // A renewal that never answers is the source being unreachable, and the reason it
+    // ended carries what the timer said.
+    expect(settled).toBeInstanceOf(SourceUnavailable)
+    expect((settled as SourceUnavailable).status).toBe(0)
+    expect((settled as SourceUnavailable).cause).toMatchObject({
+      message: 'Retry timed out'
+    })
   } finally {
     vi.useRealTimers()
   }
@@ -271,7 +281,9 @@ it('records a server error as a warning, which is what a person asks about', asy
     getAccessToken: () => 'token',
     provider: 'google-drive'
   })
-  await client.get('https://api.example.com/files')
+  // A server error is returned like any other answer: its body can still name one
+  // file's problem, which is the adapter's to read.
+  expect((await client.get('https://api.example.com/files')).status).toBe(503)
 
   logs.assertLogged({
     category: 'sozos.cloud.google-drive.http',
@@ -279,4 +291,49 @@ it('records a server error as a warning, which is what a person asks about', asy
     message: /503/
   })
   expect(logs.records).toHaveLength(1)
+})
+
+it('says the source is unreachable when the request never arrived', async () => {
+  // A browser that cannot reach the provider and a request that timed out are one
+  // failure to the person waiting for a review.
+  const client = createAuthenticatedClient({
+    fetch: (async () => {
+      throw new TypeError('Failed to fetch')
+    }) as unknown as typeof globalThis.fetch,
+    getAccessToken: () => 'token'
+  })
+  await expect(
+    client.get('https://api.example.com/files')
+  ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 0 })
+})
+
+it('says the same for a request that never answered in time', async () => {
+  const client = createAuthenticatedClient({
+    fetch: (() => new Promise<Response>(() => {})) as typeof globalThis.fetch,
+    getAccessToken: () => 'token',
+    timeout: 20
+  })
+  await expect(
+    client.get('https://api.example.com/files')
+  ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 0 })
+})
+
+it('classifies a renewed attempt whose connection drops', async () => {
+  // The renewal worked and the connection failed on the retry. That attempt is a raw
+  // fetch issued from inside a hook, so whether it is classified at all is a claim
+  // about ky's error pipeline, not about the status check above it.
+  let calls = 0
+  const client = createAuthenticatedClient({
+    fetch: (async () => {
+      calls += 1
+      if (calls === 1) return new Response(null, { status: 401 })
+      throw new TypeError('Failed to fetch')
+    }) as unknown as typeof globalThis.fetch,
+    getAccessToken: () => 'stale',
+    onUnauthorized: async () => 'fresh'
+  })
+  await expect(
+    client.get('https://api.example.com/files')
+  ).rejects.toMatchObject({ name: 'SourceUnavailable', status: 0 })
+  expect(calls).toBe(2)
 })

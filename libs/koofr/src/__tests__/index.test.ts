@@ -1,6 +1,7 @@
 import { configureSync, resetSync } from '@logtape/logtape'
 import { createLogRecorder } from '@logtape/testing/recorder'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SourceUnavailable } from '@sozos/cloud'
 import { KoofrProvider, koofrPlugin } from '..'
 
 const base = 'https://app.koofr.net'
@@ -309,9 +310,68 @@ describe('Koofr browser source', () => {
     ).toBe(false)
   })
 
+  it('keeps a slow file’s own timeout as that file’s answer', async () => {
+    // Reviewing one file arms `AbortSignal.timeout`, whose abort reason is a
+    // DOMException named TimeoutError — not ky's class, which is the only thing that
+    // means the provider never answered. Reading it as the source being gone would hide
+    // one slow file behind a connection message.
+    const fetch = vi.fn(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    })
+    const refusal = await provider(fetch)
+      .authenticate()
+      .then(
+        () => 'connected',
+        (error: Error) => error
+      )
+    expect(refusal).not.toBeInstanceOf(SourceUnavailable)
+    expect((refusal as Error).name).toBe('TimeoutError')
+  })
+
+  it('closes the body of a response it refuses', async () => {
+    // A refusal here throws instead of returning, so nobody downstream can read or
+    // cancel that body: the stream would hold its connection for every refused listing
+    // and every refused file read in a review.
+    const cancelled: string[] = []
+    for (const status of [401, 403, 500]) {
+      const fetch = vi.fn(
+        async () =>
+          new Response(
+            new ReadableStream({
+              cancel() {
+                cancelled.push(String(status))
+              }
+            }),
+            { status }
+          )
+      )
+      // oxlint-disable-next-line no-await-in-loop -- one refusal at a time, sharing the recorder above
+      const refused = await provider(fetch)
+        .authenticate()
+        .then(
+          () => 'connected',
+          (error: Error) => error.message
+        )
+      expect(refused, String(status)).toMatch(/Koofr/)
+    }
+    expect(cancelled).toEqual(['401', '403', '500'])
+  })
+
   it('fails connection on refused credentials and listings with ambiguous or escaping names', async () => {
     const denied = provider(vi.fn(async () => json({}, 401)))
+    // A refused credential is about the account rather than about one file, which is
+    // the failure a review stops on instead of recording it against every file.
+    await expect(denied.authenticate()).rejects.toMatchObject({
+      name: 'SourceUnavailable',
+      status: 401
+    })
     await expect(denied.authenticate()).rejects.toThrow('app password')
+    // A 403 is this account being refused one path, which copying the rest survives,
+    // so it is not the failure a review stops on.
+    const forbidden = provider(vi.fn(async () => json({}, 403)))
+    const refusal = await forbidden.authenticate().catch((error) => error)
+    expect(refusal).not.toBeInstanceOf(SourceUnavailable)
+    expect(refusal.message).toMatch(/will not let this account read that path/)
     await expect(denied.describe('root')).rejects.toThrow('Connect')
     for (const name of ['../outside', 'duplicate']) {
       const bad = vi.fn(
