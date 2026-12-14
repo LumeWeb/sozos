@@ -11,7 +11,7 @@ import memoryDriver from 'unstorage/drivers/memory'
 import { readStoredCheckpoint } from '@sozos/persist'
 import type { FileResource, EndpointBinding } from '@sozos/contracts'
 import type { ReferenceCopyClient } from '@sozos/contracts'
-import { TransferCoordinator } from '../transfer-coordinator'
+import { INSPECTION_READS, TransferCoordinator } from '../transfer-coordinator'
 import type { FileReader, FileWriter } from '@sozos/contracts'
 import { createTestLease } from './test-lease'
 const stores: Storage[] = []
@@ -555,4 +555,86 @@ it('refuses a conversion that produced nothing', async () => {
       [document]
     )
   ).rejects.toThrow(/produced no bytes/)
+})
+
+it('inspects a large selection a few files at a time', async () => {
+  const f = fixture()
+  // A selection of thousands is read one sample at a time per file, and every sample
+  // holds an open stream on the source: asking for all of them at once is what a
+  // browser refuses, with an error of its own that names no file.
+  const files = Array.from({ length: INSPECTION_READS * 3 }, (_, index) => ({
+    ...f.file,
+    id: `file-${index}`,
+    name: `file-${index}.bin`,
+    path: `/Folder/file-${index}.bin`
+  }))
+  let inFlight = 0
+  let peak = 0
+  const project = vi.fn(async (file: FileResource) => {
+    inFlight += 1
+    peak = Math.max(peak, inFlight)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    inFlight -= 1
+    return {
+      name: file.name,
+      type: 'application/octet-stream',
+      size: file.size,
+      directory: '/Folder',
+      createdAt: 7,
+      updatedAt: 7,
+      typeBasis: 'reported' as const,
+      timeBasis: 'source' as const
+    }
+  })
+  const plan = await f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    files,
+    'chosen',
+    project
+  )
+  expect(plan.itemCount).toBe(files.length)
+  expect(peak).toBeLessThanOrEqual(INSPECTION_READS)
+  // One at a time would still be a review nobody waits for.
+  expect(peak).toBeGreaterThan(1)
+})
+
+it('stops inspecting once one file has failed the review', async () => {
+  const f = fixture()
+  const files = Array.from({ length: 200 }, (_, index) => ({
+    ...f.file,
+    id: `file-${index}`,
+    name: `file-${index}.bin`,
+    path: `/Folder/file-${index}.bin`
+  }))
+  let started = 0
+  const plan = f.jobs.prepareBytes(
+    f.source,
+    f.target,
+    files,
+    'chosen',
+    async (file) => {
+      started += 1
+      if (file.id === 'file-0') {
+        await Promise.resolve()
+        throw new TypeError('network error')
+      }
+      return {
+        name: file.name,
+        type: 'application/octet-stream',
+        size: file.size,
+        directory: '/Folder',
+        createdAt: 7,
+        updatedAt: 7,
+        typeBasis: 'reported' as const,
+        timeBasis: 'source' as const
+      }
+    }
+  )
+  await expect(plan).rejects.toThrow(/network error/i)
+  const told = started
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  // A failed inspection ends the review. Once the caller has been told, every read
+  // started after that is a stream the source opens for a plan nobody will see.
+  expect(started).toBe(told)
 })
