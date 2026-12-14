@@ -1,4 +1,9 @@
-import { ItemState, isCollisionSkip } from '@sozos/contracts'
+import {
+  ItemState,
+  isCollisionSkip,
+  isSettledSkip,
+  isSourceReadFailure
+} from '@sozos/contracts'
 import type {
   ByteTransferPlan,
   FileTransferItem,
@@ -26,6 +31,10 @@ export interface ReviewFacts {
   completed: number
   /** Files skipped because the destination already held their path. */
   skipped: number
+  /** Files the source would not open while the review was prepared. */
+  unreadable: number
+  /** Their paths, because the review names what it would copy and why it won't. */
+  unreadablePaths: string[]
   /**
    * Files a run will not copy that somebody has to check: a write nobody can
    * retry, and a file a run died on that the saved plan still holds as in
@@ -52,6 +61,8 @@ const EMPTY: ReviewFacts = {
   collided: 0,
   completed: 0,
   skipped: 0,
+  unreadable: 0,
+  unreadablePaths: [],
   blocked: 0,
   settled: false
 }
@@ -67,11 +78,15 @@ export function reviewFacts(
   const held = new Set(matches.map((file) => file.path))
   const runnable = plan.items.filter(isRunnableItem)
   const collided = runnable.filter((item) => held.has(pathOf(item))).length
+  // A settled skip is not blocked: the collision the person chose and the file the
+  // source would not read both leave nothing for a run, and counting either as
+  // blocked is a review that says a person can still do something about it.
+  const refused = plan.items.filter(isSourceReadFailure)
   const blocked = plan.items.filter(
     (item) =>
       !isRunnableItem(item) &&
       item.state !== ItemState.Completed &&
-      !isCollisionSkip(item)
+      !isSettledSkip(item)
   ).length
   return {
     runnable,
@@ -80,6 +95,8 @@ export function reviewFacts(
     completed: plan.items.filter((item) => item.state === ItemState.Completed)
       .length,
     skipped: plan.items.filter(isCollisionSkip).length,
+    unreadable: refused.length,
+    unreadablePaths: refused.map(pathOf),
     blocked,
     settled: plan.items.length > 0 && runnable.length === 0 && blocked === 0
   }

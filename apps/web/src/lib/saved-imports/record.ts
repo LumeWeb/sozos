@@ -1,8 +1,8 @@
 import type { Storage } from 'unstorage'
 import {
   ExecutionStatus,
+  isSettledSkip,
   ItemState,
-  NOT_COMMITTED,
   type ByteTransferPlan,
   type TransferCheckpoint,
   PlanMechanism,
@@ -58,14 +58,13 @@ export async function terminal(
   return (
     (checkpoint.status === ExecutionStatus.Completed ||
       (await isFinishedReview(storage, checkpoint))) &&
+    // A finished record is one where every file landed or was settled by the review
+    // itself: the collision a person chose and the file the source would not open.
     checkpoint.plan.items.every(
       (item) =>
         (item.state === ItemState.Completed &&
           itemOutcome(item) === 'committed') ||
-        (item.state === ItemState.Skipped &&
-          item.outcome?.kind === OUTCOME.knownNotCommitted &&
-          item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
-          !item.attemptId)
+        isSettledSkip(item)
     )
   )
 }

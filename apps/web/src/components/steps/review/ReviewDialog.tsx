@@ -285,6 +285,7 @@ export function ReviewDialog({
             <ReviewNotices
               bindingError={bindingError}
               inventory={inventory}
+              unreadable={facts.unreadablePaths}
               onRetry={() => setInspectionVersion((version) => version + 1)}
               onPrepare={askAgain}
             />

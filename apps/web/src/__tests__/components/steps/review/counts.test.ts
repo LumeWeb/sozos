@@ -6,6 +6,7 @@ import {
 } from '@sozos/contracts'
 import {
   countSentence,
+  counted,
   importCounts,
   type ImportCounts
 } from '@/components/steps/review/counts'
@@ -42,6 +43,8 @@ function facts(items: FileTransferItem[]): ReviewFacts {
     completed: items.filter((entry) => entry.state === ItemState.Completed)
       .length,
     skipped: 0,
+    unreadable: 0,
+    unreadablePaths: [],
     blocked: items.filter(
       (entry) =>
         entry.state !== ItemState.Pending && entry.state !== ItemState.Completed
@@ -112,6 +115,7 @@ describe('the counts as a sentence, and the press that reads them', () => {
     replace: 0,
     version: 0,
     skip: 0,
+    unreadable: 0,
     unanswered: 0,
     failed: 0,
     completed: 0,
@@ -123,6 +127,16 @@ describe('the counts as a sentence, and the press that reads them', () => {
       '4,812 to copy · 188 to replace'
     )
     expect(countSentence(counts({ copy: 4_812 }))).toBe('4,812 to copy')
+  })
+
+  it('says which files the source would not open', () => {
+    expect(countSentence(counts({ copy: 3, unreadable: 2 }))).toBe(
+      '3 to copy · 2 couldn’t be read'
+    )
+  })
+
+  it('counts every file of a selection once, including one it cannot read', () => {
+    expect(counted(counts({ copy: 3, unreadable: 2 }))).toBe(5)
   })
 
   it('says how many files a press writes, counting every one it writes', () => {
@@ -182,12 +196,12 @@ it('counts a file skipped because the destination holds it, from the plan', () =
   const read = reviewFacts(plan, [
     { id: 'a', path: '/a', size: 1, isCurrent: true }
   ] as never)
-  const counted = importCounts(read, {
+  const decided = importCounts(read, {
     skipped: ['/a'],
     replaced: [],
     versioned: [],
     unresolved: []
   })
-  expect(counted.skip).toBe(1)
-  expect(counted.copy).toBe(1)
+  expect(decided.skip).toBe(1)
+  expect(decided.copy).toBe(1)
 })

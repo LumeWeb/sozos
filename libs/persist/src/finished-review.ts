@@ -1,8 +1,7 @@
 import {
   ItemState,
-  OUTCOME,
-  type TransferCheckpoint,
-  NOT_COMMITTED
+  isSettledSkip,
+  type TransferCheckpoint
 } from '@sozos/contracts'
 import type { Storage } from 'unstorage'
 import { reviewFinishedKey } from './keys'
@@ -31,12 +30,7 @@ export async function isFinishedReview(
     entry.jobId === checkpoint.jobId &&
     checkpoint.plan.items.length > 0 &&
     checkpoint.plan.items.every(
-      (item) =>
-        item.state === ItemState.Completed ||
-        (item.state === ItemState.Skipped &&
-          item.outcome?.kind === OUTCOME.knownNotCommitted &&
-          item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
-          !item.attemptId)
+      (item) => item.state === ItemState.Completed || isSettledSkip(item)
     )
   )
 }

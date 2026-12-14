@@ -23,6 +23,7 @@ function row(overrides: Partial<SavedImportRow> = {}): SavedImportRow {
     source: 'Dropbox',
     fileCount: 4,
     confirmed: 0,
+    unreadable: 0,
     holds: 'files',
     progress: 'stopped',
     removal: { kind: 'none', why: 'unresolved-file' },

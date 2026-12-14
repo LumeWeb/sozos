@@ -22,6 +22,7 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 import {
   checkpoint,
   imageCheckpoint,
+  refusedReview,
   partlyFinished,
   previewOf,
   recording,
@@ -286,6 +287,27 @@ it('collects a preview journal whose record a removal never got back to', async 
       level: 'info',
       message: /collected 1 orphaned preview journal/
     })
+  } finally {
+    restore()
+    await storage.dispose()
+  }
+})
+
+it('compacts a finished review whose every file the source would not open', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, refusedReview('refused'))
+    await storage.setItem('review-finished:refused', {
+      version: 1,
+      jobId: 'refused'
+    })
+    // The review is finished and nothing was written, so the record is not the only
+    // account of anything: a refusal is as settled as a collision the person chose.
+    expect(await compactFinishedImports(storage)).toEqual([])
+    expect(
+      (await storage.getKeys()).some((k) => k === headerKey('refused'))
+    ).toBe(false)
   } finally {
     restore()
     await storage.dispose()

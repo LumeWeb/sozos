@@ -16,6 +16,7 @@ import { previewStorage } from '@/lib/thumbnail-jobs'
 import {
   checkpoint,
   partlyFinished,
+  partlyRefused,
   previewOf,
   previewStoredAs,
   recording,
@@ -531,4 +532,23 @@ it('refuses the list when the store cannot name what it holds', async () => {
     }
   })
   await expect(listSavedImports(failing)).rejects.toThrow(/the store went away/)
+})
+
+it('says how many of a stopped import’s files the source would not open', async () => {
+  const restore = installTestLocks()
+  const storage = await createTransferStorage('test')
+  try {
+    await writeFixture(storage, partlyRefused('refused'))
+    const row = (await listSavedImports(storage))[0]!
+    // The refused file was chosen and stays part of the selection, so the count is
+    // three and the row separates what landed from what nothing could copy.
+    expect(row).toMatchObject({
+      fileCount: 3,
+      confirmed: 1,
+      unreadable: 1,
+      progress: 'stopped'
+    })
+  } finally {
+    restore()
+  }
 })

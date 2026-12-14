@@ -41,7 +41,9 @@ import {
   type GroupedWriteOutcome,
   type ItemTimings,
   NOT_COMMITTED,
-  OUTCOME
+  OUTCOME,
+  isSourceReadFailure,
+  isSettledSkip
 } from '@sozos/contracts'
 import { getLogger } from '@logtape/logtape'
 import { reviewedIntent, assertReviewedFiles } from './reviewed-intent'
@@ -150,6 +152,43 @@ function everyChoiceReviewed<T>(
  * independent, so a few run together and the rest wait their turn.
  */
 export const INSPECTION_READS = 8
+
+/**
+ * How many refusals in a row mean the source has stopped answering.
+ *
+ * Two pools: a single pool is the smallest evidence that nothing is coming back, and
+ * the second is what a walk in flight would have asked next, so a refusal that was
+ * about one file has a chance to be followed by a read before the review ends.
+ */
+export const REFUSAL_RUN = 2 * INSPECTION_READS
+
+/** What the walk knows about one entry: not asked yet, read, or refused. */
+const READ = 1
+const REFUSED = 2
+
+/**
+ * How many entries around this one the source refused without a read in between.
+ *
+ * Only settled neighbours count, so an entry still being read ends a run: a file in
+ * flight might be the read that proves the source is answering. The count stops at
+ * `REFUSAL_RUN`, which is all the caller needs.
+ */
+function refusalRun(settled: Uint8Array, index: number): number {
+  let run = 1
+  for (
+    let at = index - 1;
+    at >= 0 && settled[at] === REFUSED && run < REFUSAL_RUN;
+    at--
+  )
+    run++
+  for (
+    let at = index + 1;
+    at < settled.length && settled[at] === REFUSED && run < REFUSAL_RUN;
+    at++
+  )
+    run++
+  return run
+}
 
 /** Runs `work` over every entry with at most `limit` in flight, in order. */
 async function mapBounded<T, R>(
@@ -773,17 +812,13 @@ export class TransferCoordinator {
         reviewedIntent(cp.plan) !== reviewedIntent(reviewed)
       )
         throw new Error('Saved transfer changed since review')
+      // A file the source would not read is as settled as a collision the person
+      // chose: neither leaves anything for a run, so a review of only those is
+      // finished rather than refused for want of items.
       if (
         !cp.plan.items.length ||
         cp.plan.items.some(
-          (item) =>
-            item.state !== ItemState.Completed &&
-            !(
-              item.state === ItemState.Skipped &&
-              item.outcome?.kind === OUTCOME.knownNotCommitted &&
-              item.outcome.reason === NOT_COMMITTED.collisionSkipped &&
-              !item.attemptId
-            )
+          (item) => item.state !== ItemState.Completed && !isSettledSkip(item)
         )
       )
         throw new Error('Unresolved files still need review before finishing')
@@ -1299,9 +1334,15 @@ export class TransferCoordinator {
     // transfer's block. A transfer still running owns the state this would clear.
     if (!this.#active) this.#beginJob()
     const plan = parseTransferPlan(input)
+    // A new intent holds files nothing has touched. The exception is the engine's own
+    // verdict on a file the source would not open: that is a fact about the selection,
+    // not a decision the person made, so it needs no re-review — and keeping it in the
+    // plan is what makes the plan the whole selection.
     if (
       plan.items.some(
-        (i) => i.state !== ItemState.Pending || i.retryCount !== 0
+        (item) =>
+          !isSourceReadFailure(item) &&
+          (item.state !== ItemState.Pending || item.retryCount !== 0)
       )
     )
       throw new Error('New reviewed intent requires untouched pending entries')
@@ -1345,20 +1386,64 @@ export class TransferCoordinator {
     if (!validBinding(source) || !validBinding(destination))
       throw new Error('Authenticated endpoint binding is incomplete')
     const now = Date.now()
+    const settled = new Uint8Array(selected.length)
     const items: FileTransferItem[] = await mapBounded(
-      selected,
+      selected.map((file, index) => ({ file, index })),
       INSPECTION_READS,
-      async (file) => ({
-        id: crypto.randomUUID(),
-        selection: {
-          kind: SelectionKind.File as const,
-          file,
-          ...(project ? { output: await project(file, now) } : {})
-        },
-        state: ItemState.Pending,
-        retryCount: 0
-      })
+      async ({ file, index }) => {
+        const item = (): FileTransferItem => ({
+          id: crypto.randomUUID(),
+          selection: { kind: SelectionKind.File as const, file },
+          state: ItemState.Pending,
+          retryCount: 0
+        })
+        if (!project) return item()
+        try {
+          settled[index] = READ
+          const pending = item()
+          const output = await project(file, now)
+          return { ...pending, selection: { ...pending.selection, output } }
+        } catch (cause) {
+          settled[index] = REFUSED
+          // A cancelled review is not a review of unreadable files: the person moved
+          // on, so the failure travels and no plan is written for a selection nobody
+          // is looking at.
+          if (signal?.aborted) throw signal.reason ?? cause
+          // A run of refusals this long is the source not answering, not a folder of
+          // files it will not open. The run is counted by position in the selection,
+          // not by arrival: refusals finish out of order, and a review that is reading
+          // every other file is still reading. A sign-in that lapses part-way through
+          // is the case this exists for — asking it thousands more times would save
+          // the rest of the review as files nothing can copy.
+          if (refusalRun(settled, index) >= REFUSAL_RUN)
+            throw new Error(
+              `The source could not read ${REFUSAL_RUN} files in a row, so this review stopped`,
+              { cause }
+            )
+          // One file the source will not open is one file the copy cannot make, and it
+          // stays an item: the plan is the selection, so the counts, the start check,
+          // the finish question and the saved-import list all read one list. The record
+          // requires a reason, so a source that threw nothing readable still gets one.
+          const refusedItem: FileTransferItem = {
+            ...item(),
+            state: ItemState.Skipped,
+            outcome: {
+              kind: OUTCOME.knownNotCommitted,
+              reason: NOT_COMMITTED.sourceReadFailed
+            },
+            error: messageOf(cause) || 'The source would not read this file'
+          }
+          return refusedItem
+        }
+      }
     )
+    // The last read can finish while the review is being assembled, and an abort in
+    // that window still supersedes it: a saved plan here is an import for a review
+    // nobody is looking at. This is the last moment the check can refuse without side
+    // effects — once `#create` runs, the plan is durable, and a review that is
+    // superseded after that is the caller's to drop rather than the file's to unwrite.
+    if (signal?.aborted)
+      throw signal.reason ?? new Error('Preparation cancelled')
     return (await this.#create({
       id,
       source,
@@ -1366,8 +1451,14 @@ export class TransferCoordinator {
       mechanism: PlanMechanism.Bytes,
       placement: Placement.PreservePath,
       items,
-      totalSize: selected.reduce((n, f) => n + f.size, 0),
-      itemCount: selected.length,
+      // What a run will send. A file the source would not read is in the selection but
+      // not in the bytes, so a total that counted it would promise progress it cannot
+      // make.
+      totalSize: items.reduce(
+        (n, item) => (isSourceReadFailure(item) ? n : n + fileOf(item).size),
+        0
+      ),
+      itemCount: items.length,
       createdAt: now,
       updatedAt: now
     })) as ByteTransferPlan

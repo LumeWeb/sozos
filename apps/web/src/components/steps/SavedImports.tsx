@@ -210,6 +210,8 @@ export function SavedImports() {
                   Record {row.id} · {row.source ?? 'Unknown source'}
                   {row.fileCount !== null &&
                     ` · ${row.confirmed} of ${row.fileCount} files confirmed`}
+                  {row.unreadable > 0 &&
+                    ` · ${row.unreadable} couldn’t be read`}
                 </p>
                 {row.savedAt !== null && (
                   <p className="text-xs leading-body text-ink-faint">

@@ -13,6 +13,7 @@ import type { Storage } from 'unstorage'
 import { RECORD_PREFIX } from './keys'
 import {
   ItemState as State,
+  isSettledSkip,
   messageOf,
   ExecutionStatus,
   OUTCOME,
@@ -72,6 +73,12 @@ function unreadable(message: string): Error {
 export function storedPlan(plan: TransferPlan): TransferPlan {
   const snapshot = structuredClone(plan)
   for (const item of snapshot.items) {
+    // A settled skip is part of the reviewed selection, not a value a run produced:
+    // the collision the person chose and the file the source would not open both stay
+    // exactly as the review recorded them. Clearing them would offer the refused file
+    // to a resume and would leave the plan's own total describing files it no longer
+    // names.
+    if (isSettledSkip(item)) continue
     for (const key of MUTABLE_KEYS)
       delete (item as unknown as Record<string, unknown>)[key]
     item.state = State.Pending

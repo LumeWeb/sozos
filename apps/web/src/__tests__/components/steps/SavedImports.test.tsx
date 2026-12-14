@@ -5,9 +5,12 @@ import { createTransferStorage, writeStoredCheckpoint } from '@sozos/persist'
 import type * as persist from '@sozos/persist'
 import {
   ItemState,
+  NOT_COMMITTED,
+  OUTCOME,
   PlanMechanism,
   Placement,
   SelectionKind,
+  type FileTransferItem,
   type ByteSize,
   type TransferCheckpoint
 } from '@sozos/contracts'
@@ -120,6 +123,54 @@ function checkpoint(
       destination: { ...binding, adapter: 'sia-storage' }
     }
   } as TransferCheckpoint
+}
+
+/** A stopped import of three files, one of which the source would not open. */
+function partlyRefused(id: string): TransferCheckpoint {
+  const record = checkpoint(id, 'paused')
+  record.plan.totalSize = 20
+  const left = record.plan.items[0] as FileTransferItem
+  // A file the source refused carries no object and no attempt: nothing was read.
+  const refused: FileTransferItem = {
+    ...left,
+    id: `${id}-refused`,
+    state: ItemState.Skipped,
+    outcome: {
+      kind: OUTCOME.knownNotCommitted,
+      reason: NOT_COMMITTED.sourceReadFailed
+    },
+    error: 'The source would not read this file',
+    selection: {
+      ...left.selection,
+      file: {
+        ...left.selection.file,
+        id: `${id}-refused-source`,
+        name: 'refused.pdf',
+        path: '/refused.pdf'
+      }
+    }
+  }
+  delete (refused as { objectId?: string }).objectId
+  const waiting: FileTransferItem = {
+    ...refused,
+    id: `${id}-waiting`,
+    state: ItemState.Pending,
+    retryCount: 0,
+    selection: {
+      ...refused.selection,
+      file: {
+        ...refused.selection.file,
+        id: `${id}-waiting-source`,
+        name: 'waiting.pdf',
+        path: '/waiting.pdf'
+      }
+    }
+  }
+  delete (waiting as { outcome?: unknown }).outcome
+  delete (waiting as { error?: unknown }).error
+  record.plan.items = [left, refused, waiting]
+  record.plan.itemCount = 3
+  return record
 }
 
 async function writeFixture(storage: Storage, record: TransferCheckpoint) {
@@ -271,4 +322,17 @@ it('forgets a finished record by hand when the automatic pass could not run', as
   await expect.element(list.getByText(/Record other/)).toBeVisible()
   expect(await storage.hasItem('transfer:other')).toBe(true)
   expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('says how many files a stopped import left unread', async () => {
+  const storage = await createTransferStorage('test')
+  await writeFixture(storage, partlyRefused('refused'))
+  await render(
+    <MemoryRouter>
+      <SavedImports />
+    </MemoryRouter>
+  )
+  const list = await page.getByRole('list', { name: 'Saved imports' })
+  await expect.element(list.getByText(/1 of 3 files confirmed/)).toBeVisible()
+  await expect.element(list.getByText(/1 couldn’t be read/)).toBeVisible()
 })
