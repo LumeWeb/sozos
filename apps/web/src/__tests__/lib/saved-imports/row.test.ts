@@ -241,11 +241,15 @@ it('reads each preview record once for a whole listing', async () => {
   try {
     await writeFixture(storage, checkpoint('first'))
     await writeFixture(storage, checkpoint('second'))
-    for (const id of ['child-a', 'child-b'])
-      await writeFixture(
-        previewStorage(storage),
-        previewOf('first', checkpoint('first'), id)
+    // Two records about different items, so they land together rather than in turn.
+    await Promise.all(
+      ['child-a', 'child-b'].map((id) =>
+        writeFixture(
+          previewStorage(storage),
+          previewOf('first', checkpoint('first'), id)
+        )
       )
+    )
     const previewReads: string[] = []
     const counted = new Proxy(storage, {
       get(object, key, receiver) {
